@@ -293,7 +293,9 @@ def test_external_glossary_preparation_extracts_and_renders(api_jobs, monkeypatc
         _responses('[{"source":"Darcy","target":"Дарси","mode":"inflectable"}]'),
     ])
     monkeypatch.setattr(requests, 'post', upstream.post)
-    events = _events(client.post('/prepare', data=_upload('glossary')))
+    events = _events(client.post('/prepare', data={
+        **_upload('glossary'), 'glossaryBackend': 'custom_api',
+    }))
     completed = events[-1]
     assert completed['stage'] == 'completed'
     assert 'Darcy => Дарси' in completed['glossary']
@@ -301,3 +303,29 @@ def test_external_glossary_preparation_extracts_and_renders(api_jobs, monkeypatc
     assert completed['glossary_api_usage']['input_tokens'] == 246
     assert len(upstream.calls) == 2
     assert b'session-only-test-key' not in db.read_bytes()
+
+
+def test_custom_glossary_api_uses_its_own_endpoint_and_credentials(api_jobs, monkeypatch):
+    client, db = api_jobs
+    upstream = FakeClient([
+        FakeResponse(data={'choices': [{'message': {'content': '[{"surface":"Darcy","kind":"person"}]'}}]}),
+        FakeResponse(data={'choices': [{'message': {'content': '[{"source":"Darcy","target":"Дарси","mode":"inflectable"}]'}}]}),
+    ])
+    monkeypatch.setattr(requests, 'post', upstream.post)
+    data = {
+        **_upload('glossary'),
+        'glossaryBackend': 'custom_api',
+        'glossaryApiBaseUrl': 'https://glossary.example/v2',
+        'glossaryApiFormat': 'chat_completions',
+        'glossaryApiModel': 'glossary-model',
+        'glossaryApiKey': 'glossary-only-secret',
+    }
+    events = _events(client.post('/prepare', data=data))
+
+    assert events[-1]['stage'] == 'completed'
+    assert len(upstream.calls) == 2
+    assert all(url == 'https://glossary.example/v2/chat/completions' for url, _ in upstream.calls)
+    assert all(call['headers']['Authorization'] == 'Bearer glossary-only-secret'
+               for _, call in upstream.calls)
+    assert all(call['json']['model'] == 'glossary-model' for _, call in upstream.calls)
+    assert b'glossary-only-secret' not in db.read_bytes()

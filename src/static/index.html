@@ -387,9 +387,10 @@
         .shared-entries[hidden] { display: none; }
         .shared-entries summary { color: var(--accent); font-weight: 600; cursor: pointer; }
         .shared-entries-list { max-height: 190px; margin-top: 8px; overflow-y: auto; }
-        .shared-entries-group { margin: 8px 0 2px; color: var(--faint); font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-        .glossary-group .shared-entries-list label { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--ink); cursor: pointer; }
-        .shared-entries-list input:checked + span { color: var(--muted); text-decoration: line-through; }
+        #sharedStartReview { width: min(720px, 94vw); margin: auto; padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); }
+        #sharedStartReview::backdrop { background: #0007; }
+        #sharedStartReview pre { max-height: 24vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+        #sharedStartReview pre, #sharedStartReview p { margin: 8px 0 12px; }
         .glossary-prompt-action { padding: 0; border: none; border-bottom: 1px solid transparent; background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
         .glossary-prompt-action:hover { border-bottom-color: currentColor; color: var(--accent-dark); }
         .glossary-prompt-action:disabled { color: var(--faint); cursor: wait; }
@@ -771,14 +772,15 @@
         <header class="app-topbar">
             <div class="brand"><a class="brand-name" href="/">Tolmach</a><span class="brand-descriptor">Book Translator</span><span class="brand-version">v3.2</span></div>
             <nav class="local-status" aria-label="Primary navigation">
-                <span class="current-nav" aria-current="page">Home</span>
-                <span class="sep">•</span><a class="repo-link" href="/guide.html">Guide</a>
-                <span class="sep">•</span><a class="repo-link" href="/settings.html">Settings</a>
+                <a class="current-nav" data-section="home" href="/">Home</a>
+                <span class="sep">•</span><a class="repo-link" data-section="guide" href="/guide.html">Guide</a>
+                <span class="sep">•</span><a class="repo-link" data-section="settings" href="/settings.html">Settings</a>
+                <span class="sep">•</span><a class="repo-link" data-section="glossary-manager" href="/glossary-manager.html">Glossary Manager</a>
                 <!-- A named window, so the log sits beside a running translation
                      instead of replacing the workspace. Guide already describes
                      it this way, and one name means repeated presses reuse the
                      window rather than pile up copies of the same live tail. -->
-                <span class="sep">•</span><a class="repo-link" href="/logs.html" target="tolmach-log" title="Live log">Log</a>
+                <span class="sep">•</span><a class="repo-link" href="/logs.html" title="Live log">Log</a>
                 <span class="sep">•</span><button type="button" class="theme-toggle" id="themeToggle" title="Switch theme" aria-label="Switch theme"></button>
             </nav>
         </header>
@@ -866,6 +868,7 @@
                             <span id="glossaryStatusText" aria-live="polite"></span>
                             <button type="button" class="glossary-prompt-action" id="copyGlossaryPromptBtn" hidden>Copy frontier prompt</button>
                             <button type="button" class="glossary-prompt-action" id="verifyGlossaryFrontierBtn" hidden>Verify automatically ($)</button>
+                            <button type="button" class="glossary-prompt-action" id="updateSharedGlossaryBtn" hidden>Update Shared Glossary</button>
                         </div>
                         <details class="shared-entries" id="sharedEntries" hidden>
                             <summary id="sharedEntriesSummary"></summary>
@@ -883,6 +886,18 @@
                                 <button type="button" class="glossary-prompt-action" id="keepOriginalGlossary">Keep original</button>
                             </div>
                         </section>
+                        <section class="frontier-review" id="sharedGlossaryReview" aria-labelledby="sharedGlossaryReviewTitle" hidden>
+                            <div class="frontier-review-head">
+                                <strong id="sharedGlossaryReviewTitle">Update shared glossary</strong>
+                                <span class="frontier-review-meta" id="sharedGlossaryReviewMeta"></span>
+                            </div>
+                            <p class="frontier-review-summary" id="sharedGlossaryReviewSummary"></p>
+                            <div class="frontier-change-list" id="sharedGlossaryChangeList"></div>
+                            <div class="frontier-review-actions">
+                                <button type="button" class="glossary-prompt-action" id="saveSharedGlossaryChanges">Save selected changes</button>
+                                <button type="button" class="glossary-prompt-action" id="cancelSharedGlossaryChanges">Cancel</button>
+                            </div>
+                        </section>
                     </div>
                 </section>
 
@@ -891,7 +906,7 @@
                     <h2>Format and modes</h2>
                     <p class="form-hint" id="prepareStatus" data-default="Upload the source text with → 1 UPLOAD below, then click → PREPARE. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book.">Upload the source text with → 1 UPLOAD below, then click → PREPARE. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book.</p>
                     <p class="form-hint">Review the list before you start: delete what you don't need, correct a wrong translation, add what the scan missed. Entries can be edited until you click → 2 START.</p>
-                    <p class="form-hint">To carry terms from one document to the next — chapters of one novel, say — name a <strong>shared glossary</strong> above the list. → PREPARE then fills in the entries you approved before, for the names this text contains, and lists them last. → 2 START saves the list back under that name; tick an entry under “Saved to…” to keep it out.</p>
+                    <p class="form-hint">Choose a <strong>shared glossary</strong> to use the series terminology. Review the final terms before starting the translation. To change a canonical term, use <strong>Update Shared Glossary</strong> or <strong>Glossary Manager</strong>.</p>
                     <p class="form-hint">Format: <code>source term =&gt; translation [| mode] {note}</code><br>One entry per line. The <code>=&gt;</code> is required. If you omit the mode, inflectable is used.</p>
                     <p class="form-hint">A <code>{note}</code> is optional free text in braces at the end of the line — anything you know that the source does not say outright: <code>Rom =&gt; Rom | inflectable {c'est un garçon de huit ans}</code>. The model is told to follow it; no test can check it. Write it in the language you are translating into, since that is the text the note has to shape. <strong>Copy frontier prompt</strong> can propose notes for you: the model identifies the book from its title and author, researches the lore, and adds a note only where it is certain. Read them before you paste the answer back — a wrong note is one the translator will obey.</p>
 
@@ -909,6 +924,20 @@
                 </div>
             </div>
         </form>
+
+        <dialog id="sharedStartReview" aria-labelledby="sharedStartReviewTitle">
+            <form method="dialog">
+                <h2 id="sharedStartReviewTitle">Review terminology before Start</h2>
+                <p id="sharedStartReviewSummary"></p>
+                <pre id="sharedStartConflicts"></pre>
+                <h3>Final glossary for this translation</h3>
+                <pre id="sharedStartGlossary" tabindex="0"></pre>
+                <div class="frontier-review-actions">
+                    <button class="glossary-prompt-action" value="cancel" autofocus>Back to editor</button>
+                    <button class="glossary-prompt-action" value="start">Start with these terms</button>
+                </div>
+            </form>
+        </dialog>
 
         <div class="copy-toast" id="copyToast" role="status" aria-live="polite" hidden></div>
 
@@ -1630,10 +1659,9 @@
                 clearTimeout(workspaceGlossarySaveTimer);
                 workspaceGlossarySaveTimer = null;
             }
-            // A new document: nothing in it came from a shared glossary yet,
-            // and "keep out" marks belonged to the previous text.
+            // Inherited term markers belong to the previous document.
             sharedAppliedSources = new Set();
-            sharedLocalSources = new Set();
+            preparedSharedRevision = null;
             glossaryField.value = '';
             clearFrontierReview();
             updateGlossaryStatus();
@@ -1793,11 +1821,9 @@
 
         // ---- Shared glossary -------------------------------------------
         // A name plus the language pair picks a glossary that outlives this
-        // document. The server does the merging; this side only says which
-        // one, shows which entries it supplied, and collects the entries that
-        // should stay out of it.
+        // document. The server resolves canonical entries and reports conflicts.
         let sharedAppliedSources = new Set();  // lower-cased, from the last Prepare
-        let sharedLocalSources = new Set();    // lower-cased, ticked "keep out"
+        let preparedSharedRevision = null;
 
         function sharedGlossaryPair() {
             return {
@@ -1810,10 +1836,11 @@
             return document.getElementById('sharedGlossaryName').value.trim();
         }
 
-        // Which entries came from the shared glossary and which are kept out
-        // of it are remembered per document and language pair — the same
-        // identity the glossary draft itself is saved under — so a reload or
-        // a reopened job does not quietly turn "keep out" back into "save".
+        function sharedGlossaryScope() {
+            return {name: sharedGlossaryName(), ...sharedGlossaryPair()};
+        }
+
+        // Remember inherited markers per document and language pair.
         function sharedMarksStorageKey() {
             const context = workspaceGlossaryContext;
             if (!context) return null;
@@ -1825,14 +1852,14 @@
             const key = sharedMarksStorageKey();
             if (!key) return;
             try {
-                if (!sharedAppliedSources.size && !sharedLocalSources.size) {
+                if (!sharedAppliedSources.size && preparedSharedRevision === null) {
                     localStorage.removeItem(key);
                     return;
                 }
                 localStorage.setItem(key, JSON.stringify({
                     name: sharedGlossaryName(),
+                    revision: preparedSharedRevision,
                     applied: Array.from(sharedAppliedSources),
-                    local: Array.from(sharedLocalSources),
                 }));
             } catch (e) {}
         }
@@ -1844,10 +1871,11 @@
             const strings = value => new Set(
                 (Array.isArray(value) ? value : []).filter(item => typeof item === 'string')
             );
-            sharedLocalSources = strings(saved.local);
             // "Came from" is only true of the glossary it came from.
             sharedAppliedSources = saved.name === sharedGlossaryName()
                 ? strings(saved.applied) : new Set();
+            preparedSharedRevision = saved.name === sharedGlossaryName() && typeof saved.revision === 'string'
+                ? saved.revision : null;
             renderSharedEntries();
         }
 
@@ -1864,7 +1892,7 @@
             try { saved = localStorage.getItem(sharedGlossaryStorageKey()) || ''; } catch (e) {}
             document.getElementById('sharedGlossaryName').value = saved;
             sharedAppliedSources = new Set();
-            sharedLocalSources = new Set();
+            preparedSharedRevision = null;
             renderSharedEntries();
             refreshSharedGlossaryNames();
         }
@@ -1888,14 +1916,10 @@
             }
         }
 
-        function appendSharedGlossaryFields(formData, { withLocal = false } = {}) {
+        function appendSharedGlossaryFields(formData) {
             const name = sharedGlossaryName();
             if (!name) return;
             formData.append('sharedGlossary', name);
-            if (!withLocal) return;
-            const local = glossarySources(document.getElementById('glossary').value)
-                .filter(source => sharedLocalSources.has(source.toLowerCase()));
-            formData.append('sharedGlossaryLocal', JSON.stringify(local));
         }
 
         // The source term of every line that looks like an entry. Looser than
@@ -1918,54 +1942,55 @@
             return sources;
         }
 
+        let sharedEntriesTimer;
+
         function renderSharedEntries() {
+            clearTimeout(sharedEntriesTimer);
             const panel = document.getElementById('sharedEntries');
             const list = document.getElementById('sharedEntriesList');
-            const name = sharedGlossaryName();
-            const sources = glossarySources(document.getElementById('glossary').value);
-            if (!name || !sources.length) {
-                panel.hidden = true;
-                list.replaceChildren();
-                return;
-            }
-            const fresh = sources.filter(source => !sharedAppliedSources.has(source.toLowerCase()));
-            const settled = sources.filter(source => sharedAppliedSources.has(source.toLowerCase()));
-            const kept = sources.filter(source => sharedLocalSources.has(source.toLowerCase())).length;
-            const saved = sources.length - kept;
-            document.getElementById('sharedEntriesSummary').textContent =
-                `Saved to “${name}” on Start: ${saved} of ${sources.length}`
-                + (settled.length ? ` · ${settled.length} already came from it` : '');
-
-            const rows = [];
-            const group = (title, entries) => {
-                if (!entries.length) return;
-                const heading = document.createElement('div');
-                heading.className = 'shared-entries-group';
-                heading.textContent = title;
-                rows.push(heading);
-                for (const source of entries) {
-                    const label = document.createElement('label');
-                    const box = document.createElement('input');
-                    box.type = 'checkbox';
-                    box.checked = sharedLocalSources.has(source.toLowerCase());
-                    box.title = 'Keep this entry out of the shared glossary';
-                    box.addEventListener('change', () => {
-                        if (box.checked) sharedLocalSources.add(source.toLowerCase());
-                        else sharedLocalSources.delete(source.toLowerCase());
-                        saveSharedMarks();
-                        renderSharedEntries();
-                    });
-                    const text = document.createElement('span');
-                    text.textContent = source;
-                    label.append(box, text);
-                    rows.push(label);
-                }
+            const summary = document.getElementById('sharedEntriesSummary');
+            const payload = {
+                ...sharedGlossaryPair(),
+                sharedGlossary: sharedGlossaryName(),
+                glossary: document.getElementById('glossary').value,
             };
-            // Only split into groups when there is something to tell apart.
-            group(settled.length ? 'New in this text — tick to keep out' : 'Tick to keep out', fresh);
-            group(`From “${name}”`, settled);
-            list.replaceChildren(...rows);
-            panel.hidden = false;
+            const show = entries => {
+                const conflicts = entries.filter(entry => entry.book).length;
+                summary.textContent = `${entries.length} terms from “${payload.sharedGlossary}”`
+                    + (conflicts ? ` · ${conflicts} conflicts. The translation will use the shared terms.` : '');
+                list.replaceChildren(...entries.map(entry => {
+                    const row = document.createElement('div');
+                    row.className = 'frontier-change';
+                    row.textContent = entry.book
+                        ? `Book: ${entry.book} · Shared: ${entry.canonical}`
+                        : entry.canonical;
+                    return row;
+                }));
+                panel.hidden = !entries.length;
+                if (conflicts) panel.open = true;
+            };
+            const sources = payload.sharedGlossary ? glossarySources(payload.glossary) : [];
+            show(sources.filter(source => sharedAppliedSources.has(source.toLowerCase()))
+                .map(source => ({canonical: source})));
+            if (!sources.length) return;
+            sharedEntriesTimer = setTimeout(async () => {
+                try {
+                    const response = await fetch(`${API_URL}/shared-terminology-preview`, {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify(payload),
+                    });
+                    if (!response.ok) return;
+                    const data = await response.json();
+                    if (payload.sharedGlossary === sharedGlossaryName()
+                        && payload.glossary === document.getElementById('glossary').value
+                        && Object.entries(sharedGlossaryPair()).every(([field, value]) => payload[field] === value)) {
+                        show(data.inherited);
+                    }
+                } catch (error) {
+                    console.warn('Could not check shared terminology:', error);
+                }
+            }, 300);
         }
 
         function updateGlossaryPlaceholder() {
@@ -2051,11 +2076,13 @@
             const statusText = document.getElementById('glossaryStatusText');
             const copyPromptBtn = document.getElementById('copyGlossaryPromptBtn');
             const verifyFrontierBtn = document.getElementById('verifyGlossaryFrontierBtn');
+            const updateSharedBtn = document.getElementById('updateSharedGlossaryBtn');
             if (!text.trim()) {
                 statusText.textContent = '';
                 statusEl.classList.remove('has-errors');
                 copyPromptBtn.hidden = true;
                 verifyFrontierBtn.hidden = true;
+                updateSharedBtn.hidden = true;
                 return;
             }
             const { valid, invalid, firstError } = validateGlossaryText(text);
@@ -2072,6 +2099,7 @@
             });
             copyPromptBtn.hidden = !hasEntries;
             verifyFrontierBtn.hidden = !hasEntries;
+            updateSharedBtn.hidden = !hasEntries || !sharedGlossaryName();
         }
 
         let copyToastTimer = null;
@@ -2232,6 +2260,142 @@
             queueWorkspaceGlossarySave();
             clearFrontierReview();
             showCopyToast('Verified glossary applied.');
+        }
+
+        let pendingSharedGlossaryUpdate = null;
+
+        function sharedUpdateMatchesDraft(scope, glossary) {
+            return glossary === document.getElementById('glossary').value
+                && Object.entries(sharedGlossaryScope()).every(([field, value]) => scope[field] === value);
+        }
+
+        async function previewSharedGlossaryUpdate() {
+            const button = document.getElementById('updateSharedGlossaryBtn');
+            const scope = sharedGlossaryScope();
+            const glossary = document.getElementById('glossary').value;
+            if (!scope.name) {
+                showCopyToast('Enter a shared glossary name first.');
+                document.getElementById('sharedGlossaryName').focus();
+                return;
+            }
+            cancelSharedGlossaryUpdate();
+            button.disabled = true;
+            button.textContent = 'Loading…';
+            try {
+                const response = await fetch(API_URL + '/api/glossary-manager/preview-book-update', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({...scope, glossary}),
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'Could not load the shared glossary.');
+                if (!sharedUpdateMatchesDraft(scope, glossary)) {
+                    showCopyToast('The draft or selected glossary changed. Review the changes again.');
+                    return;
+                }
+                if (!data.changes.length) {
+                    showCopyToast('The prepared glossary has no terms to update.');
+                    return;
+                }
+                const changes = data.changes.map(change => ({...change, checked: change.kind === 'new'}));
+                pendingSharedGlossaryUpdate = {scope, glossary, revision: data.revision, changes};
+                renderSharedGlossaryUpdate();
+            } catch (error) {
+                showCopyToast(error.message);
+            } finally {
+                button.disabled = false;
+                button.textContent = 'Update Shared Glossary';
+            }
+        }
+
+        function renderSharedGlossaryUpdate() {
+            const pending = pendingSharedGlossaryUpdate;
+            if (!pending) return;
+            const selected = pending.changes.filter(change => change.checked && change.kind !== 'same').length;
+            const conflicts = pending.changes.filter(change => change.kind === 'changed').length;
+            document.getElementById('sharedGlossaryReviewMeta').textContent =
+                `${pending.scope.name} · ${pending.changes.length} prepared terms`;
+            document.getElementById('sharedGlossaryReviewSummary').textContent =
+                `${pending.changes.filter(change => change.kind === 'new').length} new · ${conflicts} changed conflicts · ${pending.changes.filter(change => change.kind === 'same').length} unchanged. Select the changes to save. Existing terms absent from this book will be kept.`;
+            const list = document.getElementById('sharedGlossaryChangeList');
+            list.replaceChildren(...pending.changes.map(change => {
+                const row = document.createElement('label');
+                row.className = 'frontier-change';
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = change.checked;
+                checkbox.disabled = change.kind === 'same';
+                const title = document.createElement('div');
+                title.className = 'frontier-change-source';
+                title.textContent = `${change.kind === 'new' ? 'New term' : change.kind === 'changed' ? 'Conflict · existing term differs' : 'Unchanged'}: ${change.term.source}`;
+                row.append(checkbox, title);
+                if (change.previous) {
+                    const before = document.createElement('div');
+                    before.className = 'frontier-change-value';
+                    before.textContent = `Existing: ${change.previous.target} · ${change.previous.mode}${change.previous.note ? ' · ' + change.previous.note : ''}`;
+                    row.append(before);
+                }
+                const after = document.createElement('div');
+                after.className = 'frontier-change-value is-after';
+                after.textContent = `Prepared: ${change.term.target} · ${change.term.mode}${change.term.note ? ' · ' + change.term.note : ''}`;
+                row.append(after);
+                checkbox.onchange = () => {
+                    change.checked = checkbox.checked;
+                    saveButton.disabled = !pending.changes.some(item => item.checked && item.kind !== 'same');
+                };
+                return row;
+            }));
+            const saveButton = document.getElementById('saveSharedGlossaryChanges');
+            saveButton.disabled = selected === 0;
+            document.getElementById('sharedGlossaryReview').hidden = false;
+            document.getElementById('sharedGlossaryReview').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+        }
+
+        function cancelSharedGlossaryUpdate() {
+            pendingSharedGlossaryUpdate = null;
+            document.getElementById('sharedGlossaryReview').hidden = true;
+            document.getElementById('sharedGlossaryChangeList').replaceChildren();
+        }
+
+        async function saveSharedGlossaryUpdate() {
+            const pending = pendingSharedGlossaryUpdate;
+            if (!pending) return;
+            if (!sharedUpdateMatchesDraft(pending.scope, pending.glossary)) {
+                cancelSharedGlossaryUpdate();
+                showCopyToast('The draft or selected glossary changed. Review the changes again.');
+                return;
+            }
+            const selected = pending.changes.filter(change => change.checked && change.kind !== 'same');
+            if (!selected.length) return;
+            const button = document.getElementById('saveSharedGlossaryChanges');
+            button.disabled = true;
+            button.textContent = 'Saving…';
+            try {
+                const response = await fetch(`${API_URL}/api/glossary-manager/save`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        ...pending.scope,
+                        revision: pending.revision,
+                        entries: selected.map(change => ({...change.term, key: undefined, issue: undefined})),
+                        merge: true,
+                    }),
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'Could not update the shared glossary.');
+                if (sharedUpdateMatchesDraft(pending.scope, pending.glossary)) {
+                    preparedSharedRevision = data.revision;
+                    saveSharedMarks();
+                }
+                if (pendingSharedGlossaryUpdate === pending) cancelSharedGlossaryUpdate();
+                refreshSharedGlossaryNames();
+                renderSharedEntries();
+                showCopyToast(`Shared glossary updated with ${selected.length} selected changes.`);
+            } catch (error) {
+                showCopyToast(error.message);
+            } finally {
+                button.textContent = 'Save selected changes';
+                button.disabled = false;
+            }
         }
 
         function syncExportButtons() {
@@ -3253,14 +3417,28 @@
             formData.append('file', file);
             formData.append('sourceLanguage', document.getElementById('sourceLanguage').value);
             formData.append('targetLanguage', document.getElementById('targetLanguage').value);
-            const glossaryBackend = localStorage.getItem('glossaryBackend') || 'ollama';
+            let glossaryBackend = localStorage.getItem('glossaryBackend') || 'ollama';
+            const migrationKey = 'glossaryApiIndependentMigrationV1';
+            if (!localStorage.getItem(migrationKey) && ['translation', 'openai_compatible'].includes(glossaryBackend)) {
+                localStorage.setItem('glossaryApiBaseUrl', localStorage.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1');
+                localStorage.setItem('glossaryApiFormat', localStorage.getItem('translationApiFormat') || 'chat_completions');
+                localStorage.setItem('glossaryApiModel', localStorage.getItem('translationApiModel') || 'gpt-6-luna');
+                localStorage.setItem('glossaryApiReasoningEffort', localStorage.getItem('translationApiReasoningEffort') || 'none');
+                const oldKey = sessionStorage.getItem('translationApiKey');
+                if (oldKey) sessionStorage.setItem('glossaryApiKey', oldKey);
+                else sessionStorage.removeItem('glossaryApiKey');
+                localStorage.setItem('glossaryBackend', 'custom_api');
+                localStorage.setItem(migrationKey, 'done');
+                glossaryBackend = 'custom_api';
+            }
             formData.append('glossaryBackend', glossaryBackend);
-            if (glossaryBackend === 'openai_compatible') {
-                const api = getTranslationApiSettingsForStart();
+            if (glossaryBackend === 'custom_api') {
+                const api = getGlossaryApiSettings();
                 if (!api.baseUrl.trim() || !api.model.trim() || !api.apiKey.trim()) {
                     alert('External Glossary API is selected. Enter the Base URL, model ID, and API key in Settings, then save.');
                     return;
                 }
+                formData.append('glossaryBackend', 'custom_api');
                 formData.append('glossaryApiBaseUrl', api.baseUrl);
                 formData.append('glossaryApiFormat', api.apiFormat);
                 formData.append('glossaryApiModel', api.model);
@@ -3345,9 +3523,11 @@
                     glossaryInputRevision += 1;
                     // Only when the proposal was actually taken: entries the
                     // user already had in the box did not come from anywhere.
-                    sharedAppliedSources = new Set(
-                        ((data.shared_glossary || {}).applied || []).map(source => source.toLowerCase())
-                    );
+                    const prepared = data.shared_glossary;
+                    const sameScope = prepared?.name === sharedGlossaryName()
+                        && Object.entries(sharedGlossaryPair()).every(([field, value]) => formData.get(field) === value);
+                    sharedAppliedSources = new Set(sameScope ? prepared.applied.map(source => source.toLowerCase()) : []);
+                    preparedSharedRevision = sameScope ? data.shared_glossary_revision ?? null : null;
                     saveSharedMarks();
                 }
                 updateGlossaryStatus();
@@ -3374,7 +3554,7 @@
                         + (kept.length ? ` Your existing ${kept.join(' and ')} was left alone — clear it and press again to replace.` : '');
                 } else if (candidateCount) {
                     status.classList.add('has-errors');
-                    status.textContent = glossaryBackend === 'openai_compatible'
+                    status.textContent = glossaryBackend !== 'ollama'
                         ? `Found ${candidateCount} source candidate(s), but the external glossary API returned no usable renderings. Check the API response format and model output limit, then press PREPARE again.`
                         : `Found ${candidateCount} source candidate(s), but the glossary-rendering model returned no usable renderings — it most likely timed out or answered in prose instead of JSON. Pick a smaller or faster instruct model in SETTINGS and press PREPARE again.`;
                 } else {
@@ -3397,7 +3577,7 @@
                 const glossaryUsage = data.glossary_api_usage || {};
                 const glossaryInputTokens = Number(glossaryUsage.input_tokens || 0);
                 const glossaryOutputTokens = Number(glossaryUsage.output_tokens || 0);
-                if (glossaryBackend === 'openai_compatible') {
+                if (glossaryBackend !== 'ollama') {
                     status.textContent += ` External API: ${glossaryInputTokens.toLocaleString()} input / ${glossaryOutputTokens.toLocaleString()} output tokens.`;
                 }
                 if (renderingConflicts.length) {
@@ -3583,16 +3763,28 @@
                 rememberWorkspaceField('genre');
             });
             const sharedGlossaryField = document.getElementById('sharedGlossaryName');
+            const updateSharedButton = document.getElementById('updateSharedGlossaryBtn');
+            const refreshSharedUpdateButton = () => {
+                updateSharedButton.hidden = !sharedGlossaryName();
+                if (!sharedGlossaryName()) cancelSharedGlossaryUpdate();
+            };
+            sharedGlossaryField.addEventListener('input', refreshSharedUpdateButton);
+            document.getElementById('glossary').addEventListener('input', refreshSharedUpdateButton);
+            refreshSharedUpdateButton();
             sharedGlossaryField.addEventListener('input', () => {
                 try { localStorage.setItem(sharedGlossaryStorageKey(), sharedGlossaryName()); } catch (e) {}
                 // What Prepare supplied came from the glossary named then.
                 sharedAppliedSources = new Set();
+                preparedSharedRevision = null;
                 saveSharedMarks();
                 renderSharedEntries();
             });
             // Start may have created a glossary since the list was last read.
             sharedGlossaryField.addEventListener('focus', refreshSharedGlossaryNames);
             document.getElementById('prepareBtn').addEventListener('click', handlePrepare);
+            document.getElementById('updateSharedGlossaryBtn').addEventListener('click', previewSharedGlossaryUpdate);
+            document.getElementById('saveSharedGlossaryChanges').addEventListener('click', saveSharedGlossaryUpdate);
+            document.getElementById('cancelSharedGlossaryChanges').addEventListener('click', cancelSharedGlossaryUpdate);
             document.getElementById('copyGlossaryPromptBtn').addEventListener(
                 'click',
                 copyGlossaryVerificationPrompt,
@@ -3963,6 +4155,22 @@
             };
         }
 
+        function getGlossaryApiSettings() {
+            let baseUrl = localStorage.getItem('glossaryApiBaseUrl') || 'https://api.openai.com/v1';
+            let apiFormat = localStorage.getItem('glossaryApiFormat') || 'chat_completions';
+            if (baseUrl.replace(/\/+$/, '').endsWith('/responses')) {
+                baseUrl = baseUrl.replace(/\/+$/, '').slice(0, -'/responses'.length);
+                apiFormat = 'responses';
+            }
+            return {
+                baseUrl,
+                apiFormat,
+                model: localStorage.getItem('glossaryApiModel') || 'gpt-6-luna',
+                reasoningEffort: localStorage.getItem('glossaryApiReasoningEffort') || 'none',
+                apiKey: sessionStorage.getItem('glossaryApiKey') || '',
+            };
+        }
+
         function updateApiUsageInfo(usage, backend = currentTranslationBackend) {
             const element = document.getElementById('apiUsageInfo');
             if (!element) return;
@@ -4229,9 +4437,42 @@
             syncExportButtons();
         }
 
+        async function reviewSharedTerms(formData) {
+            const previewRequest = new FormData();
+            for (const field of ['file', 'sourceLanguage', 'targetLanguage', 'glossary', 'sharedGlossary']) {
+                previewRequest.append(field, formData.get(field));
+            }
+            const response = await fetch(`${API_URL}/shared-terminology-preview`, {
+                method: 'POST', body: previewRequest,
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || 'Could not review the shared glossary.');
+            if (!data.inherited.length) return data.review;
+
+            const conflicts = data.inherited.filter(entry => entry.book).length;
+            const added = data.inherited.filter(entry => entry.added).length;
+            document.getElementById('sharedStartReviewSummary').textContent =
+                `${data.inherited.length} shared terms · ${conflicts} conflicts · ${added} added from the source text.`;
+            document.getElementById('sharedStartConflicts').textContent = data.inherited.map(entry => entry.book
+                ? `Book: ${entry.book}\nShared: ${entry.canonical}`
+                : `Shared: ${entry.canonical}`).join('\n\n');
+            document.getElementById('sharedStartGlossary').textContent = data.glossary;
+            const dialog = document.getElementById('sharedStartReview');
+            dialog.returnValue = 'cancel';
+            const decision = new Promise(resolve => {
+                dialog.addEventListener('close', () => resolve(dialog.returnValue), {once: true});
+            });
+            dialog.showModal();
+            return await decision === 'start' ? data.review : null;
+        }
+
         async function handleSubmit(e) {
             e.preventDefault();
+            const translateBtn = document.getElementById('translateBtn');
+            if (translateBtn.disabled) return;
 
+            const fileAtStart = selectedFile;
+            const pastedAtStart = document.getElementById('textInput')?.value.trim();
             const fileToUpload = selectedFile || fileFromPastedText();
             if (!fileToUpload) {
                 alert('Please select a file or enter text');
@@ -4267,7 +4508,28 @@
             // Persist that fact with the job rather than leaving every term
             // marked "proposed" after the user has launched translation.
             formData.append('glossaryApproved', 'true');
-            appendSharedGlossaryFields(formData, { withLocal: true });
+            appendSharedGlossaryFields(formData);
+            if (formData.has('sharedGlossary')) {
+                translateBtn.disabled = true;
+                try {
+                    const review = await reviewSharedTerms(formData);
+                    if (!review) return;
+                    if (fileAtStart !== selectedFile
+                        || (!fileAtStart && pastedAtStart !== document.getElementById('textInput')?.value.trim())
+                        || glossaryText !== document.getElementById('glossary').value
+                        || formData.get('sharedGlossary') !== sharedGlossaryName()
+                        || !Object.entries(sharedGlossaryPair()).every(([field, value]) => formData.get(field) === value)) {
+                        showCopyToast('The book or glossary changed. Click Start to review the latest terms.');
+                        return;
+                    }
+                    formData.append('sharedTerminologyReview', review);
+                } catch (error) {
+                    alert(error.message);
+                    return;
+                } finally {
+                    translateBtn.disabled = false;
+                }
+            }
             // The job carries the book's identity so that reopening it later
             // finds this same glossary draft again, in an editor still bound
             // to it. Pasted text has no fingerprint; that job falls back to
@@ -4281,7 +4543,6 @@
                 formData.append('documentFingerprint', fingerprintForJob);
             }
 
-            const translateBtn = document.getElementById('translateBtn');
             const refineHeaderBtn = document.getElementById('refineHeaderBtn');
             const progressSection = document.getElementById('progressSection');
 

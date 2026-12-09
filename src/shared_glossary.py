@@ -5,13 +5,9 @@ chapter at a time starts every chapter from an empty one and has the same
 renderings corrected by hand again. A shared glossary is the memory between
 those runs: a name plus a language pair, holding the entries the user approved.
 
-Two rules keep it from turning into a liability:
-
-- It only ever *overrides* what Stage 0 found in this text. Adding every stored
-  term would put hundreds of names that never occur in the chapter into every
-  prompt.
-- It is written at Start, in the same transaction that creates the job — the
-  moment the user approves the glossary — and never before.
+Preparation and Start use canonical forms for matching entries and include
+canonical terms found in the book. Shared entries are updated separately by
+explicit user actions.
 """
 
 import sqlite3
@@ -36,6 +32,19 @@ SCHEMA = '''
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (name, source_lang, target_lang, source_key)
     );
+    CREATE TABLE IF NOT EXISTS shared_glossaries (
+        name TEXT NOT NULL,
+        source_lang TEXT NOT NULL,
+        target_lang TEXT NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        revision TEXT NOT NULL,
+        PRIMARY KEY (name, source_lang, target_lang)
+    );
+    INSERT OR IGNORE INTO shared_glossaries
+        (name, source_lang, target_lang, updated_at, revision)
+        SELECT name, source_lang, target_lang, MAX(updated_at), lower(hex(randomblob(16)))
+        FROM shared_glossary_terms
+        GROUP BY name, source_lang, target_lang;
 '''
 
 Scope = Tuple[str, str, str]
@@ -106,28 +115,68 @@ def store(
         ''',
         rows,
     )
+    if rows:
+        touch(conn, shared)
     return len(rows)
+
+
+def touch(conn: sqlite3.Connection, shared: Scope) -> None:
+    conn.execute(
+        '''
+        INSERT INTO shared_glossaries (name, source_lang, target_lang, revision)
+        VALUES (?, ?, ?, lower(hex(randomblob(16))))
+        ON CONFLICT(name, source_lang, target_lang) DO UPDATE SET
+            revision = excluded.revision, updated_at = CURRENT_TIMESTAMP
+        ''',
+        shared,
+    )
+
+
+def revision(conn: sqlite3.Connection, shared: Scope) -> Optional[str]:
+    row = conn.execute(
+        'SELECT revision FROM shared_glossaries WHERE name = ? AND source_lang = ? AND target_lang = ?',
+        shared,
+    ).fetchone()
+    return row[0] if row else None
+
+
+def list_all(conn: sqlite3.Connection) -> List[Dict]:
+    rows = conn.execute(
+        '''
+        SELECT g.name, g.source_lang, g.target_lang, COUNT(t.source_key), g.updated_at
+        FROM shared_glossaries g
+        LEFT JOIN shared_glossary_terms t USING (name, source_lang, target_lang)
+        GROUP BY g.name, g.source_lang, g.target_lang
+        ORDER BY g.updated_at DESC, g.name, g.source_lang, g.target_lang
+        ''',
+    ).fetchall()
+    return [
+        {'name': name, 'sourceLanguage': source, 'targetLanguage': target,
+         'terms': count, 'updated_at': updated_at}
+        for name, source, target, count, updated_at in rows
+    ]
 
 
 def listing(conn: sqlite3.Connection, source_lang: str, target_lang: str) -> List[Dict]:
     """Every shared glossary for one language pair, most recently used first."""
     rows = conn.execute(
         '''
-        SELECT name, COUNT(*), MAX(updated_at)
-        FROM shared_glossary_terms
-        WHERE source_lang = ? AND target_lang = ?
-        GROUP BY name
-        ORDER BY MAX(updated_at) DESC, name
+        SELECT g.name, COUNT(t.source_key), g.updated_at
+        FROM shared_glossaries g
+        LEFT JOIN shared_glossary_terms t USING (name, source_lang, target_lang)
+        WHERE g.source_lang = ? AND g.target_lang = ?
+        GROUP BY g.name
+        ORDER BY g.updated_at DESC, g.name
         ''',
         (source_lang, target_lang),
-    ).fetchall()
+    )
     return [
         {'name': name, 'terms': count, 'updated_at': updated_at}
         for name, count, updated_at in rows
     ]
 
 
-def delete(conn: sqlite3.Connection, shared: Scope) -> int:
+def clear_terms(conn: sqlite3.Connection, shared: Scope) -> int:
     return conn.execute(
         '''
         DELETE FROM shared_glossary_terms
@@ -137,6 +186,15 @@ def delete(conn: sqlite3.Connection, shared: Scope) -> int:
     ).rowcount
 
 
+def delete(conn: sqlite3.Connection, shared: Scope) -> int:
+    deleted = clear_terms(conn, shared)
+    conn.execute(
+        'DELETE FROM shared_glossaries WHERE name = ? AND source_lang = ? AND target_lang = ?',
+        shared,
+    )
+    return deleted
+
+
 def to_text(terms: Iterable[GlossaryTerm]) -> str:
     return '\n'.join(
         TerminologyManager.format_line(term.source, term.target, term.mode, term.note)
@@ -144,23 +202,43 @@ def to_text(terms: Iterable[GlossaryTerm]) -> str:
     )
 
 
-def apply(
-    records: List[Dict], shared_terms: Iterable[GlossaryTerm],
-) -> Tuple[List[Dict], List[str]]:
-    """Override the records Stage 0 proposed with their shared entries.
+def resolve_for_book(book_terms, shared_terms, source_text=''):
+    """Return effective terminology and the canonical entries used in it."""
+    canonical = {term.source.casefold(): term for term in shared_terms}
+    effective = []
+    inherited = []
+    for book_term in book_terms:
+        shared_term = canonical.pop(book_term.source.casefold(), None)
+        if shared_term is None:
+            effective.append(book_term)
+            continue
+        term = GlossaryTerm(book_term.source, shared_term.target, shared_term.mode, shared_term.note)
+        effective.append(term)
+        inherited.append({'source': term.source, 'canonical': to_text([term]),
+                          'book': to_text([book_term]) if term != book_term else None})
+    for term in TerminologyManager(list(canonical.values())).relevant_terms(source_text):
+        effective.append(term)
+        inherited.append({'source': term.source, 'canonical': to_text([term]), 'book': None, 'added': True})
+    return TerminologyManager(effective), inherited
 
-    Returns the records and the sources that were overridden. Only records
-    Stage 0 found are touched; a shared term absent from this text is not
-    added. Overridden records move to the end, in their original order, so the
-    entries that still need reading come first and the ones settled in an
-    earlier run sit together below them.
+
+def apply(
+    records: List[Dict], shared_terms: Iterable[GlossaryTerm], source_text: str = '',
+) -> Tuple[List[Dict], List[str]]:
+    """Merge the terms Stage 0 proposed with relevant shared entries.
+
+    The sources returned alongside the records identify all inherited terms.
+    Put inherited terms last, with the original proposal order preserved.
     """
     by_key: Dict[str, GlossaryTerm] = {
         term.source.casefold(): term for term in shared_terms
     }
     fresh, settled = [], []
+    proposed_keys = set()
     for record in records:
-        term: Optional[GlossaryTerm] = by_key.get(record['source'].casefold())
+        key = record['source'].casefold()
+        proposed_keys.add(key)
+        term: Optional[GlossaryTerm] = by_key.get(key)
         if term is None:
             fresh.append(record)
             continue
@@ -170,4 +248,9 @@ def apply(
             'mode': term.mode,
             'note': term.note,
         })
+    missing = TerminologyManager([term for key, term in by_key.items() if key not in proposed_keys])
+    settled.extend(
+        {'source': term.source, 'target': term.target, 'mode': term.mode, 'note': term.note}
+        for term in missing.relevant_terms(source_text)
+    )
     return fresh + settled, [record['source'] for record in settled]

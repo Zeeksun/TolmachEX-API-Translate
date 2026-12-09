@@ -1,4 +1,6 @@
 import json
+import hashlib
+import tempfile
 import requests
 import time
 import uuid
@@ -103,6 +105,7 @@ for folder in [UPLOAD_FOLDER, TRANSLATIONS_FOLDER, STATIC_FOLDER, LOG_FOLDER]:
 from translation_cache import TranslationCache  # noqa: E402
 from terminology import GlossaryTerm, TerminologyManager  # noqa: E402,F401
 import shared_glossary  # noqa: E402
+import glossary_manager  # noqa: E402
 
 cache = TranslationCache(CACHE_DB_PATH)
 
@@ -4127,6 +4130,7 @@ def check_ollama():
         'stream_translation_progress',
         'source_preview', 'get_workspace_glossary', 'save_workspace_glossary',
         'list_shared_glossaries', 'get_shared_glossary', 'delete_shared_glossary',
+        'list_managed_glossaries', 'manage_glossary', 'preview_shared_terminology',
         'get_glossary_verification_prompt', 'get_frontier_providers',
         'verify_glossary_with_frontier',
         'decide_review_chunk_with_frontier',
@@ -4142,7 +4146,7 @@ def check_ollama():
     }
     # External-only Stage 0 / Stage 1 requests do not need an Ollama process.
     # The worker will call only the configured API in these modes.
-    if request.endpoint == 'prepare' and request.form.get('glossaryBackend') == 'openai_compatible':
+    if request.endpoint == 'prepare' and request.form.get('glossaryBackend') == 'custom_api':
         return None
     if request.endpoint == 'translate' and request.form.get('translationBackend') == 'openai_compatible':
         return None
@@ -4457,6 +4461,30 @@ def _requested_shared_glossary(name, source_lang, target_lang):
     return shared_glossary.scope(name, source_lang, target_lang)
 
 
+@app.get('/api/glossary-manager')
+@with_error_handling
+def list_managed_glossaries():
+    with sqlite3.connect(DB_PATH) as conn:
+        return jsonify({
+            'glossaries': shared_glossary.list_all(conn),
+            'languages': LANG_NAMES,
+            'modes': sorted(TerminologyManager.VALID_MODES),
+        })
+
+
+@app.post('/api/glossary-manager/<action>')
+@with_error_handling
+def manage_glossary(action):
+    try:
+        with sqlite3.connect(DB_PATH) as conn:
+            result = glossary_manager.run(conn, action, request.get_json(silent=True))
+    except glossary_manager.ManagerError as error:
+        return jsonify({'error': str(error)}), error.status
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 400
+    return jsonify(result)
+
+
 @app.route('/shared-glossaries', methods=['GET'])
 @with_error_handling
 def list_shared_glossaries():
@@ -4482,12 +4510,14 @@ def get_shared_glossary(name):
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     with sqlite3.connect(DB_PATH) as conn:
+        conn.execute('BEGIN')
+        found = shared_glossary.revision(conn, shared) is not None
         terms = shared_glossary.load(conn, shared)
     return jsonify({
         'name': shared[0],
         'glossary': shared_glossary.to_text(terms),
         'terms': len(terms),
-        'found': bool(terms),
+        'found': found,
     })
 
 
@@ -4501,9 +4531,10 @@ def delete_shared_glossary(name):
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     with sqlite3.connect(DB_PATH) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if shared_glossary.revision(conn, shared) is None:
+            return jsonify({'error': 'Shared glossary not found'}), 404
         deleted = shared_glossary.delete(conn, shared)
-    if not deleted:
-        return jsonify({'error': 'Shared glossary not found'}), 404
     return jsonify({'status': 'deleted', 'terms': deleted})
 
 
@@ -5491,7 +5522,7 @@ def decode_text_file(filepath: str, source_lang: Optional[str] = None) -> str:
     raise UploadError('Could not decode this file — re-save it as UTF-8.')
 
 
-def read_uploaded_book(file, source_lang: Optional[str] = None):
+def read_uploaded_book(file, source_lang: Optional[str] = None, *, upload_folder=None):
     """Save an uploaded book into UPLOAD_FOLDER and decode it.
 
     Returns (text, chapters, book_title, book_author, source_format, filepath).
@@ -5505,7 +5536,7 @@ def read_uploaded_book(file, source_lang: Optional[str] = None):
         raise UploadError('No selected file')
 
     filename = secure_filename(file.filename)
-    filepath = os.path.join(UPLOAD_FOLDER, filename)
+    filepath = os.path.join(upload_folder if upload_folder is not None else UPLOAD_FOLDER, filename)
     file.save(filepath)
 
     try:
@@ -5616,7 +5647,7 @@ def prepare():
         target_lang = request.form.get('targetLanguage')
         glossary_backend = (request.form.get('glossaryBackend') or 'ollama').strip()
         glossary_api_config = None
-        if glossary_backend == 'openai_compatible':
+        if glossary_backend == 'custom_api':
             try:
                 glossary_api_config = build_translation_api_config(
                     base_url=request.form.get('glossaryApiBaseUrl', ''),
@@ -5631,7 +5662,7 @@ def prepare():
         elif glossary_backend == 'ollama':
             model_name = request.form.get('model')
         else:
-            return jsonify({'error': 'Choose Ollama or the configured external API for Glossary preparation.'}), 400
+            return jsonify({'error': 'Choose Local Ollama or Custom API for Glossary preparation.'}), 400
         genre = request.form.get('genre', 'unknown')
         # Stage 0 makes two different demands — ruling on whether two source
         # forms name one entity, and rendering a name into the target language
@@ -5663,12 +5694,15 @@ def prepare():
         except ValueError as e:
             return jsonify({'error': str(e)}), 400
         shared_terms = []
+        shared_revision = None
         if shared:
             with sqlite3.connect(DB_PATH) as conn:
+                conn.execute('BEGIN')
+                shared_revision = shared_glossary.revision(conn, shared)
                 shared_terms = shared_glossary.load(conn, shared)
 
         try:
-            text, _, _, _, _, filepath = read_uploaded_book(request.files['file'], source_lang)
+            text, chapters, _, _, _, filepath = read_uploaded_book(request.files['file'], source_lang)
         except UploadError as e:
             return jsonify({'error': str(e)}), 400
 
@@ -5755,14 +5789,16 @@ def prepare():
                 emit_prepare_stage(
                     'rendering', 1.0, f"Rendered {len(records)} glossary record(s)",
                 )
-                # Before the conflict check, so it judges the renderings the
-                # run will actually use rather than ones about to be replaced.
-                records, from_shared = shared_glossary.apply(records, shared_terms)
+                proposed = {record['source'].casefold() for record in records}
                 if shared:
+                    glossary_source = '\n\n'.join(chapters) if chapters else text
+                    records, from_shared = shared_glossary.apply(records, shared_terms, glossary_source)
                     logger.translation_logger.info(
                         f"Stage 0: {len(from_shared)} of {len(records)} record(s) "
                         f"taken from shared glossary '{shared[0]}'"
                     )
+                else:
+                    from_shared = []
                 run_pause_checkpoint(prepare_id)
                 emit_prepare_stage('conflicts', 0.0, 'Checking for rendering conflicts…')
                 rendering_conflicts = translator.find_rendering_conflicts(records)
@@ -5784,7 +5820,6 @@ def prepare():
                     )
                     for record in records
                 )
-                proposed = {record['source'].casefold() for record in records}
                 yield {
                     'progress': 100.0,
                     'stage': 'completed',
@@ -5814,6 +5849,7 @@ def prepare():
                         'name': shared[0],
                         'applied': from_shared,
                     } if shared else None,
+                    'shared_glossary_revision': (shared_revision or '') if shared else None,
                 }
             except Exception as e:
                 logger.translation_logger.error(f"Stage 0 failed: {e}")
@@ -5843,6 +5879,52 @@ def prepare():
                 os.remove(filepath)
         except OSError as e:
             logger.app_logger.error(f"Failed to cleanup uploaded file: {str(e)}")
+
+
+def _resolve_shared_terminology(conn, shared, terminology, text=''):
+    revision = shared_glossary.revision(conn, shared)
+    effective, inherited = shared_glossary.resolve_for_book(
+        terminology.terms, shared_glossary.load(conn, shared), text,
+    )
+    glossary = shared_glossary.to_text(effective.terms)
+    review = json.dumps([shared, revision, glossary, inherited], ensure_ascii=False)
+    return effective, {
+        'glossary': glossary,
+        'inherited': inherited,
+        'review': hashlib.sha256(review.encode('utf-8')).hexdigest(),
+    }
+
+
+@app.post('/shared-terminology-preview')
+@with_error_handling
+def preview_shared_terminology():
+    fields = request.get_json(silent=True) if request.is_json else request.form
+    if fields is None or (request.is_json and not isinstance(fields, dict)):
+        return jsonify({'error': 'Expected a book glossary.'}), 400
+    try:
+        shared = _requested_shared_glossary(
+            fields.get('sharedGlossary'), fields.get('sourceLanguage'), fields.get('targetLanguage'),
+        )
+        glossary = fields.get('glossary', '')
+        if not isinstance(glossary, str):
+            raise ValueError('Glossary must be text.')
+        terminology = TerminologyManager.from_text(glossary)
+        if shared is None:
+            return jsonify({'inherited': []})
+        text = ''
+        if not request.is_json:
+            if 'file' not in request.files:
+                return jsonify({'error': 'No file part'}), 400
+            with tempfile.TemporaryDirectory(dir=UPLOAD_FOLDER) as folder:
+                text, chapters, *_ = read_uploaded_book(request.files['file'], shared[1], upload_folder=folder)
+                if chapters:
+                    text = '\n\n'.join(chapters)
+    except (ValueError, UploadError) as error:
+        return jsonify({'error': str(error)}), 400
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute('BEGIN')
+        _, preview = _resolve_shared_terminology(conn, shared, terminology, text)
+    return jsonify(preview)
 
 
 @app.route('/translate', methods=['POST'])
@@ -5892,20 +5974,10 @@ def translate():
         if not WORKSPACE_GLOSSARY_FINGERPRINT.fullmatch(document_fingerprint):
             document_fingerprint = None
 
-        # sharedGlossaryLocal is a JSON list of source terms that belong to
-        # this text only — a one-off correction, a name that means something
-        # else here — and so must not be written back.
         try:
             shared = _requested_shared_glossary(
                 request.form.get('sharedGlossary'), source_lang, target_lang,
             )
-            local_sources = json.loads(request.form.get('sharedGlossaryLocal') or '[]')
-            if not isinstance(local_sources, list) or not all(
-                isinstance(source, str) for source in local_sources
-            ):
-                raise ValueError('sharedGlossaryLocal must be a JSON list of source terms')
-        except json.JSONDecodeError:
-            return jsonify({'error': 'sharedGlossaryLocal must be a JSON list of source terms'}), 400
         except ValueError as e:
             return jsonify({'error': str(e)}), 400
 
@@ -5916,6 +5988,18 @@ def translate():
         filename = secure_filename(file.filename)
 
         with sqlite3.connect(DB_PATH) as conn:
+            if shared:
+                # Resolve and save the job's terminology in one transaction.
+                conn.execute('BEGIN IMMEDIATE')
+                glossary_source = '\n\n'.join(chapters) if chapters else text
+                terminology, preview = _resolve_shared_terminology(conn, shared, terminology, glossary_source)
+                reviewed = request.form.get('sharedTerminologyReview')
+                if (preview['inherited'] or reviewed) and reviewed != preview['review']:
+                    return jsonify({
+                        'error': 'Review the current Shared Glossary terminology before starting. '
+                                 'Click Start again to open the latest review.',
+                        **preview,
+                    }), 409
             cur = conn.execute('''
                 INSERT INTO translations (
                     filename, source_lang, target_lang, model,
@@ -5961,11 +6045,6 @@ def translate():
                     (document_fingerprint, source_lang, target_lang),
                     request.form.get('glossary', '')[:MAX_WORKSPACE_GLOSSARY_LENGTH],
                 )
-            # In the transaction that creates the job: a Start that fails
-            # leaves the shared glossary exactly as it was.
-            if shared:
-                shared_glossary.store(conn, shared, terminology.terms, local_sources)
-
         translator = BookTranslator(
             model_name=model_name,
             translation_api_config=translation_api_config,

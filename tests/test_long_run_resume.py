@@ -7,6 +7,8 @@ import time
 import pytest
 
 import translator as app_module
+import shared_glossary
+from terminology import GlossaryTerm
 
 
 class FakeTranslator:
@@ -24,6 +26,7 @@ class FakeTranslator:
         FakeTranslator.calls.append({
             'translation_id': translation_id,
             'resume': resume,
+            'terminology': terminology.terms,
         })
         with sqlite3.connect(app_module.DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
@@ -143,6 +146,15 @@ def test_resume_continues_from_partial_draft(tmp_path, monkeypatch):
             ),
         )
         translation_id = cur.lastrowid
+        conn.execute(
+            '''INSERT INTO translation_terms
+               (translation_id, source_term, target_term, enforcement_mode, note, status)
+               VALUES (?, 'Two', 'Зафиксировано', 'exact', 'Book note', 'verified')''',
+            (translation_id,),
+        )
+        shared_glossary.store(conn, ('Series', 'en', 'ru'), [
+            GlossaryTerm('Two', 'Новое значение', 'preferred'),
+        ])
 
     response = client.post(f'/resume-translation/{translation_id}')
     assert response.status_code == 200
@@ -157,6 +169,9 @@ def test_resume_continues_from_partial_draft(tmp_path, monkeypatch):
         time.sleep(0.05)
 
     assert FakeTranslator.calls and FakeTranslator.calls[-1]['resume'] is True
+    assert FakeTranslator.calls[-1]['terminology'] == [
+        GlossaryTerm('Two', 'Зафиксировано', 'exact', 'Book note'),
+    ]
     with sqlite3.connect(database_path) as conn:
         row = conn.execute(
             'SELECT status, draft_chunks FROM translations WHERE id = ?',

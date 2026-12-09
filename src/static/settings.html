@@ -42,7 +42,7 @@
         <header class="app-topbar">
             <div class="brand"><a class="brand-name" href="/">Tolmach</a><span class="brand-descriptor">Book Translator</span><span class="brand-version">v3.2</span></div>
             <nav class="local-status" aria-label="Primary navigation">
-                <a class="repo-link" href="/">Home</a><span class="sep">•</span><a class="repo-link" href="/guide.html">Guide</a><span class="sep">•</span><span class="current-nav" aria-current="page">Settings</span><span class="sep">•</span><a class="repo-link" href="/logs.html" target="tolmach-log" title="Live log">Log</a>
+                <a class="repo-link" href="/">Home</a><span class="sep">•</span><a class="repo-link" href="/guide.html">Guide</a><span class="sep">•</span><span class="current-nav" aria-current="page">Settings</span><span class="sep">•</span><a class="repo-link" href="/glossary-manager.html">Glossary Manager</a><span class="sep">•</span><a class="repo-link" href="/logs.html" title="Live log">Log</a>
                 <span class="sep">•</span><button type="button" class="theme-toggle" id="themeToggle" title="Switch theme" aria-label="Switch theme"></button>
             </nav>
         </header>
@@ -60,18 +60,25 @@
                     <label class="role-heading" for="glossaryBackend">Glossary preparation provider</label>
                     <select id="glossaryBackend">
                         <option value="ollama">Local Ollama</option>
-                        <option value="openai_compatible">Custom API (same settings as Translation)</option>
+                        <option value="custom_api">Custom API</option>
                     </select>
                     <p class="hint">External API mode sends the book in excerpts to the configured endpoint to extract and translate glossary terms. Local mode uses GLiNER and BGE-M3.</p>
                 </div>
                 <div class="form-group" id="localGlossaryModelGroup"><label class="role-heading" for="generalInstructModel">Local Glossary model</label><select id="generalInstructModel" disabled><option>Loading models…</option></select><p class="hint">Used only with Local Ollama. Runs during Prepare and builds the proposed glossary. Choose a general instruct model, not TranslateGemma.</p></div>
+                <div id="externalGlossarySettings" hidden>
+                    <div class="form-group"><label class="role-heading" for="glossaryApiBaseUrl">API Base URL</label><input id="glossaryApiBaseUrl" type="url" spellcheck="false" placeholder="https://api.openai.com/v1"><p class="hint">Enter the API root. The selected format determines the request path. Remote endpoints use HTTPS.</p></div>
+                    <div class="form-group"><label class="role-heading" for="glossaryApiFormat">API Format</label><select id="glossaryApiFormat"><option value="chat_completions">OpenAI Chat Completions API</option><option value="responses">OpenAI Responses API</option></select></div>
+                    <div class="form-group"><label class="role-heading" for="glossaryApiModel">Model ID</label><input id="glossaryApiModel" type="text" spellcheck="false" placeholder="gpt-6-luna"><p class="hint">The exact model identifier accepted by your provider.</p></div>
+                    <div class="form-group"><label class="role-heading" for="glossaryApiReasoningEffort">Reasoning effort</label><select id="glossaryApiReasoningEffort"><option value="none">None — fastest, recommended for translation</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Maximum</option><option value="auto">Provider default</option></select></div>
+                    <div class="form-group"><label class="role-heading" for="glossaryApiKey">API Key</label><input id="glossaryApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste API key"><p class="hint">Kept only in this browser tab's session storage. It is not saved in translations.db or application logs.</p></div>
+                </div>
                 <div class="form-group">
                     <label class="role-heading" for="translationBackend">Translation provider</label>
                     <select id="translationBackend">
                         <option value="ollama">Local Ollama</option>
                         <option value="openai_compatible">Custom API</option>
                     </select>
-                    <p class="hint">The external provider receives source passages and translation context during Start. Both roles can use the API settings below. Refinement, Verifier, and Judge use Ollama.</p>
+                    <p class="hint">The external provider receives source passages and translation context during Start. Refinement, Verifier, and Judge use Ollama.</p>
                 </div>
                 <div class="form-group" id="localTranslationModelGroup"><label class="role-heading" for="translationModel">Local Translation model</label><select id="translationModel" disabled><option>Loading models…</option></select><p class="hint" id="translationHint">Runs during the Start stage and produces the first draft — the single biggest factor in the final result. TranslateGemma is built only for translation and has its own native prompt format, which Tolmach uses here; do not select it for any other role. TranslateGemma comes in 4B, 12B, and 27B: for book translation, choose 12B or 27B and avoid the smallest 4B. Other model families — even those specialised for translation — may require code changes to support their prompt templates. If you use a general model instead, choose a different model for Judge.</p></div>
                 <div id="externalTranslationSettings" hidden>
@@ -153,6 +160,12 @@
         const translationApiModel = document.getElementById('translationApiModel');
         const translationApiReasoningEffort = document.getElementById('translationApiReasoningEffort');
         const translationApiKey = document.getElementById('translationApiKey');
+        const externalGlossarySettings = document.getElementById('externalGlossarySettings');
+        const glossaryApiBaseUrl = document.getElementById('glossaryApiBaseUrl');
+        const glossaryApiFormat = document.getElementById('glossaryApiFormat');
+        const glossaryApiModel = document.getElementById('glossaryApiModel');
+        const glossaryApiReasoningEffort = document.getElementById('glossaryApiReasoningEffort');
+        const glossaryApiKey = document.getElementById('glossaryApiKey');
         const refinementModel = document.getElementById('refinementModel');
         const verifierModel = document.getElementById('verifierModel');
         const refinementMode = document.getElementById('refinementMode');
@@ -182,14 +195,28 @@
         function updateTranslationHint() { hint.innerHTML = 'Runs during the Start stage and produces the first draft — the single biggest factor in the final result. TranslateGemma is built only for translation and has its own native prompt format, which Tolmach uses here; do not select it for any other role. TranslateGemma comes in 4B, 12B, and 27B: for book translation, choose 12B or 27B and avoid the smallest 4B. Other model families — even those specialised for translation — may require code changes to support their prompt templates. If you use a general model instead, choose a different model for Judge.'; }
         function updateTranslationBackendUI() {
             const useTranslationExternal = translationBackend.value === 'openai_compatible';
-            const useGlossaryExternal = glossaryBackend.value === 'openai_compatible';
+            const useGlossaryExternal = glossaryBackend.value === 'custom_api';
             localTranslationModelGroup.hidden = useTranslationExternal;
             localGlossaryModelGroup.hidden = useGlossaryExternal;
-            externalTranslationSettings.hidden = !(useTranslationExternal || useGlossaryExternal);
+            externalTranslationSettings.hidden = !useTranslationExternal;
+            externalGlossarySettings.hidden = glossaryBackend.value !== 'custom_api';
         }
         function loadTranslationApiSettings() {
             translationBackend.value = localStorage.getItem('translationBackend') || 'ollama';
-            glossaryBackend.value = localStorage.getItem('glossaryBackend') || 'ollama';
+            const storedGlossaryBackend = localStorage.getItem('glossaryBackend') || 'ollama';
+            const migrationKey = 'glossaryApiIndependentMigrationV1';
+            if (!localStorage.getItem(migrationKey) && ['translation', 'openai_compatible'].includes(storedGlossaryBackend)) {
+                localStorage.setItem('glossaryApiBaseUrl', localStorage.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1');
+                localStorage.setItem('glossaryApiFormat', localStorage.getItem('translationApiFormat') || 'chat_completions');
+                localStorage.setItem('glossaryApiModel', localStorage.getItem('translationApiModel') || 'gpt-6-luna');
+                localStorage.setItem('glossaryApiReasoningEffort', localStorage.getItem('translationApiReasoningEffort') || 'none');
+                const oldKey = sessionStorage.getItem('translationApiKey');
+                if (oldKey) sessionStorage.setItem('glossaryApiKey', oldKey);
+                else sessionStorage.removeItem('glossaryApiKey');
+                localStorage.setItem('glossaryBackend', 'custom_api');
+            }
+            if (!localStorage.getItem(migrationKey)) localStorage.setItem(migrationKey, 'done');
+            glossaryBackend.value = localStorage.getItem('glossaryBackend') === 'custom_api' ? 'custom_api' : 'ollama';
             let savedBase = localStorage.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1';
             let savedFormat = localStorage.getItem('translationApiFormat');
             if (savedBase.startsWith('https://gapi.basisweb.ru/v1/responses')) {
@@ -202,6 +229,14 @@
             translationApiModel.value = localStorage.getItem('translationApiModel') || 'gpt-6-luna';
             translationApiReasoningEffort.value = localStorage.getItem('translationApiReasoningEffort') || 'none';
             translationApiKey.value = sessionStorage.getItem('translationApiKey') || '';
+            let glossaryBase = localStorage.getItem('glossaryApiBaseUrl') || 'https://api.openai.com/v1';
+            let glossaryFormat = localStorage.getItem('glossaryApiFormat') || 'chat_completions';
+            if (glossaryBase.replace(/\/+$/, '').endsWith('/responses')) { glossaryBase = glossaryBase.replace(/\/+$/, '').slice(0, -'/responses'.length); glossaryFormat = 'responses'; }
+            glossaryApiBaseUrl.value = glossaryBase;
+            glossaryApiFormat.value = glossaryFormat;
+            glossaryApiModel.value = localStorage.getItem('glossaryApiModel') || 'gpt-6-luna';
+            glossaryApiReasoningEffort.value = localStorage.getItem('glossaryApiReasoningEffort') || 'none';
+            glossaryApiKey.value = sessionStorage.getItem('glossaryApiKey') || '';
             updateTranslationBackendUI();
         }
         // Refinement and Verifier landing on the same model is the exact
@@ -255,6 +290,12 @@
             localStorage.setItem('translationApiFormat', translationApiFormat.value);
             localStorage.setItem('translationApiModel', translationApiModel.value.trim());
             localStorage.setItem('translationApiReasoningEffort', translationApiReasoningEffort.value);
+            localStorage.setItem('glossaryApiBaseUrl', glossaryApiBaseUrl.value.trim());
+            localStorage.setItem('glossaryApiFormat', glossaryApiFormat.value);
+            localStorage.setItem('glossaryApiModel', glossaryApiModel.value.trim());
+            localStorage.setItem('glossaryApiReasoningEffort', glossaryApiReasoningEffort.value);
+            if (glossaryApiKey.value.trim()) sessionStorage.setItem('glossaryApiKey', glossaryApiKey.value.trim());
+            else sessionStorage.removeItem('glossaryApiKey');
             if (translationApiKey.value.trim()) {
                 sessionStorage.setItem('translationApiKey', translationApiKey.value.trim());
             } else {

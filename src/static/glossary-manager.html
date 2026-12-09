@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Glossary Manager — Tolmach</title>
+    <link rel="icon" href="/static/assets/tolmach-favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/glossary-manager.css">
+    <script>
+        try {
+            const theme = localStorage.getItem('theme');
+            document.documentElement.classList.toggle('theme-dark', theme ? theme === 'dark'
+                : matchMedia('(prefers-color-scheme: dark)').matches);
+        } catch (error) {}
+    </script>
+    <script src="/glossary-manager.js" defer></script>
+</head>
+<body>
+    <div class="container">
+        <header class="app-topbar">
+            <div class="brand"><a href="/">Tolmach</a><span>Book Translator</span></div>
+            <nav class="local-status" aria-label="Primary navigation">
+                <a class="repo-link" href="/">Home</a><span class="sep">•</span>
+                <a class="repo-link" href="/guide.html">Guide</a><span class="sep">•</span>
+                <a class="repo-link" href="/settings.html">Settings</a><span class="sep">•</span>
+                <span class="current-nav" aria-current="page">Glossary Manager</span><span class="sep">•</span>
+                <a class="repo-link" href="/logs.html" title="Live log">Log</a>
+                <button id="theme" class="theme-toggle" type="button" aria-label="Switch theme" title="Switch theme"></button>
+            </nav>
+        </header>
+        <h1>Glossary Manager</h1>
+        <p id="status" role="status" class="status"></p>
+        <main id="workspace">
+            <aside class="card" aria-labelledby="library-title">
+                <div class="toolbar between">
+                    <h2 id="library-title">Shared glossaries</h2>
+                    <button id="create" class="primary" type="button">New glossary</button>
+                </div>
+                <ul id="library"></ul>
+            </aside>
+            <section id="editor" class="card" aria-labelledby="glossary-title" hidden>
+                <div class="toolbar between">
+                    <div><h2 id="glossary-title"></h2><p id="glossary-pair" class="muted"></p></div>
+                    <div class="toolbar">
+                        <button id="rename" type="button">Rename</button>
+                        <button id="copy" type="button">Copy</button>
+                        <button id="merge" type="button">Merge into this glossary</button>
+                        <button id="delete" class="warning" type="button">Delete glossary</button>
+                    </div>
+                </div>
+                <div class="toolbar between section">
+                    <div class="toolbar">
+                        <button id="add" type="button">Add term</button>
+                        <button id="remove-selected" class="warning" type="button">Delete selected</button>
+                    </div>
+                    <div class="toolbar">
+                        <button id="import" type="button">Import file</button>
+                        <input id="file" type="file" accept=".txt,.tsv,.csv" hidden>
+                        <select id="format" aria-label="Export format">
+                            <option value="txt">Tolmach TXT</option>
+                            <option value="tsv">TSV</option>
+                            <option value="csv">CSV</option>
+                        </select>
+                        <button id="export" type="button">Export saved</button>
+                    </div>
+                </div>
+                <div class="toolbar filters">
+                    <input id="search" type="search" placeholder="Search source, translation, or note" aria-label="Search source, translation, or note">
+                    <select id="mode-filter" aria-label="Filter by mode"><option value="">All modes</option></select>
+                    <select id="issue-filter" aria-label="Filter by issue">
+                        <option value="">All terms</option>
+                        <option value="matches">Duplicates and conflicts</option>
+                        <option value="invalid">Invalid terms</option>
+                    </select>
+                    <select id="sort" aria-label="Sort terms">
+                        <option value="source">Source A–Z</option><option value="-source">Source Z–A</option>
+                        <option value="target">Translation A–Z</option><option value="-target">Translation Z–A</option>
+                    </select>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr>
+                            <th scope="col" class="selection"><input id="select-page" type="checkbox" aria-label="Select all terms on this page"></th>
+                            <th scope="col">Source</th><th scope="col">Translation</th>
+                            <th scope="col" class="mode">Mode</th><th scope="col">Note</th>
+                            <th scope="col" class="row-actions">Actions</th>
+                        </tr></thead>
+                        <tbody id="terms"></tbody>
+                    </table>
+                </div>
+                <div class="toolbar between paging">
+                    <p id="counts" class="muted" aria-live="polite"></p>
+                    <div class="toolbar">
+                        <button id="previous" type="button">Previous</button><span id="page"></span>
+                        <button id="next" type="button">Next</button>
+                    </div>
+                </div>
+                <div class="toolbar section">
+                    <button id="save" class="primary" type="button">Save changes</button>
+                    <button id="discard" type="button">Discard changes</button>
+                    <button id="reload" type="button">Reload saved glossary</button>
+                    <span id="draft-status" class="muted" role="status"></span>
+                </div>
+            </section>
+            <section id="welcome" class="card muted">Open a shared glossary or create one to edit its terms.</section>
+        </main>
+    </div>
+
+    <dialog id="name-dialog" aria-labelledby="name-title">
+        <form id="name-form">
+            <h2 id="name-title"></h2>
+            <label class="field">Name <input id="name" required maxlength="80"></label>
+            <div id="language-fields" class="toolbar">
+                <label class="field">Source language <select id="source-language"></select></label>
+                <label class="field">Target language <select id="target-language"></select></label>
+            </div>
+            <p class="dialog-error warning" role="alert"></p>
+            <div class="toolbar section">
+                <button id="name-submit" class="primary" type="submit">Save</button>
+                <button data-close type="button">Cancel</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="merge-dialog" aria-labelledby="merge-title">
+        <form id="merge-form">
+            <h2 id="merge-title">Choose glossaries to merge</h2>
+            <p class="muted">Select glossaries with the same language pair. The source glossaries are kept.</p>
+            <fieldset id="merge-sources"><legend>Source glossaries</legend></fieldset>
+            <p class="dialog-error warning" role="alert"></p>
+            <div class="toolbar section">
+                <button id="merge-submit" class="primary" type="submit">Preview merge</button>
+                <button data-close type="button">Cancel</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="preview-dialog" class="wide-dialog" aria-labelledby="preview-title">
+        <h2 id="preview-title"></h2>
+        <p id="preview-counts" class="muted"></p>
+        <div class="toolbar filters">
+            <label>Matching terms
+                <select id="strategy">
+                    <option value="manual">Choose each entry</option>
+                    <option value="keep">Keep first (prefer current glossary)</option>
+                    <option value="replace">Use last incoming entry</option>
+                </select>
+            </label>
+            <select id="preview-filter" aria-label="Filter preview">
+                <option value="">All entries</option><option value="matches">Matches only</option>
+                <option value="invalid">Invalid only</option>
+            </select>
+        </div>
+        <ol id="preview-entries"></ol>
+        <div class="toolbar paging">
+            <button id="preview-previous" type="button">Previous</button><span id="preview-page"></span>
+            <button id="preview-next" type="button">Next</button>
+        </div>
+        <label id="skip-label"><input id="skip-invalid" type="checkbox"> Skip the invalid incoming entries</label>
+        <div class="toolbar section">
+            <button id="apply-preview" class="primary" type="button">Apply to draft</button>
+            <button data-close type="button">Cancel</button>
+        </div>
+    </dialog>
+</body>
+</html>

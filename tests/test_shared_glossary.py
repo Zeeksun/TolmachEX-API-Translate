@@ -167,10 +167,13 @@ class StandInTranslator:
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, 'DB_PATH', str(tmp_path / 'translations.db'))
+    monkeypatch.setattr(app_module, 'UPLOAD_FOLDER', str(tmp_path / 'uploads'))
+    monkeypatch.setattr(app_module, 'TRANSLATIONS_FOLDER', str(tmp_path / 'translations'))
+    Path(app_module.UPLOAD_FOLDER).mkdir()
+    Path(app_module.TRANSLATIONS_FOLDER).mkdir()
     app_module.init_db()
     monkeypatch.setattr(app_module, 'BookTranslator', StandInTranslator)
     StandInTranslator.proposed = []
-
     class AvailableOllama:
         def raise_for_status(self):
             pass
@@ -197,6 +200,12 @@ def _post(client, route, **extra):
     return response, body
 
 
+def _review_before_start(client, **extra):
+    preview, _ = _post(client, '/shared-terminology-preview', **extra)
+    assert preview.status_code == 200
+    return preview.get_json()
+
+
 def _completed(body):
     for line in body.splitlines():
         if line.startswith('data: '):
@@ -213,17 +222,23 @@ def _stored(name='My novel', target='german'):
         )
 
 
-def test_start_creates_the_shared_glossary_and_the_next_prepare_uses_it(client):
-    """The round trip the feature exists for: approve a glossary on chapter
-    one, and chapter two's Prepare comes back already corrected."""
-    response, _ = _post(
-        client, '/translate', sharedGlossary='My novel',
-        glossary='Darcy => Herr Darcy | exact {always formal}\nPemberley => Pemberley',
-    )
+def _seed_shared(name='My novel', terms=()):
+    with sqlite3.connect(app_module.DB_PATH) as connection:
+        shared_glossary.store(connection, (name, 'english', 'german'), terms)
+
+
+def test_start_keeps_shared_glossary_unchanged_and_prepare_still_reads_it(client):
+    """Start saves its book terminology without writing shared terms back."""
+    _seed_shared('My novel', [
+        GlossaryTerm('Darcy', 'Herr Darcy', 'exact', 'always formal'),
+    ])
+    fields = dict(sharedGlossary='My novel',
+                  glossary='Darcy => Herr Darcy | exact {always formal}\nPemberley => Pemberley')
+    preview = _review_before_start(client, **fields)
+    response, _ = _post(client, '/translate', **fields, sharedTerminologyReview=preview['review'])
     assert response.status_code == 200
     assert _stored() == (
-        'Darcy => Herr Darcy | exact {always formal}\n'
-        'Pemberley => Pemberley | inflectable'
+        'Darcy => Herr Darcy | exact {always formal}'
     )
 
     StandInTranslator.proposed = [
@@ -244,7 +259,7 @@ def test_start_creates_the_shared_glossary_and_the_next_prepare_uses_it(client):
 def test_a_conflict_is_judged_on_the_renderings_the_run_will_use(client):
     """Stage 0 proposed two distinct targets; the shared entry makes them the
     same. The warning has to see that, since that is what Start would run."""
-    _post(client, '/translate', sharedGlossary='My novel', glossary='Dursley => Dursleys')
+    _seed_shared('My novel', [GlossaryTerm('Dursley', 'Dursleys', 'inflectable')])
     StandInTranslator.proposed = [
         _record('Dursley', 'Dursley'), _record('Dursleys', 'Dursleys'),
     ]
@@ -273,35 +288,66 @@ def test_start_without_a_shared_glossary_writes_none(client):
 
     assert response.status_code == 200
     with sqlite3.connect(app_module.DB_PATH) as connection:
-        assert connection.execute(
-            'SELECT COUNT(*) FROM shared_glossary_terms'
-        ).fetchone()[0] == 0
+        assert connection.execute('SELECT COUNT(*) FROM shared_glossary_terms').fetchone()[0] == 0
 
 
-def test_start_leaves_local_terms_out_of_the_shared_glossary(client):
-    response, _ = _post(
-        client, '/translate', sharedGlossary='My novel',
-        glossary='Darcy => Darcy | exact\nRose => Rosa | exact',
-        sharedGlossaryLocal=json.dumps(['Rose']),
-    )
+def test_start_uses_reviewed_shared_terms_without_writing_back(client, monkeypatch):
+    seen = []
+
+    def translate(self, *args, terminology, **kwargs):
+        seen.append(terminology.prompt_context('Darcy met Wickham.'))
+        yield {'progress': 100, 'stage': 'stage1_completed'}
+
+    monkeypatch.setattr(StandInTranslator, 'translate_stage1', translate)
+    _seed_shared('My novel', [
+        GlossaryTerm('Darcy', 'Herr Darcy', 'preferred', 'Canonical note'),
+        GlossaryTerm('Wickham', 'Herr Wickham', 'exact'),
+        GlossaryTerm('Pemberley', 'Pemberley', 'exact'),
+    ])
+    fields = dict(sharedGlossary='My novel', glossary='darcy => Darcy | exact\nRose => Rosa | exact')
+    before = _stored()
+    warning = client.post('/shared-terminology-preview', json={
+        **fields, 'sourceLanguage': 'english', 'targetLanguage': 'german',
+    }).get_json()
+    assert warning['inherited'] == [{
+        'source': 'darcy', 'book': 'darcy => Darcy | exact',
+        'canonical': 'darcy => Herr Darcy | preferred {Canonical note}',
+    }]
+    preview = _review_before_start(client, **fields)
+    assert preview['inherited'][-1] == {
+        'source': 'Wickham', 'canonical': 'Wickham => Herr Wickham | exact',
+        'book': None, 'added': True,
+    }
+    assert _post(client, '/translate', **fields)[0].status_code == 409
+    response, _ = _post(client, '/translate', **fields, sharedTerminologyReview=preview['review'])
 
     assert response.status_code == 200
-    assert _stored() == 'Darcy => Darcy | exact'
-    # Local to the shared glossary, not to the run: the job still has both.
+    assert len(seen) == 1
+    assert all(value in seen[0] for value in ('Herr Darcy', 'Canonical note', 'Herr Wickham'))
+    assert all(value not in seen[0] for value in ('Rosa', 'Pemberley'))
+    assert _stored() == before
     with sqlite3.connect(app_module.DB_PATH) as connection:
         assert connection.execute(
-            'SELECT COUNT(*) FROM translation_terms'
-        ).fetchone()[0] == 2
+            'SELECT source_term, target_term, enforcement_mode, note FROM translation_terms ORDER BY id'
+        ).fetchall() == [
+            ('darcy', 'Herr Darcy', 'preferred', 'Canonical note'),
+            ('Rose', 'Rosa', 'exact', ''),
+            ('Wickham', 'Herr Wickham', 'exact', ''),
+        ]
+        assert connection.execute(
+            'SELECT COUNT(*) FROM workspace_glossaries'
+        ).fetchone()[0] == 0
 
 
 @pytest.mark.parametrize('extra', [
     {'glossary': 'Darcy is Herr Darcy'},
-    {'glossary': 'Darcy => Darcy', 'sharedGlossaryLocal': 'not json'},
-    {'glossary': 'Darcy => Darcy', 'sharedGlossaryLocal': '{"Darcy": true}'},
     {'glossary': 'Darcy => Darcy', 'file': (io.BytesIO(b'not a document'), 'broken.docx')},
 ])
 def test_a_start_that_is_refused_changes_no_shared_glossary(client, extra):
-    _post(client, '/translate', sharedGlossary='My novel', glossary='Darcy => Herr Darcy')
+    _seed_shared('My novel', [GlossaryTerm('Darcy', 'Herr Darcy')])
+    fields = dict(sharedGlossary='My novel', glossary='Darcy => Herr Darcy')
+    preview = _review_before_start(client, **fields)
+    _post(client, '/translate', **fields, sharedTerminologyReview=preview['review'])
 
     response, _ = _post(client, '/translate', **{'sharedGlossary': 'My novel', **extra})
 
@@ -320,8 +366,8 @@ def test_an_unusable_name_is_reported_instead_of_ignored(client, route):
 
 
 def test_shared_glossaries_can_be_listed_read_and_deleted(client, monkeypatch):
-    _post(client, '/translate', sharedGlossary='My novel', glossary='Darcy => Darcy | exact')
-    _post(client, '/translate', sharedGlossary='Essays', glossary='a => b\nc => d')
+    _seed_shared('My novel', [GlossaryTerm('Darcy', 'Darcy', 'exact')])
+    _seed_shared('Essays', [GlossaryTerm('a', 'b'), GlossaryTerm('c', 'd')])
 
     # Managing stored glossaries is local bookkeeping and must not need Ollama.
     def unexpected_ollama_check(*args, **kwargs):
@@ -350,21 +396,19 @@ def test_shared_glossaries_can_be_listed_read_and_deleted(client, monkeypatch):
     assert [entry['name'] for entry in remaining] == ['Essays']
 
 
-def test_the_interface_names_the_glossary_and_sends_what_to_keep_out():
+def test_start_names_the_shared_glossary_without_sending_writeback_fields():
     index_html = (
         Path(app_module.__file__).parent / 'static' / 'index.html'
     ).read_text(encoding='utf-8')
 
     assert 'id="sharedGlossaryName"' in index_html
-    # Prepare only names the glossary; Start also says which entries stay local.
     assert 'appendSharedGlossaryFields(formData);' in index_html
-    assert 'appendSharedGlossaryFields(formData, { withLocal: true });' in index_html
-    assert "formData.append('sharedGlossaryLocal', JSON.stringify(local));" in index_html
+    assert 'sharedGlossaryLocal' not in index_html
+    assert 'sharedGlossaryRevision' not in index_html
+    assert 'shared_glossary.store(conn, shared, terminology.terms' not in Path(app_module.__file__).read_text(encoding='utf-8')
 
 
-def test_keep_out_marks_are_saved_with_the_document_not_with_the_page():
-    """A tick that a reload forgets is a term written to the shared glossary
-    against the user's wish, with nothing on the page to say it happened."""
+def test_shared_term_marks_are_saved_with_the_document_not_with_the_page():
     index_html = (
         Path(app_module.__file__).parent / 'static' / 'index.html'
     ).read_text(encoding='utf-8')
@@ -390,3 +434,128 @@ def test_the_remembered_name_is_read_after_the_languages_are_restored():
         < startup.index('restoreSharedGlossaryChoice();')
         < startup.index('restoreSelectedDocument();')
     )
+
+
+MANAGED = {'name': 'Northern lands', 'sourceLanguage': 'en', 'targetLanguage': 'ru'}
+TERM = {'source': 'Straße', 'target': 'Улица', 'mode': 'exact', 'note': 'Реплика: «Да», | →'}
+
+
+def _manage(client, action, payload):
+    return client.post(f'/api/glossary-manager/{action}', json=payload)
+
+
+def test_manager_creates_edits_copies_renames_and_deletes(client, monkeypatch):
+    def offline(*args, **kwargs):
+        raise AssertionError('the glossary manager must work with Ollama stopped')
+
+    monkeypatch.setattr(app_module.requests, 'get', offline)
+    assert client.get('/glossary-manager.html').status_code == 200
+    with sqlite3.connect(app_module.DB_PATH) as connection:
+        shared_glossary.delete(connection, NOVEL)
+    response = _manage(client, 'create', MANAGED)
+    assert response.status_code == 200
+    original = response.get_json()
+    assert original['entries'] == []
+    assert client.get('/api/glossary-manager').get_json()['glossaries'][0]['terms'] == 0
+    assert _manage(client, 'create', MANAGED).status_code == 409
+
+    response = _manage(client, 'save', {**original, 'entries': [TERM]})
+    assert response.status_code == 200
+    saved = response.get_json()
+    assert saved['entries'][0] == {**TERM, 'key': 'strasse', 'issue': ''}
+    assert _manage(client, 'delete', original).status_code == 409
+    copied = _manage(client, 'copy', {**saved, 'newName': 'Copy'}).get_json()
+    renamed = _manage(client, 'rename', {**saved, 'newName': 'Renamed'}).get_json()
+    assert renamed['entries'] == copied['entries'] == saved['entries']
+    assert _manage(client, 'open', MANAGED).status_code == 404
+
+    empty = _manage(client, 'save', {**renamed, 'entries': []}).get_json()
+    assert empty['entries'] == []
+    assert _manage(client, 'delete', empty).status_code == 200
+    assert _manage(client, 'open', copied).get_json()['entries'] == saved['entries']
+
+
+@pytest.mark.parametrize('file_format', ['txt', 'tsv', 'csv'])
+def test_manager_round_trips_utf8_fields(client, file_format):
+    created = _manage(client, 'create', MANAGED).get_json()
+    saved = _manage(client, 'save', {**created, 'entries': [TERM]}).get_json()
+    content = _manage(client, 'export', {**saved, 'format': file_format}).get_json()['content']
+    preview = _manage(client, 'import', {'format': file_format, 'content': '\ufeff' + content}).get_json()
+    assert preview['entries'] == [{**saved['entries'][0], 'line': 1 if file_format == 'txt' else 2}]
+
+
+def test_import_and_merge_preserve_candidates_until_a_valid_choice_is_saved(client):
+    created = _manage(client, 'create', MANAGED).get_json()
+    saved = _manage(client, 'save', {**created, 'entries': [TERM]}).get_json()
+    source = _manage(client, 'create', {**MANAGED, 'name': 'Another book'}).get_json()
+    alternative = {**TERM, 'source': 'STRASSE', 'target': 'Дорога', 'mode': 'preferred'}
+    source = _manage(client, 'save', {**source, 'entries': [alternative]}).get_json()
+    preview = _manage(client, 'import', {
+        'format': 'txt', 'content': 'STRASSE => Дорога | preferred\nStraße => Улица\nbroken\n',
+    }).get_json()['entries']
+    assert [row['key'] for row in preview[:2]] == ['strasse', 'strasse']
+    assert preview[2]['issue'] and preview[2]['raw'] == 'broken'
+    assert _manage(client, 'import', {'format': 'csv', 'content': '"unclosed'}).status_code == 400
+    merged = _manage(client, 'merge', {**saved, 'names': ['Another book']}).get_json()['entries']
+    assert merged == [{**source['entries'][0], 'origin': 'Another book'}]
+    assert _manage(client, 'save', {**saved, 'entries': [TERM, *merged]}).status_code == 400
+    assert _manage(client, 'save', {**saved, 'entries': [{**TERM, 'target': ''}]}).status_code == 400
+    assert _manage(client, 'open', saved).get_json() == saved
+    accepted = _manage(client, 'save', {**saved, 'entries': merged}).get_json()
+    assert accepted['entries'] == source['entries']
+    assert _manage(client, 'open', source).get_json() == source
+
+
+def test_legacy_rows_are_registered_without_rewriting_them(conn):
+    conn.execute(
+        '''INSERT INTO shared_glossary_terms VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        (*NOVEL, 'darcy', 'Darcy', 'Дарси', 'preferred', 'Literary form', '2020-02-01 12:00:00'),
+    )
+    conn.commit()
+    app_module.init_db()
+    revision = shared_glossary.revision(conn, NOVEL)
+    assert revision
+    assert shared_glossary.listing(conn, *NOVEL[1:]) == [
+        {'name': NOVEL[0], 'terms': 1, 'updated_at': '2020-02-01 12:00:00'},
+    ]
+    assert shared_glossary.load(conn, NOVEL) == [GlossaryTerm('Darcy', 'Дарси', 'preferred', 'Literary form')]
+    app_module.init_db()
+    assert shared_glossary.revision(conn, NOVEL) == revision
+
+
+def test_prepare_uses_manager_edits_and_start_does_not_change_shared_glossary(client):
+    created = _manage(client, 'create', MANAGED).get_json()
+    term = {**TERM, 'source': 'Darcy', 'target': 'Дарси'}
+    saved = _manage(client, 'save', {**created, 'entries': [term]}).get_json()
+    StandInTranslator.proposed = [_record('Darcy', 'Guess')]
+    pair = {'sourceLanguage': 'en', 'targetLanguage': 'ru', 'sharedGlossary': MANAGED['name']}
+    _, body = _post(client, '/prepare', **pair)
+    event = _completed(body)
+    assert event['glossary'] == 'Darcy => Дарси | exact {' + TERM['note'] + '}'
+
+    fields = {**pair, 'glossary': event['glossary']}
+    previous_preview = _review_before_start(client, **fields)
+    changed = _manage(client, 'save', {**saved, 'entries': [{**term, 'target': 'Дэрси'}]}).get_json()
+    stale, _ = _post(client, '/translate', **fields, sharedTerminologyReview=previous_preview['review'])
+    assert stale.status_code == 409
+    fresh = stale.get_json()
+    assert fresh['inherited'][0]['canonical'] == 'Darcy => Дэрси | exact {' + TERM['note'] + '}'
+    response, _ = _post(client, '/translate', **fields, sharedTerminologyReview=fresh['review'])
+    assert response.status_code == 200
+    assert _manage(client, 'open', changed).get_json() == changed
+    with sqlite3.connect(app_module.DB_PATH) as connection:
+        assert connection.execute('SELECT COUNT(*) FROM translations').fetchone() == (1,)
+        assert connection.execute('SELECT target_term FROM translation_terms').fetchone() == ('Дэрси',)
+        assert [row[0] for row in connection.execute(
+            'SELECT target_term FROM shared_glossary_terms WHERE name = ?', (MANAGED['name'],)
+        )] == ['Дэрси']
+
+
+def test_manager_glossary_can_exceed_the_per_book_term_limit(client):
+    glossary = _manage(client, 'create', MANAGED).get_json()
+    terms = [{**TERM, 'source': f'Term {index}'} for index in range(2100)]
+    saved = _manage(client, 'save', {**glossary, 'entries': terms}).get_json()
+    assert len(saved['entries']) == 2100
+    content = _manage(client, 'export', {**saved, 'format': 'txt'}).get_json()['content']
+    imported = _manage(client, 'import', {'format': 'txt', 'content': content}).get_json()['entries']
+    assert len(imported) == 2100 and imported[-1]['source'] == 'Term 2099'

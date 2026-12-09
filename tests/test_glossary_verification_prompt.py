@@ -108,7 +108,8 @@ def test_the_automatic_verifier_is_never_asked_to_write_one(monkeypatch):
     rejects any note it returns, so inviting one would fail the whole call."""
     recorded = {}
 
-    def fake_verify(provider, prompt, glossary, submitted_key, submitted_model):
+    def fake_verify(provider, prompt, glossary, submitted_key, submitted_model, *, base_url, api_format):
+        assert base_url is None and api_format == 'responses'
         recorded['prompt'] = prompt
         recorded['glossary'] = glossary
         return FrontierResult(
@@ -164,7 +165,8 @@ def test_frontier_provider_catalog_exposes_no_secret_values(monkeypatch):
 def test_frontier_route_returns_reviewable_changes_without_applying_them(monkeypatch):
     recorded = {}
 
-    def fake_verify(provider, prompt, glossary, submitted_key, submitted_model):
+    def fake_verify(provider, prompt, glossary, submitted_key, submitted_model, *, base_url, api_format):
+        assert base_url is None and api_format == 'responses'
         recorded.update({
             'provider': provider,
             'prompt': prompt,
