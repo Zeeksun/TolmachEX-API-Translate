@@ -130,17 +130,19 @@ def copy_sources(app):
 
 
 def remove_package_tests(runtime):
-    """Keep package test suites and sample test data out of the release."""
-    for package in ('numpy', 'scipy', 'sklearn', 'pandas', 'PIL', 'lxml', 'dateutil',
-                    'rapidfuzz', 'regex', 'torch', 'tokenizers'):
-        folder = runtime / 'site-packages' / package
-        if folder.is_dir():
-            for candidate in folder.rglob('tests'):
-                if candidate.is_dir():
-                    shutil.rmtree(candidate)
-            for candidate in folder.rglob('test'):
-                if candidate.is_dir():
-                    shutil.rmtree(candidate)
+    """Keep dependency test suites and bytecode caches out of the release."""
+    for package in runtime.joinpath('site-packages').iterdir():
+        if not package.is_dir() or package.name.endswith('.dist-info'):
+            continue
+        for candidate in package.rglob('tests'):
+            if candidate.is_dir():
+                shutil.rmtree(candidate)
+        for candidate in package.rglob('test'):
+            if candidate.is_dir():
+                shutil.rmtree(candidate)
+    for candidate in runtime.joinpath('site-packages').rglob('__pycache__'):
+        if candidate.is_dir():
+            shutil.rmtree(candidate)
 
 
 def archive(root, destination, paths, prefix=''):
