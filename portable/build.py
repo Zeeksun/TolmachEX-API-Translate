@@ -129,6 +129,20 @@ def copy_sources(app):
         shutil.copy2(PORTABLE / name, app / name)
 
 
+def remove_package_tests(runtime):
+    """Keep package test suites and sample test data out of the release."""
+    for package in ('numpy', 'scipy', 'sklearn', 'pandas', 'PIL', 'lxml', 'dateutil',
+                    'rapidfuzz', 'regex', 'torch', 'tokenizers'):
+        folder = runtime / 'site-packages' / package
+        if folder.is_dir():
+            for candidate in folder.rglob('tests'):
+                if candidate.is_dir():
+                    shutil.rmtree(candidate)
+            for candidate in folder.rglob('test'):
+                if candidate.is_dir():
+                    shutil.rmtree(candidate)
+
+
 def archive(root, destination, paths, prefix=''):
     with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as result:
         for path in sorted(paths, key=lambda item: item.as_posix()):
@@ -164,6 +178,7 @@ def build(*, make_zip=False):
         runtime = stage / 'runtime'
         print('Сборка приложения из текущих исходников.', flush=True)
         shutil.copytree(dependency_runtime, runtime)
+        remove_package_tests(runtime)
         (runtime / 'pythonw.exe').rename(runtime / 'TolmachEX.Desktop.exe')
         shutil.copy2(PORTABLE / 'TolmachEX.Desktop.exe.config', runtime)
         copy_sources(runtime / 'app')
