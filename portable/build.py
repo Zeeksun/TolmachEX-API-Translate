@@ -119,7 +119,7 @@ def prepared_runtime():
 
 def copy_sources(app):
     def exclude(folder, names):
-        types = {'.py', '.md', '.html', '.css', '.js', '.svg', '.png'}
+        types = {'.py', '.md', '.html', '.css', '.js', '.svg', '.png', '.ico'}
         return [name for name in names if name.startswith(('.', '__pycache__')) or
                 ((Path(folder) / name).is_file() and Path(name).suffix not in types)]
 
@@ -167,7 +167,9 @@ def build(*, make_zip=False):
         copy_sources(runtime / 'app')
         launcher = stage / 'TolmachEX.exe'
         subprocess.run([str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
-                        '/reference:System.Windows.Forms.dll', '/out:' + str(launcher),
+                        '/reference:System.Windows.Forms.dll',
+                        '/win32icon:' + str(REPO / 'src' / 'static' / 'assets' / 'tolmachex.ico'),
+                        '/out:' + str(launcher),
                         str(PORTABLE / 'Launcher.cs')], check=True)
         shutil.copy2(launcher, stage / 'Import Legacy Data.exe')
         shutil.copy2(PORTABLE / 'PORTABLE.md', stage / 'PORTABLE.md')

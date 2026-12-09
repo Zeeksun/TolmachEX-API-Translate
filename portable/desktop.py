@@ -16,6 +16,10 @@ from paths import configure, import_legacy, instance_lock, read_json, write_json
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+APP_ICON = HERE / 'src' / 'static' / 'assets' / 'tolmachex.ico'
+if not APP_ICON.is_file():
+    APP_ICON = ROOT / 'src' / 'static' / 'assets' / 'tolmachex.ico'
+APP_USER_MODEL_ID = 'Zeeksun.TolmachEX'
 TITLE = 'TOLMACHEX · BOOK TRANSLATOR · V1.0'
 
 
@@ -123,6 +127,30 @@ def install_webview_hooks(winforms, service, state_file):
 
     winforms.Chromium.EdgeChrome = TolmachWebView
 
+    if APP_ICON.is_file():
+        base_form = winforms.BrowserView.BrowserForm
+
+        class TolmachBrowserForm(base_form):
+            def __init__(self, window, cache_dir):
+                super().__init__(window, cache_dir)
+                self.Icon = winforms.Icon(str(APP_ICON))
+
+        winforms.BrowserView.BrowserForm = TolmachBrowserForm
+    else:
+        logging.warning('TolmachEX application icon is missing: %s', APP_ICON)
+
+
+def set_app_user_model_id():
+    try:
+        set_id = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+        set_id.argtypes = [ctypes.c_wchar_p]
+        set_id.restype = ctypes.c_long
+        result = set_id(APP_USER_MODEL_ID)
+        if result:
+            logging.warning('Could not set Windows AppUserModelID: HRESULT 0x%08X', result)
+    except Exception:
+        logging.warning('Could not set Windows AppUserModelID', exc_info=True)
+
 
 def run_window(root):
     sys.path.insert(0, str(HERE / 'src'))
@@ -192,6 +220,7 @@ def run_window(root):
 def main():
     root = ROOT
     try:
+        set_app_user_model_id()
         with instance_lock(root):
             scratch = configure(root)
             error_log(root)
