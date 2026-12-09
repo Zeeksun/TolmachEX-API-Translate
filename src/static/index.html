@@ -4,7 +4,7 @@
     <script src="/portable.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tolmach — Book Translator</title>
+    <title>TolmachEX — Book Translator</title>
     <link rel="icon" href="/static/assets/tolmach-favicon.svg" type="image/svg+xml">
     <style>
         * {
@@ -292,6 +292,7 @@
 
         .app-topbar { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 0; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
         .brand { display: flex; align-items: baseline; gap: 15px; letter-spacing: .09em; text-transform: uppercase; }
+        .brand-descriptor::before, .brand-version::before { content: '·'; margin-right: 15px; opacity: .5; }
         /* The wordmark doubles as the way back to the workspace. */
         .brand-name { font-size: .95rem; font-weight: 700; color: var(--ink); text-decoration: none; }
         a.brand-name:hover { color: var(--accent); }
@@ -771,7 +772,7 @@
 <body>
     <div class="container">
         <header class="app-topbar">
-            <div class="brand"><a class="brand-name" href="/">Tolmach</a><span class="brand-descriptor">Book Translator</span><span class="brand-version">v3.2</span></div>
+            <div class="brand"><a class="brand-name" href="/"></a><span class="brand-descriptor"></span></div>
             <nav class="local-status" aria-label="Primary navigation">
                 <a class="current-nav" data-section="home" href="/">Home</a>
                 <span class="sep">•</span><a class="repo-link" data-section="guide" href="/guide.html">Guide</a>
@@ -908,7 +909,7 @@
                     <h2>Format and modes</h2>
                     <p class="form-hint" id="prepareStatus" data-default="Upload the source text with → 1 UPLOAD below, then click → PREPARE. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book.">Upload the source text with → 1 UPLOAD below, then click → PREPARE. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book.</p>
                     <p class="form-hint">Review the list before you start: delete what you don't need, correct a wrong translation, add what the scan missed. Entries can be edited until you click → 2 START.</p>
-                    <p class="form-hint">Choose a <strong>shared glossary</strong> to use the series terminology. Review the final terms before starting the translation. To change a canonical term, use <strong>Update Shared Glossary</strong> or <strong>Glossary Manager</strong>.</p>
+                    <p class="form-hint">For series terminology, select a <strong>Shared Glossary</strong>, run <strong>Prepare</strong>, then <strong>Sync with Shared Glossary</strong>. Review the merged book glossary and edit new terms. Use <strong>Update Shared Glossary</strong> when you explicitly approve changes to canonical terms. <strong>Start</strong> does not update the Shared Glossary automatically.</p>
                     <p class="form-hint">Format: <code>source term =&gt; translation [| mode] {note}</code><br>One entry per line. The <code>=&gt;</code> is required. If you omit the mode, inflectable is used.</p>
                     <p class="form-hint">A <code>{note}</code> is optional free text in braces at the end of the line — anything you know that the source does not say outright: <code>Rom =&gt; Rom | inflectable {c'est un garçon de huit ans}</code>. The model is told to follow it; no test can check it. Write it in the language you are translating into, since that is the text the note has to shape. <strong>Copy frontier prompt</strong> can propose notes for you: the model identifies the book from its title and author, researches the lore, and adds a note only where it is certain. Read them before you paste the answer back — a wrong note is one the translator will obey.</p>
 
@@ -987,7 +988,7 @@
         <aside class="job-card">
             <div class="eyebrow">Current job</div>
             <h2>Your translation desk</h2>
-            <p>Press <span style="letter-spacing: .08em;">UPLOAD</span> to add a file.<br>Choose a language pair and genre. Set translation, refinement, verifier, glossary-preparation, and judge models in <span style="letter-spacing: .08em;">SETTINGS</span>.<br>Open <span style="letter-spacing: .08em;">GLOSSARY</span> and prepare it from the source. Press <span style="letter-spacing: .08em;">PREPARE</span> to generate and review the proposed terms.<br>Press <span style="letter-spacing: .08em;">START</span> to translate.<br>Once the draft is ready, press <span style="letter-spacing: .08em;">CONTINUE</span> to refine.</p>
+            <p>Press <span style="letter-spacing: .08em;">UPLOAD</span> and choose a language pair and genre. Set up providers in <span style="letter-spacing: .08em;">SETTINGS</span>.<br>For series terms, select a <span style="letter-spacing: .08em;">SHARED GLOSSARY</span>. Press <span style="letter-spacing: .08em;">PREPARE</span>, then <span style="letter-spacing: .08em;">SYNC WITH SHARED GLOSSARY</span> and review the merged terms. Update the shared glossary only when you want to approve canonical changes.<br>Press <span style="letter-spacing: .08em;">START</span> to translate. Start does not update the shared glossary.<br>When the draft is ready, optionally press <span style="letter-spacing: .08em;">CONTINUE</span> to refine; Refinement can be skipped in Settings.</p>
 
             <div class="rail-section">
                 <div class="section-title">Progress</div>
@@ -1313,7 +1314,7 @@
         </section>
         <footer class="footer-note">
             <strong>Copyright (C) 2024-2026 Artem Kazakov Kozlov</strong>
-            <p>Tolmach Book Translator is free and open-source software released under the GNU Affero General Public License version 3 only (AGPL-3.0-only). Tolmach does not claim ownership of your source texts or of any generated output.</p>
+            <p>TolmachEX is a fork of Tolmach Book Translator, free and open-source software released under the GNU Affero General Public License version 3 only (AGPL-3.0-only). TolmachEX does not claim ownership of your source texts or of any generated output.</p>
             <p>You are solely responsible for ensuring that you have the legal right to use, translate, edit, and publish the source text, and for complying with all applicable copyright and intellectual-property laws.</p>
             <div class="footer-note-compact">
                 <p>You are also responsible for reviewing and complying with the licenses, terms of service, and usage restrictions of all models and third-party dependencies (including commercial APIs), as well as any limitations on the use of generated output. Tolmach does not verify or guarantee compliance with any third-party terms.</p>

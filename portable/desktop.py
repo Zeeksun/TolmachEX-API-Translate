@@ -16,7 +16,7 @@ from paths import configure, import_legacy, instance_lock, read_json, write_json
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-TITLE = 'TolmachEX'
+TITLE = 'TOLMACHEX · BOOK TRANSLATOR · V1.0'
 
 
 def message(text, flags=0x40):

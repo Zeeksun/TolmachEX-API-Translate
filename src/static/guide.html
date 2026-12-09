@@ -4,7 +4,7 @@
     <script src="/portable.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Guide — Tolmach</title>
+    <title>Guide — TolmachEX</title>
     <link rel="icon" href="/static/assets/tolmach-favicon.svg" type="image/svg+xml">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -30,6 +30,7 @@
 
         .app-topbar { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 0; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
         .brand { display: flex; align-items: baseline; gap: 15px; letter-spacing: .09em; text-transform: uppercase; }
+        .brand-descriptor::before, .brand-version::before { content: '·'; margin-right: 15px; opacity: .5; }
         .brand-name { color: var(--ink); font-size: .95rem; font-weight: 700; text-decoration: none; }
         a.brand-name:hover { color: var(--accent); }
         .brand-descriptor { color: var(--ink); opacity: .65; font-size: .8rem; font-weight: 500; }
@@ -133,7 +134,7 @@
 <body>
     <div class="container">
         <header class="app-topbar">
-            <div class="brand"><a class="brand-name" href="/">Tolmach</a><span class="brand-descriptor">Book Translator</span><span class="brand-version">v3.2</span></div>
+            <div class="brand"><a class="brand-name" href="/"></a><span class="brand-descriptor"></span></div>
             <nav class="local-status" aria-label="Primary navigation">
                 <a class="repo-link" href="/">Home</a>
                 <span class="sep">•</span><span class="current-nav" aria-current="page">Guide</span>
@@ -158,17 +159,18 @@
                         <ol class="steps">
                             <li>
                                 <div class="step-title">Configure models in <a href="/settings.html">Settings</a></div>
-                                <p>Assign the five local Ollama roles: Glossary preparation, Translation, Refinement, Verifier, and Judge. Use TranslateGemma only for Translation. Verifier should differ from Refinement; Judge should differ from Translation. A stack that personally produced good results for the author: Glossary preparation <code>gemma4:31b-cloud</code> (32.7B), Translation <code>translategemma:27b</code> (27.4B), Refinement <code>gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code>mistral-large-4:cloud</code> (cloud open-source models).</p>
+                                <p>Choose Local Ollama or Custom API independently for Glossary Preparation and Translation. Refinement, Verifier, and Judge use local Ollama models. Use TranslateGemma only for Translation. Verifier should differ from Refinement; Judge should differ from Translation. A stack that personally produced good results for the author: Glossary preparation <code>gemma4:31b-cloud</code> (32.7B), Translation <code>translategemma:27b</code> (27.4B), Refinement <code>gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code>mistral-large-4:cloud</code> (cloud open-source models).</p>
                             </li>
                             <li>
                                 <div class="step-title">Upload the source — <code>→ 1 UPLOAD</code></div>
                                 <p>Select or drop a <code>.txt</code>, <code>.epub</code>, <code>.pdf</code>, or <code>.docx</code> file. A PDF is read as text — lines are rejoined into paragraphs, and chapter bookmarks or clear chapter headings become chapter breaks when they can be trusted. A scanned PDF with no text layer is refused. A DOCX keeps Heading&nbsp;1 sections as chapters when present. Choose source language, target language, and genre. The Original text panel shows a preview; Tolmach processes the full uploaded file.</p>
                             </li>
                             <li>
-                                <div class="step-title">Prepare and review the glossary — optional</div>
+                                <div class="step-title">Prepare, sync, and review the glossary</div>
                                 <p>Open <strong>Glossary</strong> and press <strong>→ PREPARE</strong>. Tolmach scans the whole source, groups recurring names and terms, and proposes target renderings. Existing glossary text is not overwritten.</p>
                                 <p>A full novel takes a while, so the Progress rail reports the stage: extracting names, resolving which source forms name one entity, proposing renderings, then checking for conflicts. The Pause button beside the bar works here as it does on Start and Continue.</p>
                                 <p>Review every line before Start. Delete noise, correct wrong renderings, and add missing terms. The editable draft is saved for this document and language pair, so it does not leak into another book.</p>
+                                <p>For a series, choose a <strong>Shared Glossary</strong> before Prepare. After Prepare finishes, press <strong>Sync with Shared Glossary</strong> to apply canonical terms and review new entries. Use <strong>Update Shared Glossary</strong> to explicitly approve book entries for the shared list. <strong>Start</strong> does not update it automatically.</p>
                             </li>
                             <li>
                                 <div class="step-title">Verify glossary renderings — optional</div>
@@ -184,7 +186,7 @@
                                 <div class="note">Pausing is not a save point. Use <strong>Resume</strong> in the Archive to continue a job after an interrupt, a server restart, or a machine that went to sleep.</div>
                             </li>
                             <li>
-                                <div class="step-title">Refine the draft — <code>→ 3 CONTINUE</code></div>
+                                <div class="step-title">Optionally refine the draft — <code>→ 3 CONTINUE</code></div>
                                 <p>Refinement proposes located edits instead of rewriting whole chunks. Verifier compares each patch with the draft against the source; only accepted edits enter the final text. Current job shows found, applied, vetoed, and failed review counts. <a href="/logs.html" target="tolmach-log">Log</a> shows the same process per chunk.</p>
                                 <div class="note"><strong>Refinement mode</strong> in Settings changes what Continue does. <em>Suggest only</em> runs Refinement but writes nothing into the text: every proposed fix waits in Review for you to apply, and Verifier is not used. <em>Skip refinement</em> calls no model and keeps the draft as the final text. In Review, <strong>Restore draft</strong> puts a chunk's draft back into Final.</div>
                                 <div class="note">A chunk left in the source language is the one fault this pass is built to catch: it is reported as <code>untranslated</code> and patched at any severity, because whether a passage is translated is not a matter of degree. Edits are also refused when they would carry the source text back into the page, write in the source language, put a source word back as a glossary rendering, delete most of the span they replace, or print the passage that follows them a second time — in which case the draft is kept exactly as it was, and the count of edits that were not applied is shown under Refinement. That count also includes an error reported about text that is not in the draft at all, which is the commonest way a review produces nothing usable; the log names the reason for each. A name the glossary agreed to keep in the source language — <code>Rom =&gt; Rom</code>, or any English name left as it is in a French page — is a rendering and is never refused as the source word put back.</div>
@@ -345,7 +347,7 @@
 
         <footer class="footer-note">
             <strong>Disclaimer</strong>
-            <p>Tolmach Book Translator is free and open-source software released under the GNU Affero General Public License version 3 only (AGPL-3.0-only). Copyright (C) 2024-2026 Artem Kazakov Kozlov. Tolmach does not claim ownership of your source texts or of any generated output.</p>
+            <p>TolmachEX is a fork of Tolmach Book Translator, free and open-source software released under the GNU Affero General Public License version 3 only (AGPL-3.0-only). Copyright (C) 2024-2026 Artem Kazakov Kozlov. TolmachEX does not claim ownership of your source texts or of any generated output.</p>
             <p>You are solely responsible for ensuring that you have the legal right to use, translate, edit, and publish the source text, and for complying with all applicable copyright and intellectual-property laws.</p>
             <div class="footer-note-compact">
                 <p>You are also responsible for reviewing and complying with the licenses, terms of service, and usage restrictions of all models and third-party dependencies (including commercial APIs), as well as any limitations on the use of generated output. Tolmach does not verify or guarantee compliance with any third-party terms.</p>

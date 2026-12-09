@@ -1,5 +1,6 @@
 // The browser edition keeps its original storage. The Windows window uses
 // files for durable settings and a process-only store for provider keys.
+const TOLMACHEX_VERSION = '1.0';
 const portableMode = Boolean(window.chrome?.webview);
 const portableApi = '/api/portable';
 
@@ -33,6 +34,37 @@ const tolmachSession = portableMode ? {
     setItem: (key, value) => portableStorageRequest('/session', {key, value: String(value)}),
     removeItem: key => portableStorageRequest('/session', {key, value: null}),
 } : window.sessionStorage;
+
+// Keep the fork's public identity and version consistent on every app page.
+function applyTolmachEXBranding() {
+    document.querySelectorAll('.brand').forEach(brand => {
+        const name = brand.querySelector('.brand-name') || brand.querySelector('a');
+        if (name) {
+            name.textContent = 'TolmachEX';
+            name.setAttribute('aria-label', 'TolmachEX Home');
+        }
+        let descriptor = brand.querySelector('.brand-descriptor');
+        if (!descriptor) {
+            descriptor = document.createElement('span');
+            descriptor.className = 'brand-descriptor';
+            brand.append(descriptor);
+        }
+        descriptor.textContent = 'Book Translator';
+        let version = brand.querySelector('.brand-version');
+        if (!version) {
+            version = document.createElement('span');
+            version.className = 'brand-version';
+            brand.append(version);
+        }
+        version.textContent = `V${TOLMACHEX_VERSION}`;
+    });
+    if (document.title) {
+        const pageTitle = document.title.replace(/Tolmach(?:EX)?/g, 'TolmachEX').replace(/\s*[·|—]\s*V?\d+(?:\.\d+)*$/, '');
+        document.title = `${pageTitle} · V${TOLMACHEX_VERSION}`;
+    }
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyTolmachEXBranding, {once:true});
+else applyTolmachEXBranding();
 
 const preferenceKeys = /^(?:theme|(?:workspaceSourceLanguage|workspaceTargetLanguage|workspaceGenre)|refinementMode|(?:translation|entity|judge|refinement|verifier|glossary|generalInstruct)Model|(?:translation|glossary)Backend|glossaryApiIndependentMigrationV1|frontier(?:Provider|BaseUrl|ApiFormat)|(?:translation|glossary)Api(?:BaseUrl|Format|Model|ReasoningEffort)|(?:frontierModel|sharedGlossary|sharedGlossaryMarks):[A-Za-z0-9:_-]{1,160})$/;
 

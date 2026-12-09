@@ -27,7 +27,8 @@ ASCII_LOGO = r"""  _____ ___  _     __  __    _    ____ _   _
    | || |_| | |___| |  | |/ ___ \ |___|  _  |
    |_| \___/|_____|_|  |_/_/   \_\____|_| |_|"""
 
-SUBTITLE = 'B O O K   T R A N S L A T O R  v3.2'
+APP_VERSION = '1.0'
+SUBTITLE = f'T O L M A C H E X  ·  B O O K   T R A N S L A T O R  ·  V{APP_VERSION}'
 # Tones taken from :root in static/index.html.
 _ACCENT = '\033[1m\033[38;2;91;124;153m'
 _CREAM = '\033[1m\033[38;2;240;214;170m'

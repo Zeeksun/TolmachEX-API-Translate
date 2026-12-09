@@ -4,7 +4,7 @@
     <script src="/portable.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Settings — Tolmach</title>
+    <title>Settings — TolmachEX</title>
     <link rel="icon" href="/static/assets/tolmach-favicon.svg" type="image/svg+xml">
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -15,6 +15,7 @@
         .container { max-width:1920px; margin:0 auto; padding:0 26px 44px; }
         .app-topbar { display:flex; align-items:center; justify-content:space-between; gap:24px; padding:16px 0; margin-bottom:18px; border-bottom:1px solid var(--line); }
         .brand { display:flex; align-items:baseline; gap:15px; letter-spacing:.09em; text-transform:uppercase; }
+        .brand-descriptor::before, .brand-version::before { content:'·'; margin-right:15px; opacity:.5; }
         .brand-name { font-size:.95rem; font-weight:700; color:var(--ink); text-decoration:none; }a.brand-name:hover { color:var(--accent); }.brand-descriptor { font-size:.8rem; font-weight:500; opacity:.65; }.brand-version { font-size:.72rem; color:var(--faint); }
         .local-status { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:.72rem; font-weight:500; letter-spacing:.09em; text-transform:uppercase; }.local-status .sep { color:#d1d5db; }
         .repo-link { color:var(--muted); text-decoration:none; }.repo-link:hover { color:var(--accent); text-decoration:underline; }.current-nav { color:var(--ink); }
@@ -42,7 +43,7 @@
 <body>
     <div class="container">
         <header class="app-topbar">
-            <div class="brand"><a class="brand-name" href="/">Tolmach</a><span class="brand-descriptor">Book Translator</span><span class="brand-version">v3.2</span></div>
+            <div class="brand"><a class="brand-name" href="/"></a><span class="brand-descriptor"></span></div>
             <nav class="local-status" aria-label="Primary navigation">
                 <a class="repo-link" href="/">Home</a><span class="sep">•</span><a class="repo-link" href="/guide.html">Guide</a><span class="sep">•</span><span class="current-nav" aria-current="page">Settings</span><span class="sep">•</span><a class="repo-link" href="/glossary-manager.html">Glossary Manager</a><span class="sep">•</span><a class="repo-link" href="/logs.html" title="Live log">Log</a>
                 <span class="sep">•</span><button type="button" class="theme-toggle" id="themeToggle" title="Switch theme" aria-label="Switch theme"></button>
@@ -51,12 +52,14 @@
         <main>
             <div class="page-head">
                 <div class="eyebrow">Settings</div>
-                <h1>Choose a model for each role</h1>
-                <p>Choose models for glossary preparation, translation, editing, and verification. The right panel shows the neural components used by local glossary preparation and quality checks.</p>
+                <h1>Settings</h1>
+                <p>Choose providers and models for each part of the translation workflow. Your existing choices remain saved independently for glossary preparation and translation.</p>
             </div>
             <div class="settings-columns">
             <section class="card">
-                <p>Tolmach loads these lists automatically from your local Ollama server.<br>To add a model, pull it in <a href="https://ollama.com" target="_blank" rel="noopener noreferrer">Ollama</a> and reload this page; Tolmach will add it to the lists. A separate model choice is saved for each role.</p>
+                <h2>Glossary Preparation</h2>
+                <p>Choose how TolmachEX prepares book terminology. Local Ollama uses the installed local components; Custom API sends book excerpts to the selected endpoint.</p>
+                <p>TolmachEX loads these lists automatically from your local Ollama server.<br>To add a model, pull it in <a href="https://ollama.com" target="_blank" rel="noopener noreferrer">Ollama</a> and reload this page; it will appear in the lists. A separate model choice is saved for each role.</p>
                 <p>A stack that personally produced good results for the author: Glossary preparation <code>gemma4:31b-cloud</code> (32.7B), Translation <code>translategemma:27b</code> (27.4B), Refinement <code>gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code>mistral-large-4:cloud</code> (cloud open-source models).</p>
                 <div class="form-group">
                     <label class="role-heading" for="glossaryBackend">Glossary preparation provider</label>
@@ -72,8 +75,12 @@
                     <div class="form-group"><label class="role-heading" for="glossaryApiFormat">API Format</label><select id="glossaryApiFormat"><option value="chat_completions">OpenAI Chat Completions API</option><option value="responses">OpenAI Responses API</option></select></div>
                     <div class="form-group"><label class="role-heading" for="glossaryApiModel">Model ID</label><input id="glossaryApiModel" type="text" spellcheck="false" placeholder="gpt-6-luna"><p class="hint">The exact model identifier accepted by your provider.</p></div>
                     <div class="form-group"><label class="role-heading" for="glossaryApiReasoningEffort">Reasoning effort</label><select id="glossaryApiReasoningEffort"><option value="none">None — fastest, recommended for translation</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Maximum</option><option value="auto">Provider default</option></select></div>
-                    <div class="form-group"><label class="role-heading" for="glossaryApiKey">API Key</label><input id="glossaryApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste API key"><p class="hint">Kept only in this browser tab's session storage. It is not saved in translations.db or application logs.</p></div>
+                    <div class="form-group"><label class="role-heading" for="glossaryApiKey">API Key</label><input id="glossaryApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste API key"><p class="hint">Kept only for this browser tab or Portable app session. It is not saved in translations.db or application logs.</p></div>
                 </div>
+            </section>
+            <section class="card">
+                <h2>Translation</h2>
+                <p>Choose the provider that creates the first draft. This setup is independent from Glossary Preparation.</p>
                 <div class="form-group">
                     <label class="role-heading" for="translationBackend">Translation provider</label>
                     <select id="translationBackend">
@@ -88,22 +95,31 @@
                     <div class="form-group"><label class="role-heading" for="translationApiFormat">API Format</label><select id="translationApiFormat"><option value="chat_completions">OpenAI Chat Completions API</option><option value="responses">OpenAI Responses API</option></select></div>
                     <div class="form-group"><label class="role-heading" for="translationApiModel">Model ID</label><input id="translationApiModel" type="text" spellcheck="false" placeholder="gpt-6-luna"><p class="hint">The exact model identifier accepted by your provider.</p></div>
                     <div class="form-group"><label class="role-heading" for="translationApiReasoningEffort">Reasoning effort</label><select id="translationApiReasoningEffort"><option value="none">None — fastest, recommended for translation</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Maximum</option><option value="auto">Provider default</option></select><p class="hint">GPT-6 Luna supports None. Other models may require a different setting or Provider default.</p></div>
-                    <div class="form-group"><label class="role-heading" for="translationApiKey">API Key</label><input id="translationApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste API key"><p class="hint">Kept only in this browser tab's session storage. It is not saved in translations.db or application logs. After closing the browser, re-enter it before resuming an interrupted API translation.</p></div>
+                    <div class="form-group"><label class="role-heading" for="translationApiKey">API Key</label><input id="translationApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste API key"><p class="hint">Kept only for this browser tab or Portable app session. It is not saved in translations.db or application logs. After closing the app, re-enter it before resuming an interrupted API translation.</p></div>
                 </div>
+            </section>
+            <section class="card">
+                <h2>Refinement &amp; Verification</h2>
+                <p>Refinement proposes edits during Continue. The Verifier checks those edits before they are applied. Refinement is optional and can be skipped.</p>
                 <div class="form-group"><label class="role-heading" for="refinementModel">Refinement</label><select id="refinementModel" disabled><option>Loading models…</option></select><p class="hint">Runs during the Continue stage after the first draft and rewrites it. Its accepted edits become the final text, so choose a capable general instruct model with strong editing and instruction-following ability. It may share the general instruct model used for Glossary preparation and Judge when hardware or installed-model limits require reuse, but Verifier must still be different. A weak choice either changes too little or replaces good wording with worse text.</p></div>
                 <div class="form-group"><label class="role-heading" for="verifierModel">Verifier</label><select id="verifierModel" disabled><option>Loading models…</option></select><p class="hint" id="verifierHint">Runs during the Verify stage after Refinement and accepts or rejects every proposed edit before it is kept. Choose a model different from Refinement, ideally with more parameters than the Refinement model. A weak or self-reviewing verifier may follow A/B position instead of the source; Tolmach detects that pattern and retries once without ordered versions.</p></div>
                 <div class="form-group"><label class="role-heading" for="refinementMode">Refinement mode</label><select id="refinementMode"><option value="auto">Apply verified fixes automatically</option><option value="manual">Suggest only — I apply every fix myself</option><option value="skip">Skip refinement — the draft is final</option></select><p class="hint">What Continue does with the draft. <em>Apply verified fixes automatically</em> patches the errors Refinement reports and Verifier accepts. <em>Suggest only</em> still runs Refinement, but writes nothing into the text: every proposed fix waits in Review for you to apply, and Verifier is not used. <em>Skip refinement</em> calls no model and keeps the draft as the final text — the fastest option. Saved as soon as you change it.</p></div>
+            </section>
+            <section class="card">
+                <h2>Quality Check</h2>
+                <p>The Judge provides optional quality scores and diagnostics after translation. It does not edit the text.</p>
                 <div class="form-group"><label class="role-heading" for="judgeModel">Judge</label><select id="judgeModel" disabled><option>Loading models…</option></select><p class="hint">Runs during the Quality Check stage after the final translation is ready. It produces LLM scores and backtranslation diagnostics but does not edit the translation. Choose a capable general instruct model different from the Translation model, and never TranslateGemma because it is translation-only and uses its native translation prompt. It may share the general instruct model used for Glossary preparation or Refinement if necessary, as long as it remains different from Translation. A weak or near-identical Judge can miss errors and make the quality report unreliable.</p></div>
                 <div class="actions"><button type="button" class="save-action" id="saveSettings" disabled>Save setup</button><span class="saved" id="saveStatus" aria-live="polite"></span></div>
             </section>
             <div class="settings-stack">
             <section class="card" id="manageComponents" hidden>
                 <h2>Manage Components</h2>
-                <p>Install local models for glossary preparation and quality checks.</p>
+                <p>View component status and install or remove the optional libraries and models used by local glossary preparation and quality checks.</p>
                 <div class="neural-list" id="componentList"></div>
                 <p id="componentMessage" role="status"></p>
             </section>
             <section class="card" id="sourceNeuralComponents">
+                <h2>Local components</h2>
                 <p>GLiNER and BGE-M3 run during Prepare with Local Ollama Glossary preparation. LaBSE, XLM-R language detection, and COMET-Kiwi run when you start their individual Quality Check tests.</p>
                 <div class="neural-list">
                     <div class="neural-row"><div><div class="neural-name">GLiNER multilingual NER</div><p class="neural-role">Runs during Prepare only with Local Ollama Glossary preparation. It scans the source for candidate people, places, organisations, objects, and titles; External API mode performs extraction remotely instead. Its weights download and cache on first use. <a href="https://huggingface.co/urchade/gliner_multi-v2.1" target="_blank" rel="noopener">Model page on Hugging Face</a>.</p></div><span class="neural-kind">Entity recognition</span></div>
@@ -114,6 +130,7 @@
                 </div>
             </section>
             <section class="card" aria-label="Frontier verification">
+                <h2>Glossary Verification &amp; Review Desk</h2>
                 <p>Used by <strong>Verify automatically</strong> in the Glossary and <strong>Review automatically</strong> in Review desk. Glossary verification uses web search and waits for your approval. Review desk sends Source, Draft, Final, and the proposed fixes; the provider chooses apply or keep and Tolmach saves those decisions automatically.</p>
                 <div class="form-group">
                     <label class="role-heading" for="frontierProvider">Provider</label>
@@ -135,7 +152,7 @@
                     <label class="role-heading" for="frontierApiKey">API key</label>
                     <input id="frontierApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste the selected provider key">
                     <p class="key-availability" id="frontierKeyAvailability"></p>
-                    <p class="hint">The key stays only in this browser tab's session storage and is never written to Tolmach databases or logs. Leave it empty when a server environment key is available.</p>
+                    <p class="hint">The key stays only for this browser tab or Portable app session and is never written to TolmachEX databases or logs. Leave it empty when a server environment key is available.</p>
                 </div>
                 <div class="actions"><button type="button" class="save-action" id="saveFrontier" disabled>Save API setup</button><span class="saved" id="frontierSaveStatus" aria-live="polite"></span></div>
             </section>
@@ -144,7 +161,7 @@
         </main>
         <footer class="footer-note">
             <strong>Disclaimer</strong>
-            <p>Tolmach Book Translator is free and open-source software released under the GNU Affero General Public License version 3 only (AGPL-3.0-only). Copyright (C) 2024-2026 Artem Kazakov Kozlov. Tolmach does not claim ownership of your source texts or of any generated output.</p>
+            <p>TolmachEX is a fork of Tolmach Book Translator, free and open-source software released under the GNU Affero General Public License version 3 only (AGPL-3.0-only). Copyright (C) 2024-2026 Artem Kazakov Kozlov. TolmachEX does not claim ownership of your source texts or of any generated output.</p>
             <p>You are solely responsible for ensuring that you have the legal right to use, translate, edit, and publish the source text, and for complying with all applicable copyright and intellectual-property laws.</p>
             <div class="footer-note-compact">
                 <p>You are also responsible for reviewing and complying with the licenses, terms of service, and usage restrictions of all models and third-party dependencies (including commercial APIs), as well as any limitations on the use of generated output. Tolmach does not verify or guarantee compliance with any third-party terms.</p>

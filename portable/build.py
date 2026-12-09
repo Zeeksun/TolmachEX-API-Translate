@@ -1,5 +1,6 @@
 """Build a Windows x64 onedir distribution from pinned Python and wheels."""
 
+import argparse
 import hashlib
 import os
 import shutil
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import urllib.request
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 
@@ -23,6 +25,7 @@ PYTHON_DIGEST = '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c
 PROXY_SOURCE = 'proxy_tools-0.1.0.tar.gz'
 PROXY_DIGEST = 'ccb3751f529c047e2d8a58440d86b205303cf0fe8146f784d1cbcd94f0a28010'
 CORE_LOCK = PORTABLE / 'requirements-lock.txt'
+PYTHON_PATHS = 'python312.zip\n.\nsite-packages\napp\n'
 
 
 def digest(path):
@@ -68,15 +71,50 @@ def get_wheels():
         with tempfile.TemporaryDirectory(dir=BUILD) as folder:
             requirements = Path(folder) / 'proxy-source.txt'
             requirements.write_text(f'proxy_tools==0.1.0 --hash=sha256:{PROXY_DIGEST}\n', encoding='ascii')
-            pip(sys.executable, 'download', '--no-deps', '--no-binary=:all:',
-                '--require-hashes', '--index-url', 'https://pypi.org/simple',
-                '--dest', DOWNLOADS, '-r', requirements)
-        source = DOWNLOADS / PROXY_SOURCE
+            source = DOWNLOADS / PROXY_SOURCE
+            if not source.is_file() or digest(source) != PROXY_DIGEST:
+                pip(sys.executable, 'download', '--no-deps', '--no-binary=:all:',
+                    '--require-hashes', '--index-url', 'https://pypi.org/simple',
+                    '--dest', DOWNLOADS, '-r', requirements)
         if digest(source) != PROXY_DIGEST:
             raise RuntimeError('Unexpected proxy_tools source archive.')
         pip(sys.executable, 'wheel', '--no-deps', '--wheel-dir', WHEELS,
             '--index-url', 'https://pypi.org/simple', source)
     return [cached[sha] for sha in sorted(expected)] + [proxy]
+
+
+def prepared_runtime():
+    wheels = get_wheels()
+    fingerprint = hashlib.sha256(
+        '\n'.join([PYTHON_DIGEST, PYTHON_PATHS, *(digest(wheel) for wheel in wheels)]).encode('ascii'),
+    ).hexdigest()
+    cache = BUILD / 'portable-runtime'
+    runtime = cache / fingerprint
+    if runtime.is_dir():
+        print('Используется готовый Python и зависимости из кэша.', flush=True)
+        return runtime
+
+    print('Подготовка встроенного Python и зависимостей.', flush=True)
+    python_archive = DOWNLOADS / PYTHON_ZIP
+    fetch(python_archive, 'https://www.python.org/ftp/python/3.12.10/' + PYTHON_ZIP, PYTHON_DIGEST)
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as temporary:
+        stage = Path(temporary) / 'runtime'
+        with zipfile.ZipFile(python_archive) as bundle:
+            bundle.extractall(stage)
+        (stage / 'python312._pth').write_text(PYTHON_PATHS, encoding='ascii')
+        pip_wheel = next(item for item in wheels if item.name.startswith('pip-'))
+        with zipfile.ZipFile(pip_wheel) as bundle:
+            bundle.extractall(stage / 'site-packages')
+        pip(stage / 'python.exe', 'install', '--no-index', '--no-deps', '--no-compile',
+            '--target', stage / 'site-packages', *(item for item in wheels if item != pip_wheel))
+        try:
+            stage.rename(runtime)
+        except FileExistsError:
+            # Another build published the same prepared runtime first.
+            if not runtime.is_dir():
+                raise
+    return runtime
 
 
 def copy_sources(app):
@@ -100,7 +138,8 @@ def archive(root, destination, paths, prefix=''):
 def source_release(stage):
     names = ('LICENSE', 'README.md', 'DISCLAIMER.md', 'pyproject.toml', 'requirements-core.txt',
              'requirements.txt', 'requirements-dev.txt', 'launch.py', 'Launch Book-Translator.bat',
-             'Launch Book-Translator.command', 'Launch Book-Translator.sh', 'install.sh')
+             'Launch Book-Translator.command', 'Launch Book-Translator.sh', 'Build-portable.bat',
+             'install.sh')
     paths = [REPO / name for name in names]
     paths.extend(path for path in PORTABLE.iterdir()
                  if path.is_file() and path.suffix in {'.py', '.cs', '.md', '.txt', '.manifest'})
@@ -109,33 +148,23 @@ def source_release(stage):
     archive(REPO, stage / 'SOURCE.zip', paths)
 
 
-def build():
+def build(*, make_zip=False):
     if sys.platform != 'win32' or sys.version_info < (3, 12):
-        raise RuntimeError('The build requires Windows and Python 3.12 or newer.')
+        raise RuntimeError('Для сборки нужны Windows x64 и Python 3.12 или новее.')
+    compiler = (Path(os.environ['WINDIR']) / 'Microsoft.NET' / 'Framework64'
+                / 'v4.0.30319' / 'csc.exe')
+    if not compiler.is_file():
+        raise RuntimeError(f'Компилятор .NET Framework не найден: {compiler}')
     DIST.mkdir(exist_ok=True)
-    final = DIST / RELEASE
-    output = DIST / (RELEASE + '.zip')
-    if final.exists() or output.exists():
-        raise FileExistsError('Move the previous distribution and ZIP away from dist before rebuilding.')
-    wheels = get_wheels()
-    python_archive = DOWNLOADS / PYTHON_ZIP
-    fetch(python_archive, 'https://www.python.org/ftp/python/3.12.10/' + PYTHON_ZIP, PYTHON_DIGEST)
+    dependency_runtime = prepared_runtime()
+    final = DIST / datetime.now().strftime('portable-%Y%m%d-%H%M%S-%f')
     with tempfile.TemporaryDirectory(dir=BUILD, prefix='portable-release-') as temporary:
-        stage = Path(temporary) / RELEASE
+        bundle = Path(temporary) / 'result'
+        stage = bundle / 'TolmachEX'
         runtime = stage / 'runtime'
-        with zipfile.ZipFile(python_archive) as bundle:
-            bundle.extractall(runtime)
-        (runtime / 'python312._pth').write_text(
-            'python312.zip\n.\nsite-packages\napp\n', encoding='ascii',
-        )
-        pip_wheel = next(item for item in wheels if item.name.startswith('pip-'))
-        with zipfile.ZipFile(pip_wheel) as bundle:
-            bundle.extractall(runtime / 'site-packages')
-        pip(runtime / 'python.exe', 'install', '--no-index', '--no-deps', '--no-compile',
-            '--target', runtime / 'site-packages', *(item for item in wheels if item != pip_wheel))
+        print('Сборка приложения из текущих исходников.', flush=True)
+        shutil.copytree(dependency_runtime, runtime)
         copy_sources(runtime / 'app')
-        compiler = (Path(os.environ['WINDIR']) / 'Microsoft.NET' / 'Framework64'
-                    / 'v4.0.30319' / 'csc.exe')
         launcher = stage / 'TolmachEX.exe'
         subprocess.run([str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
                         '/reference:System.Windows.Forms.dll', '/out:' + str(launcher),
@@ -152,12 +181,21 @@ def build():
             encoding='utf-8',
         )
         source_release(stage)
-        packed = Path(temporary) / output.name
-        archive(stage, packed, (item for item in stage.rglob('*') if item.is_file()), RELEASE + '/')
-        stage.rename(final)
-        packed.rename(output)
-    print(output)
+        if make_zip:
+            print('Создание ZIP дистрибутива.', flush=True)
+            archive(stage, bundle / (RELEASE + '.zip'),
+                    (item for item in stage.rglob('*') if item.is_file()), RELEASE + '/')
+        bundle.rename(final)
+    print(f'Сборка завершена. Приложение: {final / stage.name / launcher.name}')
+    if make_zip:
+        print(f'ZIP дистрибутива: {final / (RELEASE + ".zip")}')
 
 
 if __name__ == '__main__':
-    build()
+    parser = argparse.ArgumentParser(description='Сборка TolmachEX Portable для Windows x64.')
+    parser.add_argument('--zip', action='store_true', help='создать ZIP дистрибутива')
+    args = parser.parse_args()
+    try:
+        build(make_zip=args.zip)
+    except (OSError, RuntimeError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
+        sys.exit(f'Ошибка сборки: {error}')

@@ -1,8 +1,8 @@
-<h1 align="center">Tolmach — AI Book Translator</h1>
+<h1 align="center">TolmachEX · Book Translator · V1.0</h1>
 
 <p align="center">
   <b>Translate a whole novel on your own computer.</b><br>
-  Open-source AI book translator powered by Ollama, with local models or Ollama Cloud.<br>
+  A Windows desktop fork of the open-source Tolmach book translator.<br>
   Consistent names. Verified edits. Your text stays under your control.
 </p>
 
@@ -19,33 +19,21 @@
 
 ## Windows 11 Portable
 
-The Windows x64 Portable distribution opens in a native window using WebView2. Build it with `python portable/build.py` or extract the built ZIP and open `TolmachEX.exe`. See [Portable setup, migration and updates](portable/PORTABLE.md).
+TolmachEX opens in its own desktop window and stores its database, settings, logs, components, and models inside its application folder. It does not open an external browser. Extract the Portable ZIP to a writable folder and run `TolmachEX.exe`. See [Portable setup, migration and updates](portable/PORTABLE.md).
 
-## Get started in one command
+WebView2 Runtime is required. If it is missing, Windows will show a message with the Microsoft download page. Ollama is optional: install and run it separately for local model roles. Custom API providers can be configured from **Settings**.
+
+On Windows x64, double-click [Build-portable.bat](Build-portable.bat) to build the current source with Python 3.12+. Each build gets a new folder under `dist`. Run `Build-portable.bat --zip` from a terminal to also create a distribution ZIP. See the [Portable guide](portable/PORTABLE.md) for prerequisites and update steps.
+
+## Run from source
+
+The source interface is available for development. From this checkout, run it locally in a browser with Python 3.10+:
 
 ```bash
-# macOS / Linux
-git clone https://github.com/KazKozDev/book-translator.git && cd book-translator && python3 launch.py
+python launch.py
 ```
 
-```bash
-# Windows
-git clone https://github.com/KazKozDev/book-translator.git
-cd book-translator
-py -3 launch.py
-```
-
-No Git? Download the ZIP, unpack it, and double-click the launcher for your system: `Launch Book-Translator.command` on macOS, `Launch Book-Translator.bat` on Windows, `Launch Book-Translator.sh` on Linux. Python 3.10+ has to be installed.
-
-<p align="center">
-  <a href="https://github.com/KazKozDev/book-translator/archive/refs/heads/main.zip"><img src="assets/badges/macos.png" alt="Download ZIP for macOS" height="36"></a>
-  <a href="https://github.com/KazKozDev/book-translator/archive/refs/heads/main.zip"><img src="assets/badges/windows.png" alt="Download ZIP for Windows" height="36"></a>
-  <a href="https://github.com/KazKozDev/book-translator/archive/refs/heads/main.zip"><img src="assets/badges/linux.png" alt="Download ZIP for Linux" height="36"></a>
-</p>
-
-The launcher creates a virtual environment, installs dependencies, checks Ollama and models, starts Tolmach at `http://localhost:5001`, and opens your browser. Then pick a model per role in **Settings** and follow the numbered buttons.
-
-To start without Ollama, run `python launch.py --external-api` (`py -3 launch.py --external-api` on Windows). In **Settings**, choose the external provider for **Translation**, **Glossary preparation**, or both. Enter the API Base URL, model ID, API key, and API format. Tolmach appends `/responses` or `/chat/completions` based on that format. The selected provider receives source text. Choose **Skip refinement** to finalize a draft without an Ollama model.
+The launcher creates its virtual environment, starts the local server, and opens the interface in a browser. On Windows, use `py -3 launch.py`. To configure only external APIs without the Ollama setup check, run `python launch.py --external-api` (`py -3 launch.py --external-api` on Windows). In **Settings**, choose Custom API independently for **Translation**, **Glossary Preparation**, or both. Enter the API Base URL, model ID, API key, and API format. TolmachEX appends `/responses` or `/chat/completions` based on that format. Remote providers receive the configured source text. Choose **Skip refinement** to keep the draft as final without calling an Ollama refinement model.
 
 For automatic glossary verification and Review Desk, select **Custom** in the frontier provider settings and enter its Base URL, format, model, and API key. Glossary verification requires a Responses API endpoint that actually supports web search; Chat Completions cannot perform this check. Review all sends up to five chunks at a time. Overlapping fixes are left for manual review while compatible fixes are saved.
 
@@ -53,7 +41,7 @@ For automatic glossary verification and Review Desk, select **Custom** in the fr
 
 Paste a chapter into a chatbot and you get a decent page. Do it for 400 pages and the problems show up:
 
-| Without Tolmach | With Tolmach |
+| Without TolmachEX | With TolmachEX |
 |---|---|
 | The hero's name changes between chapters | A glossary built from the whole book locks every name, place, and term |
 | "Improve this" passes rewrite good wording | Only small, located edits — each checked against the source |
@@ -61,10 +49,10 @@ Paste a chapter into a chatbot and you get a decent page. Do it for 400 pages an
 | You paste chunks, then reassemble by hand | Upload the book, download the book |
 | Your manuscript goes to someone else's server | Runs on your computer with local Ollama models; cloud models only if you choose them |
 
-## How the AI book translator works
+## Translation workflow
 
 ```text
-Upload → Prepare → Start → Continue → Review → Download
+Upload → Prepare → Sync glossary → Start → Continue (optional) → Review → Export
 ```
 
 <table>
@@ -78,13 +66,25 @@ Upload → Prepare → Start → Continue → Review → Download
       Translates in chunks with genre, glossary rules, and the previous paragraph as context. Finished sections appear while the rest keeps running.
     </td>
     <td width="33%" valign="top">
-      <h3>3. Continue</h3>
+      <h3>3. Continue (optional)</h3>
       A refinement model proposes small edits. A separate verifier checks each one against the source before it touches the text.
     </td>
   </tr>
 </table>
 
 Then open the **Review desk**: source, first draft, and editable final text side by side. Export to **TXT, PDF, or EPUB**.
+
+### Shared glossary for a series
+
+1. Select the Shared Glossary for the book and language pair.
+2. Press **Prepare** to build the book glossary.
+3. Press **Sync with Shared Glossary** to apply canonical terms to the book glossary.
+4. Review the merged entries and edit new or conflicting terms.
+5. Press **Update Shared Glossary** only when you want to approve book entries for the shared list. Canonical changes are shown for confirmation.
+6. Press **Start** to translate. Start uses the current book glossary and never updates the Shared Glossary automatically.
+7. Finalize canonical terminology deliberately through the shared glossary workflow.
+
+**Continue** is optional. Choose *Skip refinement* in Settings to keep the draft as final text, or *Suggest only* to review proposed edits manually.
 
 ## Features
 
@@ -111,7 +111,7 @@ Mr. Darcy   => мистер Дарси | inflectable
 - DOCX keeps Heading 1 sections as chapters
 
 **Private by design**
-- The app, glossary, and job data run on `localhost` with SQLite
+- The Portable app, glossary, and job data stay in its application folder and use SQLite
 - **Local models** keep the book on your computer. **Ollama Cloud models** (the `-cloud` ones) send text to Ollama's servers, so use local models for sensitive manuscripts
 - Optional cloud glossary verification sends only the glossary and language pair, never the book
 
@@ -156,6 +156,19 @@ Any of 11 languages as source or target: English, Russian, Spanish, French, Germ
 - A full book takes **10–15 hours** on local hardware. This is a pipeline, not a chat reply.
 - Quality depends on your models; smaller ones run with lower quality.
 - Models can still miss errors. Proofread before you publish.
+
+## Settings overview
+
+Settings groups the existing options by task:
+
+- **Glossary Preparation** — Local Ollama or Custom API, with an independent model, endpoint, format, reasoning effort, and key.
+- **Translation** — Local Ollama or Custom API, configured separately from Glossary Preparation.
+- **Refinement & Verification** — refinement model, verifier model, and the optional refinement mode.
+- **Quality Check** — judge model and diagnostics.
+- **Glossary Verification & Review Desk** — provider for optional automatic glossary checks and review decisions.
+- **Manage Components** — status and actions for optional local libraries and models.
+
+API keys entered in Settings are kept for the current app session and are not written to the translation database or logs. Portable preferences can be exported and imported from the bottom of Settings; re-enter API keys after importing.
 
 <details>
 <summary><b>Under the hood</b></summary>

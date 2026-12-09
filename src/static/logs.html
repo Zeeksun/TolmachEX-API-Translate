@@ -4,7 +4,7 @@
     <script src="/portable.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Log — Tolmach</title>
+    <title>Log — TolmachEX</title>
     <link rel="icon" href="/static/assets/tolmach-favicon.svg" type="image/svg+xml">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -47,6 +47,7 @@
             padding: 9px 26px;
         }
         .brand { display: flex; align-items: baseline; gap: 15px; letter-spacing: .09em; text-transform: uppercase; }
+        .brand-descriptor::before, .brand-version::before { content: '·'; margin-right: 15px; opacity: .5; }
         /* The wordmark doubles as the way back to the workspace. */
         .brand-name { font-size: .95rem; font-weight: 700; color: var(--ink); text-decoration: none; }
         a.brand-name:hover { color: var(--accent); }
@@ -153,7 +154,7 @@
 <body>
     <header>
         <div class="topbar">
-            <div class="brand"><a class="brand-name" href="/">Tolmach</a><span class="brand-descriptor">Book Translator</span><span class="brand-version">v3.2</span></div>
+            <div class="brand"><a class="brand-name" href="/"></a><span class="brand-descriptor"></span></div>
             <nav class="local-status" aria-label="Primary navigation">
                 <a class="repo-link" href="/">Home</a>
                 <span class="sep">•</span><a class="repo-link" href="/guide.html">Guide</a>

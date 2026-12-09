@@ -31,7 +31,7 @@ SRC_DIR = PROJECT_DIR / "src"
 # touches before the virtual environment exists — banner.py imports nothing
 # else either.
 sys.path.insert(0, str(SRC_DIR))
-from banner import print_terminal_banner  # noqa: E402
+from banner import APP_VERSION, print_terminal_banner  # noqa: E402
 
 VENV_DIR = PROJECT_DIR / "venv"
 IS_WINDOWS = platform.system() == "Windows"
@@ -83,7 +83,7 @@ def ensure_venv() -> None:
     result = run([str(PYTHON), "-m", "pip", "install", "-r", "requirements.txt"], cwd=PROJECT_DIR)
     if result.returncode:
         fail("Could not install Python dependencies. See the pip output above.")
-    log("✓", "Virtual environment activated for Book Translator")
+    log("✓", f"Virtual environment activated for TolmachEX {APP_VERSION}")
 
 
 def find_ollama() -> str | None:
@@ -140,7 +140,7 @@ def start_ollama(ollama: str) -> None:
         log("✓", "Ollama server already running on port 11434")
         return
     if not ask("Ollama server is stopped. Start a separate server now?"):
-        fail("Start Ollama with 'ollama serve', then launch Book Translator again.")
+        fail(f"Start Ollama with 'ollama serve', then launch TolmachEX {APP_VERSION} again.")
     logfile = (PROJECT_DIR / "ollama-server.log").open("a", encoding="utf-8")
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if IS_WINDOWS else 0
     subprocess.Popen([ollama, "serve"], stdout=logfile, stderr=subprocess.STDOUT, cwd=PROJECT_DIR, creationflags=flags)
@@ -300,7 +300,7 @@ def port_ready() -> bool:
 
 def start_translator() -> None:
     free_port()
-    log("▸", "Book Translator")
+    log("▸", f"TolmachEX · Book Translator · V{APP_VERSION}")
     env = os.environ.copy()
     # This launcher prints the banner itself, at the top where it belongs, so
     # the server is told not to print it a second time.
@@ -344,7 +344,7 @@ def main() -> None:
     log(" ", f"{time.strftime('%a %d %b %Y, %H:%M')} · {platform.system()} {platform.release()}")
     log(" ", str(PROJECT_DIR))
     print()
-    log("▸", f"Book Translator setup ({platform.system()})")
+    log("▸", f"TolmachEX {APP_VERSION} setup ({platform.system()})")
     ensure_venv()
     if "--external-api" not in sys.argv[1:]:
         log("▸", "Ollama")
