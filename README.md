@@ -1,4 +1,4 @@
-<h1 align="center">TolmachEX · Book Translator · V1.0</h1>
+<h1 align="center">TolmachEX · Book Translator · V1.0.1</h1>
 
 <p align="center">
   <img src="src/static/assets/tolmachex-icon.png" alt="TolmachEX emblem" width="96">
@@ -238,7 +238,7 @@ Tests need no Ollama, models, or network.
 
 ## About and attribution
 
-TolmachEX v1.0 is developed and maintained by Zeeksun. Copyright © 2026 Zeeksun — TolmachEX modifications and development.
+TolmachEX v1.0.1 is developed and maintained by Zeeksun. Copyright © 2026 Zeeksun — TolmachEX modifications and development.
 
 TolmachEX is based on Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). Original project copyright © 2024–2026 Artem Kazakov Kozlov. TolmachEX does not claim authorship of the original project.
 

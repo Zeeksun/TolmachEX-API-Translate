@@ -1,6 +1,9 @@
 """The app has no login, so who can reach it is the whole of its access control."""
 
+from io import BytesIO
+
 import pytest
+import requests
 
 import translator as app_module
 
@@ -77,3 +80,45 @@ def test_no_cross_origin_headers_are_sent(client):
     response = client.get('/translations', headers={'Origin': 'http://localhost'})
 
     assert 'Access-Control-Allow-Origin' not in response.headers
+
+
+def test_ollama_is_only_required_for_local_model_operations(client, monkeypatch):
+    probes = []
+
+    def offline(url, *, timeout):
+        probes.append(url)
+        raise requests.ConnectionError('Connection refused')
+
+    def unexpected_metrics():
+        pytest.fail('Ollama metrics were requested while Ollama is offline')
+
+    monkeypatch.setattr(app_module.requests, 'get', offline)
+    monkeypatch.setattr(app_module.monitor, 'get_ollama_gpu_metrics', unexpected_metrics)
+    for path in ('/', '/settings.html', '/glossary-manager.html', '/translations', '/metrics?ollama=0'):
+        assert client.get(path).status_code == 200
+    assert probes == []
+
+    response = client.get('/models')
+    assert response.status_code == 200
+    listing = response.get_json()
+    assert listing['models'] == [] and listing['ollama_available'] is False
+    assert 'Start Ollama' in listing['message']
+    assert probes == ['http://localhost:11434/api/tags']
+
+    for path in ('/prepare', '/translate'):
+        response = client.post(path, data={'file': (BytesIO(b'Example.'), 'book.txt')})
+        assert response.status_code == 503
+        assert response.get_json()['error'] == listing['message']
+    assert len(probes) == 3
+
+    class AvailableOllama:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {'models': [{'name': 'local:4b', 'details': {'parameter_size': '4B'}}]}
+
+    monkeypatch.setattr(app_module.requests, 'get', lambda *args, **kwargs: AvailableOllama())
+    listing = client.get('/models').get_json()
+    assert listing['ollama_available'] is True
+    assert [(model['name'], model['parameter_size']) for model in listing['models']] == [('local:4b', '4B')]

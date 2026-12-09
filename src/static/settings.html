@@ -160,7 +160,7 @@
             </div>
         </main>
         <footer class="footer-note">
-            <p><strong>TolmachEX v1.0</strong> · Developed and maintained by Zeeksun · Copyright © 2026 Zeeksun — TolmachEX modifications.</p>
+            <p><strong>TolmachEX v1.0.1</strong> · Developed and maintained by Zeeksun · Copyright © 2026 Zeeksun — TolmachEX modifications.</p>
             <p>Based on Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). Original project copyright © 2024–2026 Artem Kazakov Kozlov. <a href="/guide.html#about-legal-information">About &amp; Legal Information · AGPL-3.0-only</a></p>
             <div class="component-actions">
                 <button class="save-action" type="button" id="exportPortableSettings">Export settings</button>
@@ -279,7 +279,7 @@
                 const response = await fetch(`/models?t=${Date.now()}`, { cache: 'no-cache' });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const data = await response.json();
-                if (!data.models || !data.models.length) throw new Error('No models available');
+                if (!data.models?.length) throw new Error(data.message || 'No local models installed in Ollama.');
                 const models = [...data.models].sort((a, b) => a.name === PREFERRED_MODEL ? -1 : b.name === PREFERRED_MODEL ? 1 : 0);
                 const instructModels = models.filter(model => !isTranslateGemma(model.name));
                 translationModel.innerHTML = optionsFor(models);
@@ -299,9 +299,10 @@
                 verifierModel.value = instructModels.some(m => m.name === savedVerifier) ? savedVerifier : judgeModel.value;
                 translationModel.disabled = false;
                 [refinementModel, verifierModel, generalInstructModel, judgeModel].forEach(select => select.disabled = !instructModels.length);
-                save.disabled = false; updateTranslationHint(); updateVerifierHint();
+                updateTranslationHint(); updateVerifierHint();
             } catch (error) {
-                [translationModel, refinementModel, verifierModel, generalInstructModel, judgeModel].forEach(select => select.innerHTML = `<option value="">Could not load models: ${error.message}</option>`); save.disabled = false; status.textContent = 'Ollama models are unavailable. External API settings can still be saved; local roles will need Ollama.';
+                [translationModel, refinementModel, verifierModel, generalInstructModel, judgeModel]
+                    .forEach(select => select.replaceChildren(new Option(error.message, '')));
             }
         }
         save.addEventListener('click', () => {
@@ -427,6 +428,7 @@
         themeToggle.addEventListener('click', () => { const dark = !document.documentElement.classList.contains('theme-dark'); document.documentElement.classList.toggle('theme-dark', dark); tolmachPrefs.setItem('theme', dark ? 'dark' : 'light'); describeThemeToggle(); });
         describeThemeToggle();
         loadTranslationApiSettings();
+        save.disabled = false;
         loadModels();
         loadFrontierProviders();
     </script>

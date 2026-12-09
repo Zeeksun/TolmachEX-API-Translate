@@ -168,7 +168,7 @@ class AppMonitor:
             'uptime': time.time() - self.start_time
         }
 
-    def get_ollama_gpu_metrics(self) -> Dict[str, str]:
+    def get_ollama_gpu_metrics(self) -> Dict[str, str | bool]:
         """Report Ollama's active model and processor without inventing GPU data.
 
         On Apple Silicon, CPU and GPU share the same physical memory.  Ollama's
@@ -185,7 +185,9 @@ class AppMonitor:
                 check=False,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
             )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+        except FileNotFoundError:
+            return {'status': 'Unavailable', 'model': 'Ollama CLI not found', 'cli_available': False}
+        except subprocess.TimeoutExpired:
             return {'status': 'Unavailable', 'model': 'Ollama not reachable'}
 
         if result.returncode != 0:
@@ -218,7 +220,7 @@ class AppMonitor:
             return {'status': processor, 'model': columns[0]}
         return {'status': 'Active', 'model': columns[0]}
     
-    def get_metrics(self) -> Dict:
+    def get_metrics(self, *, include_ollama=True) -> Dict:
         with self._lock:
             metrics_data = {
                 'translation_metrics': {
@@ -229,7 +231,8 @@ class AppMonitor:
                 },
                 'system_metrics': self.get_system_metrics()
             }
-            metrics_data['ollama_gpu'] = self.get_ollama_gpu_metrics()
+            if include_ollama:
+                metrics_data['ollama_gpu'] = self.get_ollama_gpu_metrics()
             
             if self.metrics.total_requests > 0:
                 metrics_data['translation_metrics']['success_rate'] = (

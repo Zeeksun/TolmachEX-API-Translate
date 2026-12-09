@@ -17,14 +17,14 @@ internal static class Launcher
             {
                 using (var dialog = new FolderBrowserDialog())
                 {
-                    dialog.Description = "Выберите папку прежней версии TolmachEX";
+                    dialog.Description = "Select the folder of your previous TolmachEX installation";
                     dialog.ShowNewFolderButton = false;
                     if (dialog.ShowDialog() != DialogResult.OK)
                         return;
                     arguments += " --import-legacy \"" + Path.Combine(dialog.SelectedPath, ".") + "\"";
                 }
             }
-            var start = new ProcessStartInfo(Path.Combine(root, @"runtime\pythonw.exe"), arguments);
+            var start = new ProcessStartInfo(Path.Combine(root, @"runtime\TolmachEX.Desktop.exe"), arguments);
             start.WorkingDirectory = root;
             start.UseShellExecute = false;
             start.CreateNoWindow = true;
@@ -32,7 +32,7 @@ internal static class Launcher
             {
                 child.WaitForExit();
                 if (child.ExitCode != 0)
-                    throw new InvalidOperationException("Сбой встроенного Python. Проверьте logs\\desktop.log.");
+                    throw new InvalidOperationException("Embedded Python stopped unexpectedly. See logs\\desktop.log.");
             }
         }
         catch (Exception error)
@@ -44,7 +44,7 @@ internal static class Launcher
                     DateTime.Now.ToString("s") + " " + error + Environment.NewLine);
             }
             catch (Exception) { }
-            MessageBox.Show("Не удалось запустить TolmachEX. Проверьте, что архив распакован полностью в папку с правом записи.\n\n"
+            MessageBox.Show("Could not start TolmachEX. Make sure the full archive was extracted to a writable folder.\n\n"
                 + error.Message, "TolmachEX", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

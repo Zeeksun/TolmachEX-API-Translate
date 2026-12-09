@@ -686,7 +686,6 @@ class BookTranslator(QualityTests):
         self.chunk_size = chunk_size
         self.session = requests.Session()
         self.session.mount('http://', requests.adapters.HTTPAdapter(
-            max_retries=3,
             pool_connections=10,
             pool_maxsize=10
         ))
@@ -4036,20 +4035,10 @@ class BookTranslator(QualityTests):
         )
 
 
-    def get_installed_models(self) -> List[Dict]:
-        """Everything Ollama has pulled, with the details the UI needs.
-
-        The parameter count is carried through because the roles that reason
-        rather than translate — Prepare, refinement, the judge — are the ones
-        where model size shows, and without it the interface can only default
-        to whatever Ollama happens to list first.
-        """
-        response = self.session.get(
-            "http://localhost:11434/api/tags",
-            timeout=(5, 5)
-        )
-        response.raise_for_status()
-        return response.json().get('models') or []
+    @staticmethod
+    def get_installed_models() -> List[Dict]:
+        """Return the models and role-selection metadata reported by Ollama."""
+        return _request_ollama_models().json().get('models') or []
 
 
 # Translation Recovery
@@ -4124,59 +4113,22 @@ def refuse_requests_from_elsewhere():
         return jsonify({'error': 'This app only answers on this computer'}), 403
 
 
-# Health checking middleware
-@app.before_request
-def check_ollama():
-    if request.blueprint == 'portable':
-        return None
-    # Managing locally saved tasks must remain possible even when Ollama is
-    # stopped, so a user can clear old or failed translations.
-    exempt_endpoints = {
-        'health_check', 'serve_frontend', 'serve_static', 'delete_translation',
-        'get_translation', 'get_translations', 'get_failed_translations',
-        'get_review_chunks',
-        'update_review_chunk', 'download_translation',
-        'stream_translation_progress',
-        'source_preview', 'get_workspace_glossary', 'save_workspace_glossary',
-        'list_shared_glossaries', 'get_shared_glossary', 'delete_shared_glossary',
-        'list_managed_glossaries', 'manage_glossary', 'preview_shared_terminology',
-        'get_glossary_verification_prompt', 'get_frontier_providers',
-        'verify_glossary_with_frontier',
-        'decide_review_chunk_with_frontier',
-        'decide_all_review_chunks_with_frontier',
-        # The log console is most wanted precisely when the pipeline is
-        # failing, and "Ollama is down" is one of the things it exists to show.
-        'stream_logs', 'reset_logs', 'rotate_logs',
-        # Pause/resume control a worker that is already running, so they must
-        # work even when the service health check would otherwise block the request.
-        'pause_job', 'resume_job',
-        # These routes can determine whether a model is needed from their inputs.
-        'resume_translation', 'refine',
-    }
-    # External-only Stage 0 / Stage 1 requests do not need an Ollama process.
-    # The worker will call only the configured API in these modes.
-    if request.endpoint == 'prepare' and request.form.get('glossaryBackend') == 'custom_api':
-        return None
-    if request.endpoint == 'translate' and request.form.get('translationBackend') == 'openai_compatible':
-        return None
-    if request.endpoint not in exempt_endpoints:
-        if _portable_data and request.endpoint in {
-            'get_models', 'get_metrics', 'export_epub', 'evaluate',
-        }:
-            if request.endpoint != 'evaluate' or request.view_args.get('test_name') not in {
-                'backtranslation_chrf', 'llm_judge_stage1', 'llm_judge_stage2', 'llm_judge_final',
-            }:
-                return None
-        return _ollama_unavailable_response()
+OLLAMA_UNAVAILABLE = (
+    'Ollama is not reachable. Start Ollama to use local models.'
+)
+
+
+def _request_ollama_models():
+    response = requests.get('http://localhost:11434/api/tags', timeout=(0.5, 1))
+    response.raise_for_status()
+    return response
 
 
 def _ollama_unavailable_response():
     try:
-        response = requests.get("http://localhost:11434/api/tags", timeout=5)
-        response.raise_for_status()
-    except requests.RequestException as e:
-        logger.app_logger.error("Ollama health check failed: %s", e)
-        return jsonify({'error': 'Translation service is not available'}), 503
+        _request_ollama_models()
+    except requests.RequestException:
+        return jsonify({'error': OLLAMA_UNAVAILABLE}), 503
         
 # Flask routes
 @app.route('/')
@@ -4372,9 +4324,12 @@ def verify_glossary_with_frontier():
 @app.route('/models', methods=['GET'])
 @with_error_handling
 def get_models():
-    translator = BookTranslator()
+    try:
+        installed = BookTranslator.get_installed_models()
+    except requests.RequestException:
+        return jsonify({'models': [], 'ollama_available': False, 'message': OLLAMA_UNAVAILABLE})
     models = []
-    for model in translator.get_installed_models():
+    for model in installed:
         details = model.get('details') or {}
         models.append({
             'name': model['name'],
@@ -4382,7 +4337,7 @@ def get_models():
             'parameter_size': details.get('parameter_size') or '',
             'modified': model.get('modified_at') or 'Unknown',
         })
-    return jsonify({'models': models})
+    return jsonify({'models': models, 'ollama_available': True})
 
 
 WORKSPACE_GLOSSARY_FINGERPRINT = re.compile(r'^[a-f0-9]{64}$')
@@ -5676,6 +5631,8 @@ def prepare():
                 return jsonify({'error': str(e)}), 400
             model_name = glossary_api_config['model']
         elif glossary_backend == 'ollama':
+            if (unavailable := _ollama_unavailable_response()) is not None:
+                return unavailable
             model_name = request.form.get('model')
         else:
             return jsonify({'error': 'Choose Local Ollama or Custom API for Glossary preparation.'}), 400
@@ -5969,6 +5926,8 @@ def translate():
                 return jsonify({'error': str(e)}), 400
             model_name = translation_api_config['model']
         elif translation_backend == 'ollama':
+            if (unavailable := _ollama_unavailable_response()) is not None:
+                return unavailable
             model_name = request.form.get('model')
         else:
             return jsonify({'error': 'Choose Ollama or an OpenAI-compatible API for Translation.'}), 400
@@ -6353,13 +6312,13 @@ def refine(translation_id):
         for r in term_rows
     ])
 
+    if mode != 'skip' and (unavailable := _ollama_unavailable_response()) is not None:
+        return unavailable
     if mode != 'skip' and not override_model and row['translation_backend'] == 'openai_compatible':
         return jsonify({'error': (
             'This draft was translated through an external API. Choose a local '
             'Refinement model in Settings before pressing Continue.'
         )}), 400
-    if mode != 'skip' and (unavailable := _ollama_unavailable_response()) is not None:
-        return unavailable
     refine_model = override_model or row['model']
     # 'manual' never reaches the verifier and 'skip' calls no model at all.
     models_in_use = {
@@ -6735,6 +6694,8 @@ def evaluate(translation_id, test_name):
     # self-consistent, not for translation quality. Every other test is
     # metric-only, no model call.
     uses_evaluator_model = test_name in ('llm_judge_stage1', 'llm_judge_stage2', 'llm_judge_final', 'backtranslation_chrf')
+    if uses_evaluator_model and (unavailable := _ollama_unavailable_response()) is not None:
+        return unavailable
     evaluator_model = judge_model if uses_evaluator_model and judge_model else row['model']
     # Backtranslation just runs Stage 1 in reverse, which TranslateGemma is
     # good at. Judging is a different job: asked for a score it would translate
@@ -6919,14 +6880,12 @@ def retry_failed_translation(translation_id):
 
 @app.route('/metrics', methods=['GET'])
 def get_metrics():
-    return jsonify(monitor.get_metrics())
+    return jsonify(monitor.get_metrics(include_ollama=request.args.get('ollama') != '0'))
 
 @app.route('/health', methods=['GET'])
 def health_check():
+    ollama = 'connected' if _ollama_unavailable_response() is None else 'unavailable'
     try:
-        response = requests.get("http://localhost:11434/api/tags", timeout=5)
-        response.raise_for_status()
-        
         with sqlite3.connect(DB_PATH) as conn:
             conn.execute('SELECT 1')
             
@@ -6936,7 +6895,7 @@ def health_check():
             
         return jsonify({
             'status': 'healthy',
-            'ollama': 'connected',
+            'ollama': ollama,
             'database': 'connected',
             'disk_usage': f"{disk_usage.percent}%"
         })

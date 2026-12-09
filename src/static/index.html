@@ -1315,7 +1315,7 @@
             </div>
         </section>
         <footer class="footer-note">
-            <div><strong>TolmachEX v1.0</strong><p>Developed and maintained by Zeeksun.</p><p>Copyright © 2026 Zeeksun — TolmachEX modifications.</p></div>
+            <div><strong>TolmachEX v1.0.1</strong><p>Developed and maintained by Zeeksun.</p><p>Copyright © 2026 Zeeksun — TolmachEX modifications.</p></div>
             <div><p>Based on Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev).</p><p>Original project copyright © 2024–2026 Artem Kazakov Kozlov.</p><p>Open Source · AGPL-3.0-only.</p></div>
             <div><a href="https://github.com/Zeeksun/TolmachEX-API-Translate" target="_blank" rel="noopener noreferrer">TolmachEX source code</a><br><a href="https://github.com/KazKozDev/book-translator" target="_blank" rel="noopener noreferrer">Original project</a><br><a href="/guide.html#about-legal-information">About &amp; Legal Information</a> · <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0-only license</a></div>
         </footer>
@@ -3495,7 +3495,12 @@
                 formData.append('glossaryApiKey', api.apiKey);
                 formData.append('model', api.model);
             } else {
-                formData.append('model', document.getElementById('generalInstructModel').value);
+                const model = document.getElementById('generalInstructModel').value;
+                if (portableMode && !model) {
+                    status.textContent = localModelMessage;
+                    return;
+                }
+                formData.append('model', model);
             }
             formData.append('genre', document.getElementById('genre').value);
             appendSharedGlossaryFields(formData);
@@ -4260,6 +4265,10 @@
             }
         }
 
+        let ollamaAvailable = false;
+        let ollamaMetricsEnabled = false;
+        let localModelMessage = 'Select a local model in Settings or choose Custom API.';
+
         async function loadModels() {
             const modelSelect = document.getElementById('model');
             const refinementSelect = document.getElementById('refinementModel');
@@ -4285,8 +4294,11 @@
                 const data = await response.json();
                 console.log('Received data:', data);
                 
-                if (!data.models || data.models.length === 0) {
-                    throw new Error('No models available');
+                ollamaAvailable = data.ollama_available;
+                ollamaMetricsEnabled = ollamaAvailable;
+                setOllamaStatus(ollamaAvailable);
+                if (!data.models?.length) {
+                    throw new Error(data.message || 'No local models installed in Ollama.');
                 }
                 
                 const models = [...data.models].sort((a, b) => {
@@ -4345,12 +4357,9 @@
                 
                 console.log(`✓ Loaded ${data.models.length} models successfully`);
             } catch (error) {
-                console.error('✗ Error loading models:', error);
-                if (modelSelect) {
-                    modelSelect.innerHTML = `<option value="">❌ ${error.message}</option>`;
-                }
-                [refinementSelect, verifierSelect, generalInstructSelect, judgeSelect].forEach(select => {
-                    if (select) select.innerHTML = `<option value="">❌ ${error.message}</option>`;
+                localModelMessage = error.message;
+                [modelSelect, refinementSelect, verifierSelect, generalInstructSelect, judgeSelect].forEach(select => {
+                    if (select) select.replaceChildren(new Option(error.message, ''));
                 });
                 const statValue = document.getElementById('availableModels');
                 if (statValue) {
@@ -4367,7 +4376,7 @@
 
         async function loadStats() {
             try {
-                const metricsResponse = await fetch(`${API_URL}/metrics`);
+                const metricsResponse = await fetch(`${API_URL}/metrics?ollama=${ollamaMetricsEnabled ? '1' : '0'}`);
                 const data = await metricsResponse.json();
                 
                 const tm = data.translation_metrics;
@@ -4388,8 +4397,15 @@
                 document.getElementById('memoryBar').style.width = Math.min(mem, 100) + '%';
                 document.getElementById('gpuUsage').textContent = gpu?.status || 'Unavailable';
                 document.getElementById('gpuBar').style.width = gpu?.status && gpu.status !== 'Idle' ? '100%' : '0%';
-                document.getElementById('gpuModel').textContent = gpu?.model || 'Ollama not reachable';
-                setOllamaStatus(!!gpu);
+                if (gpu?.status === 'Unavailable') {
+                    ollamaMetricsEnabled = false;
+                    if (gpu.cli_available !== false) {
+                        ollamaAvailable = false;
+                        setOllamaStatus(false);
+                    }
+                }
+                document.getElementById('gpuModel').textContent = gpu?.model
+                    || (ollamaAvailable ? 'Ollama activity unavailable' : 'Ollama not reachable');
             } catch (error) {
                 console.error('Error loading stats:', error);
                 setOllamaStatus(false);

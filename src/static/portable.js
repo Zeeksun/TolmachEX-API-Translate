@@ -1,6 +1,6 @@
 // The browser edition keeps its original storage. The Windows window uses
 // files for durable settings and a process-only store for provider keys.
-const TOLMACHEX_VERSION = '1.0';
+const TOLMACHEX_VERSION = '1.0.1';
 const portableMode = Boolean(window.chrome?.webview);
 const portableApi = '/api/portable';
 

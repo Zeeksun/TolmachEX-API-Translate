@@ -1,4 +1,4 @@
-# TolmachEX · Book Translator · V1.0 — Windows 11 x64
+# TolmachEX · Book Translator · V1.0.1 — Windows 11 x64
 
 TolmachEX is an independently maintained fork of Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). TolmachEX modifications and development are maintained by Zeeksun.
 
@@ -8,7 +8,11 @@ TolmachEX is an independently maintained fork of Tolmach Book Translator by Arte
 2. If Windows reports that WebView2 Runtime is missing, install it from the [Microsoft download page](https://developer.microsoft.com/microsoft-edge/webview2/).
 3. Configure models and APIs in **Settings**. API keys remain available until the application closes. To use local language models, install and run Ollama separately; Ollama manages its data under its own rules.
 
-The application header shows **TOLMACHEX · BOOK TRANSLATOR · V1.0**. Version 1.0 identifies this TolmachEX fork and does not change database, API, or saved-project identifiers.
+The embedded Python runtime runs without a system Python installation. Ollama is optional for **Custom API** glossary preparation and translation. Choose **Skip refinement** to finalize a draft without a local model.
+
+Download Portable from the official release page and verify the published SHA-256 checksum. Extract the entire ZIP with Windows Explorer. The bundled desktop host has its own .NET configuration for loading the managed libraries shipped in the ZIP. Windows keeps its download origin markers and applies its normal security checks.
+
+The application header shows **TOLMACHEX · BOOK TRANSLATOR · V1.0.1**. Version 1.0.1 identifies this TolmachEX maintenance release and does not change database, API, or saved-project identifiers.
 
 ## Prepare and translate
 

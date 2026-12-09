@@ -19,7 +19,7 @@ BUILD = REPO / 'build'
 DOWNLOADS = BUILD / 'portable-downloads'
 WHEELS = BUILD / 'portable-wheels312'
 DIST = REPO / 'dist'
-RELEASE = 'TolmachEX-v1.0-Windows-x64-Portable'
+RELEASE = 'TolmachEX-v1.0.1-Windows-x64-Portable'
 PYTHON_ZIP = 'python-3.12.10-embed-amd64.zip'
 PYTHON_DIGEST = '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3'
 PROXY_SOURCE = 'proxy_tools-0.1.0.tar.gz'
@@ -142,7 +142,7 @@ def source_release(stage):
              'install.sh')
     paths = [REPO / name for name in names]
     paths.extend(path for path in PORTABLE.iterdir()
-                 if path.is_file() and path.suffix in {'.py', '.cs', '.md', '.txt', '.manifest'})
+                 if path.is_file() and path.suffix in {'.py', '.cs', '.md', '.txt', '.manifest', '.config'})
     paths.extend(REPO / 'src' / path.relative_to(stage / 'runtime' / 'app' / 'src')
                  for path in (stage / 'runtime' / 'app' / 'src').rglob('*') if path.is_file())
     archive(REPO, stage / 'SOURCE.zip', paths)
@@ -164,6 +164,8 @@ def build(*, make_zip=False):
         runtime = stage / 'runtime'
         print('Сборка приложения из текущих исходников.', flush=True)
         shutil.copytree(dependency_runtime, runtime)
+        (runtime / 'pythonw.exe').rename(runtime / 'TolmachEX.Desktop.exe')
+        shutil.copy2(PORTABLE / 'TolmachEX.Desktop.exe.config', runtime)
         copy_sources(runtime / 'app')
         launcher = stage / 'TolmachEX.exe'
         subprocess.run([str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+',

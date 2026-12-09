@@ -20,7 +20,7 @@ APP_ICON = HERE / 'src' / 'static' / 'assets' / 'tolmachex.ico'
 if not APP_ICON.is_file():
     APP_ICON = ROOT / 'src' / 'static' / 'assets' / 'tolmachex.ico'
 APP_USER_MODEL_ID = 'Zeeksun.TolmachEX'
-TITLE = 'TOLMACHEX · BOOK TRANSLATOR · V1.0'
+TITLE = 'TOLMACHEX · BOOK TRANSLATOR · V1.0.1'
 
 
 def message(text, flags=0x40):

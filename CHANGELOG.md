@@ -2,6 +2,17 @@
 
 Notable changes to Tolmach are documented here.
 
+## [1.0.1] — 2026-12-09
+
+- Fixed Windows downloads failing to start after Explorer preserved Mark of the Web on the bundled .NET assemblies. The dedicated embedded desktop host enables loading the managed libraries shipped with the application without changing Windows security settings or removing file-origin markers.
+- TolmachEX no longer requires a running Ollama server to open the desktop app, Settings, Glossary Manager, or configure and use Custom API for glossary preparation and translation. Local model routes report Ollama availability directly, the model list returns a clear empty state when it is unavailable, and unused health checks and retries no longer delay API workflows.
+- Local Ollama models remain available. Operations that require a local model report when Ollama cannot be reached.
+- Added the Windows x64 Portable distribution and ZIP filename for v1.0.1.
+
+## [1.0.0] — 2026-12-09
+
+- First stable TolmachEX Windows 11 x64 Portable release, with independent Custom API configuration, shared glossaries, optional components, and a dedicated desktop window.
+
 ## [3.2.0] — 2026-10-08
 
 - **The app now answers on this computer only.** It used to listen on every network interface with cross-origin access open, so any device on the same network — and any web page open in your own browser — could read stored books and delete jobs; there is no login to stop them. It now binds to `127.0.0.1`, refuses requests from other origins and under other host names, and no longer depends on Flask-CORS. Set `HOST=0.0.0.0` if you do want to reach it from another machine.
