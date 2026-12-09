@@ -1,8 +1,13 @@
 import json
+import os
 import re
+import subprocess
+import threading
 from pathlib import Path
 
 import pytest
+from flask import Flask, jsonify, request, send_from_directory
+from werkzeug.serving import WSGIRequestHandler, make_server
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +24,9 @@ TOKEN = re.compile(r'\{(/?\d+|[A-Za-z_]\w*)\}')
 RUNTIME_UI_ARGS = {
     'home.upload_the_source_text_with_1': {'upload', 'prepare'},
     'home.review_the_list_before_you_start': {'start'},
+    'home.press_and_choose_a_language_pair': {
+        'upload', 'settings', 'glossary', 'prepare', 'sync', 'start', 'continue',
+    },
 }
 PROTECTED = re.compile(
     r'\b(?:TolmachEX(?:\.exe)?|KazKozDev|Zeeksun|Artem Kazakov Kozlov|WebView2|AGPL-3\.0-only|'
@@ -92,6 +100,132 @@ def test_current_job_instructions_reuse_localized_button_labels():
         if code != 'en':
             assert 'UPLOAD' not in upload and 'PREPARE' not in upload
             assert 'START' not in review
+
+
+def test_current_job_instructions_render_in_portable_edge(tmp_path):
+    if os.name != 'nt':
+        pytest.skip('Portable interface is rendered with Edge on Windows')
+    edge = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft/Edge/Application/msedge.exe'
+    if not edge.is_file():
+        pytest.skip('Microsoft Edge is unavailable')
+
+    app = Flask(__name__)
+    result = []
+    finished = threading.Event()
+    preferences = {'interfaceLanguage': 'ru'}
+    requests = []
+    harness = r'''<!doctype html><meta charset="utf-8"><body><script>
+localStorage.setItem('interfaceLanguage','ru');
+const frame=document.createElement('iframe'); document.body.append(frame);
+async function verifyInstructions() {
+  try {
+    const doc = frame.contentDocument, ui = frame.contentWindow.i18n;
+    const clean = value => value.replace(/[\u2068\u2069]/g, '');
+    const ru = await (await fetch('/locales/ru.json')).json();
+    const initialUpload = clean(doc.getElementById('prepareStatus').textContent);
+    const initialStart = clean(doc.querySelector('[data-i18n="home.review_the_list_before_you_start"]').textContent);
+    if (!initialUpload.includes(clean(ru['home.1_upload'])) || !initialUpload.includes(clean(ru['home.prepare'])) ||
+        !initialStart.includes(clean(ru['home.2_start'])) || /\b(?:UPLOAD|PREPARE|START)\b/.test(initialUpload + ' ' + initialStart))
+      throw Error('Initial Russian Current Job instructions are not localized: ' + initialUpload + ' ' + initialStart);
+    for (const code of ['en','ru','es','fr','zh-CN','ar']) {
+      await ui.setLocale(code);
+      const catalog = await (await fetch('/locales/' + code + '.json')).json();
+      const sidebar = doc.querySelector('[data-i18n-rich="home.press_and_choose_a_language_pair"]');
+      for (const [slot, id, english] of [['1', 'uploadHeaderBtn', 'UPLOAD'], ['8', 'translateBtn', 'START']]) {
+        const label = sidebar.querySelector('[data-i18n-slot="' + slot + '"]').textContent;
+        const expected = code === 'en' ? english : doc.getElementById(id).textContent;
+        if (label !== expected) throw Error(code + ': Current Job label differs from ' + id + ': ' + label);
+      }
+      const upload = clean(doc.getElementById('prepareStatus').textContent);
+      const uploadDefault = clean(doc.getElementById('prepareStatus').getAttribute('data-default'));
+      const start = clean(doc.querySelector('[data-i18n="home.review_the_list_before_you_start"]').textContent);
+      for (const key of ['home.1_upload','home.prepare'])
+        if (!upload.includes(clean(catalog[key])) || !uploadDefault.includes(clean(catalog[key])))
+          throw Error(code + ': Current Job is missing ' + key + ': ' + upload + ' | default: ' + uploadDefault);
+      if (!start.includes(clean(catalog['home.2_start']))) throw Error(code + ': Current Job is missing home.2_start: ' + start);
+      if (code !== 'en' && /\b(?:UPLOAD|PREPARE|START)\b/.test(upload + ' ' + start))
+        throw Error(code + ': English button label remains in Current Job: ' + upload + ' ' + start);
+      const status = doc.getElementById('prepareStatus');
+      ui.bind(status, status.dataset.i18nDataDefault, JSON.parse(status.dataset.i18nArgs || '{}'));
+      if (!clean(status.textContent).includes(clean(catalog['home.1_upload'])) ||
+          !clean(status.textContent).includes(clean(catalog['home.prepare'])))
+        throw Error(code + ': reset status did not retain localized button labels');
+    }
+    await fetch('/test-result', {method:'POST', body:'current-job-edge-passed'});
+  } catch (error) {
+    await fetch('/test-result', {method:'POST', body:error.stack || String(error)});
+  }
+}
+frame.addEventListener('load', verifyInstructions, {once:true});
+frame.src='/index.html';
+</script>'''
+
+    @app.get('/')
+    def harness_page():
+        return harness
+
+    @app.get('/index.html')
+    def page():
+        contents = (STATIC / 'index.html').read_text(encoding='utf-8')
+        contents = contents.replace(
+            '<head>', '<head><script>window.chrome.webview={};</script>', 1,
+        )
+        return contents
+
+    @app.route('/api/portable/preferences', methods=['GET', 'POST'])
+    def prefs():
+        if request.method == 'POST':
+            preferences.update(request.get_json())
+        return jsonify(preferences)
+
+    @app.post('/api/portable/session')
+    def session():
+        return jsonify(None)
+
+    @app.post('/test-result')
+    def report():
+        result.append(request.get_data(as_text=True))
+        finished.set()
+        return '', 204
+
+    @app.before_request
+    def record_request():
+        requests.append(request.path)
+
+    @app.get('/<path:name>')
+    def app_asset(name):
+        if name in ('models', 'metrics', 'frontier-providers', 'translations'):
+            return jsonify({'models': [], 'translations': [], 'providers': [], 'ollama': {}})
+        if name == 'api/portable/components':
+            return jsonify([])
+        if name == 'api/portable/document':
+            return '', 404
+        return send_from_directory(STATIC, name)
+
+    class Quiet(WSGIRequestHandler):
+        def log_request(self, *args, **kwargs):
+            pass
+
+    server = make_server('127.0.0.1', 0, app, threaded=True, request_handler=Quiet)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    browser = subprocess.Popen([
+        str(edge), '--headless=new', '--disable-gpu', '--no-first-run',
+        '--disable-background-networking', '--no-default-browser-check', '--no-proxy-server',
+        '--disable-extensions', '--user-data-dir=' + str(tmp_path / 'edge'),
+        f'http://127.0.0.1:{server.server_port}/',
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert finished.wait(25), (
+            f'Edge did not report rendered instructions (process status {browser.poll()}, requests={requests})'
+        )
+        assert result == ['current-job-edge-passed'], result[0]
+    finally:
+        browser.terminate()
+        browser.wait(timeout=10)
+        server.shutdown()
+        thread.join()
+        server.server_close()
 
 
 @pytest.mark.parametrize('code', LANGUAGES)

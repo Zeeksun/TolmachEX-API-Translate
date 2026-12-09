@@ -109,7 +109,7 @@
   "home.copy": "Copy",
   "home.current_job": "Current job",
   "home.your_translation_desk": "Your translation desk",
-  "home.press_and_choose_a_language_pair": "Press {1} and choose a language pair and genre. Set up providers in {2}SETTINGS{/2}.{3}For series terms, select a {4}SHARED GLOSSARY{/4}. Press {5}PREPARE{/5}, then {6}SYNC WITH SHARED GLOSSARY{/6} and review the merged terms. Update the shared glossary only when you want to approve canonical changes.{7}Press {8} to translate. Start does not update the shared glossary.{9}When the draft is ready, optionally press {10}CONTINUE{/10} to refine; Refinement can be skipped in Settings.",
+  "home.press_and_choose_a_language_pair": "Press {1}UPLOAD{/1} and choose a language pair and genre. Set up providers in {2}SETTINGS{/2}.{3}For series terms, select a {4}SHARED GLOSSARY{/4}. Press {5}PREPARE{/5}, then {6}SYNC WITH SHARED GLOSSARY{/6} and review the merged terms. Update the shared glossary only when you want to approve canonical changes.{7}Press {8}START{/8} to translate. Start does not update the shared glossary.{9}When the draft is ready, optionally press {10}CONTINUE{/10} to refine; Refinement can be skipped in Settings.",
   "home.progress": "Progress",
   "home.waiting_for_a_translation": "Waiting for a translation",
   "home.pause_this_job": "Pause this job",

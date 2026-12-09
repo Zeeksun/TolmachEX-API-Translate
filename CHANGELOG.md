@@ -2,6 +2,10 @@
 
 Notable changes to Tolmach are documented here.
 
+## [1.1.2] — 2026-12-10
+
+- Minor bug fixes.
+
 ## [1.1.1] — 2026-12-10
 
 - Fixed the Current Job sidebar instructions in Russian, Spanish, French, Chinese, and Arabic so **UPLOAD**, **PREPARE**, and **START** match the translated interface buttons. The Arabic upload instruction now uses the correct button label.

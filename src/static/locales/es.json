@@ -109,7 +109,7 @@
   "home.copy": "Copiar",
   "home.current_job": "Tarea actual",
   "home.your_translation_desk": "Tu mesa de revisión",
-  "home.press_and_choose_a_language_pair": "Pulsa {1} y elige los idiomas y el género. Configura los proveedores en {2}Ajustes{/2}.{3}Para unificar los términos de una serie, elige un {4}glosario compartido{/4}. Pulsa {5}Preparar{/5} y luego {6}Sincronizar con el glosario compartido{/6}. Revisa los términos combinados y actualiza el glosario compartido solo cuando quieras aprobar los cambios en las traducciones acordadas.{7}Pulsa {8} para traducir. Iniciar la traducción no actualiza el glosario compartido.{9}Una vez listo el borrador, pulsa {10}Continuar{/10} si quieres revisarlo. Puedes omitir la revisión en Ajustes.",
+  "home.press_and_choose_a_language_pair": "Pulsa {1}{upload}{/1} y elige los idiomas y el género. Configura los proveedores en {2}{settings}{/2}.{3}Para unificar los términos de una serie, elige un {4}{glossary}{/4}. Pulsa {5}{prepare}{/5} y luego {6}{sync}{/6}. Revisa los términos combinados y actualiza el glosario compartido solo cuando quieras aprobar los cambios en las traducciones acordadas.{7}Pulsa {8}{start}{/8} para traducir. Iniciar la traducción no actualiza el glosario compartido.{9}Una vez listo el borrador, pulsa {10}{continue}{/10} si quieres revisarlo. Puedes omitir la revisión en Ajustes.",
   "home.progress": "Progreso",
   "home.waiting_for_a_translation": "Esperando una traducción",
   "home.pause_this_job": "Pausar esta tarea",

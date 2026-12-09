@@ -109,7 +109,7 @@
   "home.copy": "Copier",
   "home.current_job": "Tâche actuelle",
   "home.your_translation_desk": "Votre bureau de traduction",
-  "home.press_and_choose_a_language_pair": "Cliquez sur {1}, puis choisissez les langues et le genre du texte. Configurez les fournisseurs dans les {2}Paramètres{/2}.{3}Pour harmoniser les termes d’une série, sélectionnez un {4}glossaire partagé{/4}. Cliquez sur {5}Préparer{/5}, puis sur {6}Synchroniser avec le glossaire partagé{/6} et examinez les termes fusionnés. Mettez à jour le glossaire partagé uniquement pour valider des modifications aux traductions de référence.{7}Cliquez sur {8} pour traduire. Le démarrage ne met pas à jour le glossaire partagé.{9}Une fois le brouillon prêt, cliquez sur {10}Continuer{/10} si vous souhaitez le réviser. Vous pouvez ignorer la révision dans les paramètres.",
+  "home.press_and_choose_a_language_pair": "Cliquez sur {1}{upload}{/1}, puis choisissez les langues et le genre du texte. Configurez les fournisseurs dans les {2}{settings}{/2}.{3}Pour harmoniser les termes d’une série, sélectionnez un {4}{glossary}{/4}. Cliquez sur {5}{prepare}{/5}, puis sur {6}{sync}{/6} et examinez les termes fusionnés. Mettez à jour le glossaire partagé uniquement pour valider des modifications aux traductions de référence.{7}Cliquez sur {8}{start}{/8} pour traduire. Le démarrage ne met pas à jour le glossaire partagé.{9}Une fois le brouillon prêt, cliquez sur {10}{continue}{/10} si vous souhaitez le réviser. Vous pouvez ignorer la révision dans les paramètres.",
   "home.progress": "Progression",
   "home.waiting_for_a_translation": "En attente d'une traduction",
   "home.pause_this_job": "Mettre en pause cette tâche",

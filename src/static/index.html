@@ -994,7 +994,7 @@
         <aside class="job-card">
             <div class="eyebrow" data-i18n="home.current_job">Current job</div>
             <h2 data-i18n="home.your_translation_desk">Your translation desk</h2>
-            <p data-i18n-rich="home.press_and_choose_a_language_pair">Press <span style="letter-spacing: .08em;" data-i18n-slot="1">UPLOAD</span> and choose a language pair and genre. Set up providers in <span style="letter-spacing: .08em;" data-i18n-slot="2">SETTINGS</span>.<br data-i18n-slot="3">For series terms, select a <span style="letter-spacing: .08em;" data-i18n-slot="4">SHARED GLOSSARY</span>. Press <span style="letter-spacing: .08em;" data-i18n-slot="5">PREPARE</span>, then <span style="letter-spacing: .08em;" data-i18n-slot="6">SYNC WITH SHARED GLOSSARY</span> and review the merged terms. Update the shared glossary only when you want to approve canonical changes.<br data-i18n-slot="7">Press <span style="letter-spacing: .08em;" data-i18n-slot="8">START</span> to translate. Start does not update the shared glossary.<br data-i18n-slot="9">When the draft is ready, optionally press <span style="letter-spacing: .08em;" data-i18n-slot="10">CONTINUE</span> to refine; Refinement can be skipped in Settings.</p>
+            <p data-i18n-rich="home.press_and_choose_a_language_pair" data-i18n-args='{"upload":{"key":"home.1_upload","args":{}},"settings":{"key":"nav.settings","args":{}},"glossary":{"key":"home.shared_glossary","args":{}},"prepare":{"key":"home.prepare","args":{}},"sync":{"key":"home.sync_with_shared_glossary","args":{}},"start":{"key":"home.2_start","args":{}},"continue":{"key":"home.3_continue","args":{}}}'>Press <span style="letter-spacing: .08em;" data-i18n-slot="1">UPLOAD</span> and choose a language pair and genre. Set up providers in <span style="letter-spacing: .08em;" data-i18n-slot="2">SETTINGS</span>.<br data-i18n-slot="3">For series terms, select a <span style="letter-spacing: .08em;" data-i18n-slot="4">SHARED GLOSSARY</span>. Press <span style="letter-spacing: .08em;" data-i18n-slot="5">PREPARE</span>, then <span style="letter-spacing: .08em;" data-i18n-slot="6">SYNC WITH SHARED GLOSSARY</span> and review the merged terms. Update the shared glossary only when you want to approve canonical changes.<br data-i18n-slot="7">Press <span style="letter-spacing: .08em;" data-i18n-slot="8">START</span> to translate. Start does not update the shared glossary.<br data-i18n-slot="9">When the draft is ready, optionally press <span style="letter-spacing: .08em;" data-i18n-slot="10">CONTINUE</span> to refine; Refinement can be skipped in Settings.</p>
 
             <div class="rail-section">
                 <div class="section-title" data-i18n="home.progress">Progress</div>
@@ -5053,7 +5053,6 @@
             prepareStatus.classList.remove('has-errors');
             i18n.bind(prepareStatus, prepareStatus.dataset.i18nDataDefault,
                 JSON.parse(prepareStatus.dataset.i18nArgs || '{}'));
-            setGlossaryVerificationStatus();
             updateGlossaryStatus();
             applySavedEvaluationResults({});
 

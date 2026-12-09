@@ -102,7 +102,7 @@ const i18n = (() => {
         return format(locale, key, args);
     }
 
-    function paintRich(element, key) {
+    function paintRich(element, key, args) {
         if (!slots.has(element)) {
             slots.set(element, new Map(Array.from(element.querySelectorAll('[data-i18n-slot]'),
                 node => [node.dataset.i18nSlot, node])));
@@ -139,10 +139,10 @@ const i18n = (() => {
         };
         let content;
         try {
-            content = render(t(key));
+            content = render(t(key, args));
         } catch (error) {
             console.warn('Invalid rich interface message', key, error);
-            try { content = render(format('en', key)); } catch { return; }
+            try { content = render(format('en', key, args)); } catch { return; }
         }
         function write(parent, items) {
             parent.replaceChildren(...items.map(item => {
@@ -167,7 +167,7 @@ const i18n = (() => {
         for (const name of ['', ...attributes]) {
             const key = element.getAttribute(name ? `data-i18n-${name}` : 'data-i18n');
             if (!key) continue;
-            const args = messages.get(element)?.get(name) ?? (name ? {} : markupArgs);
+            const args = messages.get(element)?.get(name) ?? (!name || name === 'data-default' ? markupArgs : {});
             const current = name ? element.getAttribute(name) : element.textContent;
             const previous = record.get(name);
             const english = format('en', key, args);
@@ -184,7 +184,7 @@ const i18n = (() => {
         }
         if (element.dataset.i18nRich && record.get('rich') !== locale) {
             record.set('rich', locale);
-            paintRich(element, element.dataset.i18nRich);
+            paintRich(element, element.dataset.i18nRich, markupArgs);
         }
     }
 
