@@ -368,7 +368,7 @@ def test_rendering_batches_overlap_without_changing_the_result():
     import threading
     import time
 
-    translator = BookTranslator.__new__(BookTranslator)
+    translator = BookTranslator()
     text = 'Grunnings, Privet Drive, Dursley, Dudley, Potters, Surrey, Hogwarts, Fenwick.'
     candidates = [
         {'surface': name, 'count': 3, 'kind': 'other', 'evidence': [], 'variants': []}

@@ -41,6 +41,10 @@ No Git? Download the ZIP, unpack it, and double-click the launcher for your syst
 
 The launcher creates a virtual environment, installs dependencies, checks Ollama and models, starts Tolmach at `http://localhost:5001`, and opens your browser. Then pick a model per role in **Settings** and follow the numbered buttons.
 
+To start without Ollama, run `python launch.py --external-api` (`py -3 launch.py --external-api` on Windows). In **Settings**, choose the external provider for **Translation**, **Glossary preparation**, or both. Enter the API Base URL, model ID, API key, and API format. Tolmach appends `/responses` or `/chat/completions` based on that format. The selected provider receives source text. Choose **Skip refinement** to finalize a draft without an Ollama model.
+
+For automatic glossary verification and Review Desk, select **Custom** in the frontier provider settings and enter its Base URL, format, model, and API key. Glossary verification requires a Responses API endpoint that actually supports web search; Chat Completions cannot perform this check. Review all sends up to five chunks at a time. Overlapping fixes are left for manual review while compatible fixes are saved.
+
 ## Chat translators break books
 
 Paste a chapter into a chatbot and you get a decent page. Do it for 400 pages and the problems show up:

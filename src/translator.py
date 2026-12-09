@@ -41,6 +41,16 @@ from frontier_glossary import (  # noqa: E402
 )
 from frontier_review import decide_review_cases  # noqa: E402
 from languages import LANG_NAMES  # noqa: E402
+from translation_api import (  # noqa: E402
+    TranslationAPIError,
+    build_translation_api_config,
+    call_model_api,
+)
+from glossary_api import (  # noqa: E402
+    GlossaryAPIParseError,
+    parse_entity_array,
+    split_book_for_api,
+)
 
 # TranslateGemma (Gemma 3 based, 4B/12B/27B) is a translation-only model: it
 # was trained on one fixed prompt shape and cannot follow editor or judge
@@ -393,7 +403,14 @@ def init_db():
                 draft_chunks TEXT,
                 final_chunks TEXT,
                 chunk_chapter_map TEXT,
-                document_fingerprint TEXT
+                document_fingerprint TEXT,
+                translation_backend TEXT NOT NULL DEFAULT 'ollama',
+                translation_api_base_url TEXT,
+                translation_api_format TEXT DEFAULT 'chat_completions',
+                translation_api_reasoning_effort TEXT DEFAULT 'none',
+                translation_api_input_tokens INTEGER NOT NULL DEFAULT 0,
+                translation_api_output_tokens INTEGER NOT NULL DEFAULT 0,
+                translation_api_cached_input_tokens INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS chunks (
@@ -491,6 +508,13 @@ def init_db():
             # Which REFINEMENT_MODES the last Continue ran in, so a reopened
             # job can tell a skipped refinement from one that never started.
             ('refinement_mode', 'ALTER TABLE translations ADD COLUMN refinement_mode TEXT'),
+            ('translation_backend', "ALTER TABLE translations ADD COLUMN translation_backend TEXT NOT NULL DEFAULT 'ollama'"),
+            ('translation_api_base_url', 'ALTER TABLE translations ADD COLUMN translation_api_base_url TEXT'),
+            ('translation_api_format', "ALTER TABLE translations ADD COLUMN translation_api_format TEXT DEFAULT 'chat_completions'"),
+            ('translation_api_reasoning_effort', "ALTER TABLE translations ADD COLUMN translation_api_reasoning_effort TEXT DEFAULT 'none'"),
+            ('translation_api_input_tokens', 'ALTER TABLE translations ADD COLUMN translation_api_input_tokens INTEGER NOT NULL DEFAULT 0'),
+            ('translation_api_output_tokens', 'ALTER TABLE translations ADD COLUMN translation_api_output_tokens INTEGER NOT NULL DEFAULT 0'),
+            ('translation_api_cached_input_tokens', 'ALTER TABLE translations ADD COLUMN translation_api_cached_input_tokens INTEGER NOT NULL DEFAULT 0'),
         ):
             if column not in existing_columns:
                 conn.execute(ddl)
@@ -498,6 +522,19 @@ def init_db():
         # history as well as from the new-table schema above.
         if 'doc_summary' in existing_columns:
             conn.execute('ALTER TABLE translations DROP COLUMN doc_summary')
+        # Older jobs stored a Responses endpoint in this field because there
+        # was no separate format setting. Normalize it during the schema
+        # migration so Resume keeps using the same API.
+        conn.execute("""
+            UPDATE translations
+            SET translation_api_format = 'responses',
+                translation_api_base_url = substr(
+                    translation_api_base_url, 1,
+                    length(translation_api_base_url) - length('/responses')
+                )
+            WHERE translation_api_base_url LIKE '%/responses'
+              AND COALESCE(translation_api_format, 'chat_completions') = 'chat_completions'
+        """)
         review_columns = {
             row[1] for row in conn.execute('PRAGMA table_info(chunk_reviews)')
         }
@@ -603,8 +640,31 @@ class BookTranslator(QualityTests):
         model_name: str = "llama3.3:70b-instruct-q2_K",
         chunk_size: int = 1200,
         verifier_model: Optional[str] = None,
+        translation_api_config: Optional[Dict[str, str]] = None,
+        glossary_api_config: Optional[Dict[str, str]] = None,
     ):
         self.model_name = model_name
+        # Translation and glossary preparation can independently use the same
+        # OpenAI-compatible provider. Other roles remain on their existing
+        # local Ollama paths unless they are explicitly skipped.
+        self.translation_api_config = translation_api_config
+        self.glossary_api_config = glossary_api_config
+        self.glossary_api_usage_totals = {
+            'input_tokens': 0,
+            'output_tokens': 0,
+            'cached_input_tokens': 0,
+        }
+        self._glossary_api_usage_lock = threading.Lock()
+        self.last_translation_api_usage = {
+            'input_tokens': 0,
+            'output_tokens': 0,
+            'cached_input_tokens': 0,
+        }
+        self.translation_api_usage_totals = {
+            'input_tokens': 0,
+            'output_tokens': 0,
+            'cached_input_tokens': 0,
+        }
         # Who rules on whether a Stage 2 patch is an improvement. Defaults to
         # this same model, which is the arrangement that made the refinement
         # pass a no-op: a model grading its own edit is not a check, and the
@@ -905,6 +965,19 @@ class BookTranslator(QualityTests):
                     return items
         return cls._scan_json_objects(raw)
 
+    def _parse_glossary_model_array(self, raw: Optional[str]) -> List[Dict]:
+        # External providers are asked for strict JSON. Do not silently turn
+        # malformed prose into an empty glossary or a partially applied batch.
+        if self.glossary_api_config is None:
+            return self._parse_json_array(raw)
+        try:
+            return parse_entity_array(raw or '')
+        except GlossaryAPIParseError as exc:
+            raise TranslationAPIError(
+                'The glossary API did not return valid structured JSON. '
+                'No glossary entries from this response were applied.'
+            ) from exc
+
     @staticmethod
     def _scan_json_objects(raw: str) -> List[Dict]:
         """Every complete JSON object in a string, in the order written.
@@ -989,6 +1062,120 @@ class BookTranslator(QualityTests):
                 'variants': entry.get('variants') or [],
             })
         return cls.merge_harvested_candidates(text, candidates), review_queue
+
+    def build_glossary_candidates_api(
+        self, text: str, source_lang: str = 'en',
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+    ) -> Tuple[List[Dict], List[Dict]]:
+        # Extract candidates remotely; GLiNER and BGE-M3 are not loaded here.
+        # Deterministic local checks still ground each source form in the book.
+        if self.glossary_api_config is None:
+            raise RuntimeError('External glossary API is not configured.')
+
+        excerpts = split_book_for_api(text)
+        if not excerpts:
+            return [], []
+
+        logger.translation_logger.info(
+            f"Stage 0: external glossary extraction will scan {len(excerpts)} source excerpt(s)"
+        )
+        merged: Dict[str, Dict] = {}
+        for number, excerpt in enumerate(excerpts, 1):
+            prompt = prompts.render(
+                'stage0_prepare/api_entity_extraction',
+                source_name=LANG_NAMES.get(source_lang, source_lang),
+                excerpt=excerpt,
+            )
+            raw = self._call_glossary_model(prompt, temperature=0.0)
+            try:
+                items = parse_entity_array(raw or '')
+            except GlossaryAPIParseError as exc:
+                raise TranslationAPIError(
+                    f'Glossary extraction failed in source excerpt {number}/{len(excerpts)}: {exc}'
+                ) from exc
+
+            accepted_here = 0
+            for item in items:
+                surface = str(item.get('surface') or item.get('source') or '').strip()
+                if not self.is_glossary_source(excerpt, surface):
+                    continue
+
+                raw_kind = str(item.get('kind') or 'other').strip().lower()
+                kind_map = {
+                    'location': 'place', 'organization': 'organisation',
+                    'object': 'term', 'title': 'work',
+                }
+                kind = kind_map.get(raw_kind, raw_kind)
+                if kind not in self.ENTITY_TYPES:
+                    kind = 'other'
+
+                key = surface.casefold()
+                if key not in merged:
+                    merged[key] = {
+                        'surface': surface,
+                        'count': max(1, text.count(surface)),
+                        'kind': kind,
+                        'evidence': [],
+                        'variants': [],
+                    }
+                record = merged[key]
+                if record['kind'] == 'other' and kind != 'other':
+                    record['kind'] = kind
+
+                variants = item.get('variants') or item.get('aliases') or []
+                if not isinstance(variants, list):
+                    variants = []
+                known_variants = {v['form'].casefold() for v in record['variants']}
+                for variant_item in variants:
+                    if isinstance(variant_item, dict):
+                        variant = str(variant_item.get('form') or variant_item.get('surface') or '').strip()
+                    else:
+                        variant = str(variant_item or '').strip()
+                    if (
+                        not variant or variant.casefold() == surface.casefold()
+                        or variant.casefold() in known_variants
+                        or not self.is_glossary_source(excerpt, variant)
+                    ):
+                        continue
+                    record['variants'].append({
+                        'form': variant,
+                        'count': max(1, text.count(variant)),
+                    })
+                    known_variants.add(variant.casefold())
+
+                evidence = item.get('evidence') or item.get('contexts') or []
+                if isinstance(evidence, str):
+                    evidence = [evidence]
+                if isinstance(evidence, list):
+                    for quote in evidence:
+                        if len(record['evidence']) >= 3:
+                            break
+                        quote = str(quote or '').strip()
+                        if quote and quote in excerpt and quote not in record['evidence']:
+                            record['evidence'].append(quote[:self.PREPARE_EVIDENCE_CHARS * 2])
+                accepted_here += 1
+
+            logger.translation_logger.info(
+                f"Stage 0: external extraction excerpt {number}/{len(excerpts)} — "
+                f"{accepted_here} grounded candidate(s)"
+            )
+            if progress_callback is not None:
+                progress_callback(
+                    number / len(excerpts),
+                    f"External extraction: {number}/{len(excerpts)} source excerpt(s)",
+                )
+
+        candidates = list(merged.values())
+        for candidate in candidates:
+            if not candidate['evidence']:
+                candidate['evidence'] = self.evidence_for(text, candidate['surface'])
+        # Keep the existing deterministic harvest, title collapsing, ambiguity
+        # filters and 120-term cap. It is CPU-only and does not load a model.
+        candidates = self.merge_harvested_candidates(text, candidates)
+        logger.translation_logger.info(
+            f"Stage 0: external extraction found {len(candidates)} grounded candidate(s)"
+        )
+        return candidates, []
 
     @classmethod
     def merge_harvested_candidates(cls, text: str, candidates: List[Dict]) -> List[Dict]:
@@ -1242,7 +1429,7 @@ class BookTranslator(QualityTests):
         )
 
         decisions, ruled = [], set()
-        for item in self._parse_json_array(self._call_model(
+        for item in self._parse_glossary_model_array(self._call_glossary_model(
                 prompt, temperature=0.0, read_timeout=self.PREPARE_READ_TIMEOUT,
             )):
             try:
@@ -1416,7 +1603,10 @@ class BookTranslator(QualityTests):
             candidates[start:start + self.PREPARE_BATCH_TERMS]
             for start in range(0, len(candidates), self.PREPARE_BATCH_TERMS)
         ] or [[]]
-        workers = min(self.PREPARE_CONCURRENCY, len(batches))
+        # External providers have their own rate limits. Keep the cloud path
+        # deliberately narrow; the local Ollama path keeps its existing pool.
+        concurrency = 2 if self.glossary_api_config is not None else self.PREPARE_CONCURRENCY
+        workers = min(concurrency, len(batches))
         logger.translation_logger.info(
             f"Stage 0: rendering {len(candidates)} candidate(s) into "
             f"{LANG_NAMES.get(target_lang, target_lang)} in {len(batches)} batch(es)"
@@ -1429,7 +1619,7 @@ class BookTranslator(QualityTests):
             # worker, ahead of the call it is meant to prevent.
             if before_call is not None:
                 before_call()
-            return self._call_model(
+            return self._call_glossary_model(
                 self._rendering_prompt(text, batch, source_lang, target_lang, genre),
                 temperature=0.2, read_timeout=self.PREPARE_READ_TIMEOUT,
             )
@@ -1449,7 +1639,7 @@ class BookTranslator(QualityTests):
                         f"Rendering: {number}/{len(batches)} name batch(es)",
                     )
                 accepted = 0
-                for item in self._parse_json_array(raw):
+                for item in self._parse_glossary_model_array(raw):
                     record = self._rendering_record(text, item, counts)
                     if record is None or record['source'].casefold() in seen:
                         continue
@@ -1614,7 +1804,9 @@ class BookTranslator(QualityTests):
                     conn.row_factory = sqlite3.Row
                     row = conn.execute(
                         "SELECT original_chunks, draft_chunks, chunk_chapter_map, "
-                        "original_text, genre FROM translations WHERE id = ?",
+                        "original_text, genre, translation_api_input_tokens, "
+                        "translation_api_output_tokens, translation_api_cached_input_tokens "
+                        "FROM translations WHERE id = ?",
                         (translation_id,),
                     ).fetchone()
                 if not row or not row['original_chunks']:
@@ -1630,6 +1822,11 @@ class BookTranslator(QualityTests):
                     text = row['original_text'] or ''
                 if row['genre']:
                     genre = row['genre']
+                self.translation_api_usage_totals = {
+                    'input_tokens': int(row['translation_api_input_tokens'] or 0),
+                    'output_tokens': int(row['translation_api_output_tokens'] or 0),
+                    'cached_input_tokens': int(row['translation_api_cached_input_tokens'] or 0),
+                }
                 start_index = len(draft_translations)
                 if start_index >= len(chunks):
                     raise ValueError('Draft is already complete — press Continue to refine.')
@@ -1718,7 +1915,23 @@ class BookTranslator(QualityTests):
                     relevant_terms = self.terminology.relevant_terms(chunk)
                     used_terms.update(term.source.casefold() for term in relevant_terms)
                     terminology_context = self.terminology.prompt_context(chunk)
-                    stage1_cache_model = f"{self.model_name}_stage1_glossary_{glossary_fingerprint}"
+                    if self.translation_api_config:
+                        api_identity = '|'.join((
+                            self.translation_api_config.get('base_url', ''),
+                            self.translation_api_config.get('model', self.model_name),
+                            self.translation_api_config.get('reasoning_effort', 'none'),
+                        ))
+                        cache_model_name = f'openai-compatible:{api_identity}'
+                    else:
+                        cache_model_name = self.model_name
+                    stage1_cache_model = (
+                        f"{cache_model_name}_stage1_glossary_{glossary_fingerprint}"
+                    )
+                    self.last_translation_api_usage = {
+                        'input_tokens': 0,
+                        'output_tokens': 0,
+                        'cached_input_tokens': 0,
+                    }
                     # Check cache
                     cached_result = cache.get_cached_translation(
                         chunk, source_lang, target_lang, stage1_cache_model
@@ -1771,16 +1984,27 @@ class BookTranslator(QualityTests):
                     stage1_violation_count += len(terminology_violations)
 
                     progress = (batch_index / total_chunks) * 100
+                    api_usage = self.last_translation_api_usage
+                    self.translation_api_usage_totals['input_tokens'] += api_usage['input_tokens']
+                    self.translation_api_usage_totals['output_tokens'] += api_usage['output_tokens']
+                    self.translation_api_usage_totals['cached_input_tokens'] += api_usage['cached_input_tokens']
                     with sqlite3.connect(DB_PATH) as conn:
                         conn.execute(
                             "UPDATE translations "
                             "SET progress = ?, machine_translation = ?, draft_chunks = ?, "
-                            "current_chunk = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                            "current_chunk = ?, "
+                            "translation_api_input_tokens = translation_api_input_tokens + ?, "
+                            "translation_api_output_tokens = translation_api_output_tokens + ?, "
+                            "translation_api_cached_input_tokens = translation_api_cached_input_tokens + ?, "
+                            "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                             (
                                 progress,
                                 '\n\n'.join(draft_translations),
                                 json.dumps(draft_translations, ensure_ascii=False),
                                 batch_index,
+                                api_usage['input_tokens'],
+                                api_usage['output_tokens'],
+                                api_usage['cached_input_tokens'],
                                 translation_id,
                             ),
                         )
@@ -1793,6 +2017,7 @@ class BookTranslator(QualityTests):
                         'current_chunk': batch_index,
                         'total_chunks': total_chunks,
                         'warning': stage1_warning,
+                        'api_usage': dict(self.translation_api_usage_totals),
                         'terminology': {
                             'total': len(self.terminology.terms),
                             'used': len(used_terms),
@@ -1826,6 +2051,7 @@ class BookTranslator(QualityTests):
             yield {
                 'progress': 100,
                 'status': 'stage1_completed',
+                'api_usage': dict(self.translation_api_usage_totals),
                 'terminology': {
                     'total': len(self.terminology.terms),
                     'used': len(used_terms),
@@ -2283,6 +2509,28 @@ class BookTranslator(QualityTests):
             return None
 
 
+    def _call_glossary_model(
+        self, prompt: str, temperature: float = 0.2,
+        read_timeout: int = PREPARE_READ_TIMEOUT,
+    ) -> Optional[str]:
+        # Call the configured glossary provider without changing other roles.
+        if self.glossary_api_config is None:
+            return self._call_model(
+                prompt, temperature=temperature, read_timeout=read_timeout,
+            )
+        try:
+            content, usage = call_model_api(
+                self.glossary_api_config, prompt, temperature=temperature,
+            )
+        except TranslationAPIError as exc:
+            logger.translation_logger.error(f"Stage 0 glossary API request failed: {exc}")
+            raise
+        with self._glossary_api_usage_lock:
+            for key in self.glossary_api_usage_totals:
+                self.glossary_api_usage_totals[key] += int(usage.get(key, 0) or 0)
+        return content
+
+
     # ------------------------------------------------------------------
     # Ollama request/response plumbing.
     #
@@ -2507,7 +2755,7 @@ class BookTranslator(QualityTests):
         source_name = LANG_NAMES.get(source_lang, source_lang)
         target_name = LANG_NAMES.get(target_lang, target_lang)
 
-        if is_translategemma(self.model_name):
+        if not self.translation_api_config and is_translategemma(self.model_name):
             prompt = self._stage1_prompt_translategemma(
                 text, source_lang, target_lang, source_name, target_name,
                 previous_chunk, genre, terminology_context,
@@ -2519,6 +2767,15 @@ class BookTranslator(QualityTests):
                 previous_chunk, genre, terminology_context,
             )
             temperature = 0.6
+
+        if self.translation_api_config:
+            monitor.set_active_model(f"API: {self.model_name}")
+            translated, self.last_translation_api_usage = call_model_api(
+                self.translation_api_config, prompt, temperature=temperature,
+            )
+            # Stage 1's interruption handler leaves this chunk pending if the
+            # provider exhausts its retries. Resume can then translate it.
+            return translated, None
 
         logger.api_logger.debug(f"Stage 1 prompt ({self.model_name}):\n{prompt}")
         payload = self._ollama_payload(prompt, temperature=temperature)
@@ -3880,16 +4137,26 @@ def check_ollama():
         # Pause/resume control a worker that is already running, so they must
         # work even when the service health check would otherwise block the request.
         'pause_job', 'resume_job',
+        # These routes can determine whether a model is needed from their inputs.
+        'resume_translation', 'refine',
     }
+    # External-only Stage 0 / Stage 1 requests do not need an Ollama process.
+    # The worker will call only the configured API in these modes.
+    if request.endpoint == 'prepare' and request.form.get('glossaryBackend') == 'openai_compatible':
+        return None
+    if request.endpoint == 'translate' and request.form.get('translationBackend') == 'openai_compatible':
+        return None
     if request.endpoint not in exempt_endpoints:
-        try:
-            response = requests.get("http://localhost:11434/api/tags", timeout=5)
-            response.raise_for_status()
-        except requests.exceptions.RequestException as e:
-            logger.app_logger.error(f"Ollama health check failed: {str(e)}")
-            return jsonify({
-                'error': 'Translation service is not available'
-            }), 503
+        return _ollama_unavailable_response()
+
+
+def _ollama_unavailable_response():
+    try:
+        response = requests.get("http://localhost:11434/api/tags", timeout=5)
+        response.raise_for_status()
+    except requests.RequestException as e:
+        logger.app_logger.error("Ollama health check failed: %s", e)
+        return jsonify({'error': 'Translation service is not available'}), 503
         
 # Flask routes
 @app.route('/')
@@ -4020,6 +4287,8 @@ def verify_glossary_with_frontier():
     provider = data.get('provider')
     submitted_key = data.get('apiKey')
     submitted_model = data.get('model')
+    submitted_base_url = data.get('baseUrl')
+    api_format = data.get('apiFormat', 'responses')
     if not isinstance(glossary, str) or not glossary.strip():
         return jsonify({'error': 'Add at least one glossary entry first'}), 400
     if not isinstance(source_code, str) or not isinstance(target_code, str):
@@ -4030,6 +4299,10 @@ def verify_glossary_with_frontier():
         return jsonify({'error': 'API key must be text'}), 400
     if submitted_model is not None and not isinstance(submitted_model, str):
         return jsonify({'error': 'Model name must be text'}), 400
+    if submitted_base_url is not None and not isinstance(submitted_base_url, str):
+        return jsonify({'error': 'API Base URL must be text'}), 400
+    if not isinstance(api_format, str):
+        return jsonify({'error': 'API format must be text'}), 400
 
     source_language = LANG_NAMES.get(source_code, source_code).strip()
     target_language = LANG_NAMES.get(target_code, target_code).strip()
@@ -4052,6 +4325,8 @@ def verify_glossary_with_frontier():
             glossary,
             submitted_key,
             submitted_model,
+            base_url=submitted_base_url,
+            api_format=api_format,
         )
     except FrontierGlossaryError as error:
         return jsonify({'error': str(error)}), error.status_code
@@ -4242,6 +4517,8 @@ def get_translations():
             SELECT t.id, t.filename, t.source_lang, t.target_lang, t.model,
                    t.status, t.progress, t.detected_language, t.created_at,
                    t.updated_at, t.error_message, t.current_chunk, t.total_chunks,
+                   t.translation_backend, t.translation_api_input_tokens,
+                   t.translation_api_output_tokens, t.translation_api_cached_input_tokens,
                    COUNT(tt.id) AS glossary_terms
             FROM translations AS t
             LEFT JOIN translation_terms AS tt ON tt.translation_id = t.id
@@ -4697,12 +4974,18 @@ def _run_frontier_review_decision(
     provider = payload.get('provider')
     submitted_key = payload.get('apiKey')
     submitted_model = payload.get('model')
+    submitted_base_url = payload.get('baseUrl')
+    api_format = payload.get('apiFormat', 'responses')
     if not isinstance(provider, str):
         return jsonify({'error': 'Choose a frontier provider in Settings'}), 400
     if submitted_key is not None and not isinstance(submitted_key, str):
         return jsonify({'error': 'API key must be text'}), 400
     if submitted_model is not None and not isinstance(submitted_model, str):
         return jsonify({'error': 'Model name must be text'}), 400
+    if submitted_base_url is not None and not isinstance(submitted_base_url, str):
+        return jsonify({'error': 'API Base URL must be text'}), 400
+    if not isinstance(api_format, str):
+        return jsonify({'error': 'API format must be text'}), 400
 
     _, cases, error_response = _frontier_review_payload(
         translation_id,
@@ -4716,6 +4999,8 @@ def _run_frontier_review_decision(
             cases,
             submitted_key,
             submitted_model,
+            submitted_base_url=submitted_base_url,
+            api_format=api_format,
         )
     except FrontierGlossaryError as error:
         return jsonify({'error': str(error)}), error.status_code
@@ -4753,7 +5038,7 @@ def decide_review_chunk_with_frontier(translation_id, chunk_index):
     methods=['POST'],
 )
 def decide_all_review_chunks_with_frontier(translation_id):
-    """Decide every open, applicable Review Desk fix in one provider pass."""
+    """Decide every open, applicable Review Desk fix in provider batches."""
     return _run_frontier_review_decision(translation_id)
 
 
@@ -4768,6 +5053,10 @@ def update_review_chunk(translation_id, chunk_index):
     requested_text = payload.get('text')
     candidate_id = str(payload.get('candidate_id') or '').strip() or None
     expected_revision = payload.get('expected_revision')
+    needs_manual_review = payload.get('needs_manual_review', False)
+    if not isinstance(needs_manual_review, bool):
+        return jsonify({'error': 'needs_manual_review must be a boolean'}), 400
+    review_status = 'open' if needs_manual_review else 'resolved'
     if expected_revision is not None:
         try:
             expected_revision = int(expected_revision)
@@ -4778,6 +5067,9 @@ def update_review_chunk(translation_id, chunk_index):
 
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
+        # Serialize reading the revision and merging the final text with other
+        # edits, including edits to different chunks of this translation.
+        conn.execute('BEGIN IMMEDIATE')
         row = conn.execute(
             'SELECT * FROM translations WHERE id = ?', (translation_id,),
         ).fetchone()
@@ -4880,15 +5172,15 @@ def update_review_chunk(translation_id, chunk_index):
             INSERT INTO chunk_reviews (
                 translation_id, chunk_index, review_status, resolution_kind,
                 selected_candidate, revision, updated_at
-            ) VALUES (?, ?, 'resolved', ?, ?, 1, CURRENT_TIMESTAMP)
+            ) VALUES (?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
             ON CONFLICT (translation_id, chunk_index) DO UPDATE SET
-                review_status = 'resolved',
+                review_status = excluded.review_status,
                 resolution_kind = excluded.resolution_kind,
                 selected_candidate = excluded.selected_candidate,
                 revision = chunk_reviews.revision + 1,
                 updated_at = CURRENT_TIMESTAMP
             ''',
-            (translation_id, chunk_index, resolution_kind, candidate_id),
+            (translation_id, chunk_index, review_status, resolution_kind, candidate_id),
         )
         # Stage 2 quality results were computed over the old canonical final.
         # Draft-only Stage 1 checks remain valid.
@@ -5322,7 +5614,24 @@ def prepare():
     try:
         source_lang = request.form.get('sourceLanguage')
         target_lang = request.form.get('targetLanguage')
-        model_name = request.form.get('model')
+        glossary_backend = (request.form.get('glossaryBackend') or 'ollama').strip()
+        glossary_api_config = None
+        if glossary_backend == 'openai_compatible':
+            try:
+                glossary_api_config = build_translation_api_config(
+                    base_url=request.form.get('glossaryApiBaseUrl', ''),
+                    model=request.form.get('glossaryApiModel', ''),
+                    api_key=request.form.get('glossaryApiKey', ''),
+                    api_format=request.form.get('glossaryApiFormat', 'chat_completions'),
+                    reasoning_effort=request.form.get('glossaryApiReasoningEffort', 'none'),
+                )
+            except TranslationAPIError as e:
+                return jsonify({'error': str(e)}), 400
+            model_name = glossary_api_config['model']
+        elif glossary_backend == 'ollama':
+            model_name = request.form.get('model')
+        else:
+            return jsonify({'error': 'Choose Ollama or the configured external API for Glossary preparation.'}), 400
         genre = request.form.get('genre', 'unknown')
         # Stage 0 makes two different demands — ruling on whether two source
         # forms name one entity, and rendering a name into the target language
@@ -5336,13 +5645,14 @@ def prepare():
 
         if not all([source_lang, target_lang, model_name]):
             return jsonify({'error': 'Missing required parameters'}), 400
-        for name in (model_name, entity_model_name):
-            if is_translategemma(name):
-                return jsonify({'error': (
-                    'TranslateGemma is translation-only and cannot extract or '
-                    'render names. Pick a general instruct model to prepare, then '
-                    'switch back to TranslateGemma for Start if you like.'
-                )}), 400
+        if glossary_api_config is None:
+            for name in (model_name, entity_model_name):
+                if is_translategemma(name):
+                    return jsonify({'error': (
+                        'TranslateGemma is translation-only and cannot extract or '
+                        'render names. Pick a general instruct model to prepare, then '
+                        'switch back to TranslateGemma for Start if you like.'
+                    )}), 400
 
         # Read before the worker starts, so a bad name is a 400 on this request
         # and not an error event halfway through a long Prepare.
@@ -5364,10 +5674,14 @@ def prepare():
 
         logger.translation_logger.info(
             f"Stage 0 started: {source_lang} → {target_lang} (genre: {genre}), "
-            + (f"model: {model_name}" if entity_model_name == model_name
-               else f"entities: {entity_model_name}, rendering: {model_name}")
+            + (f"external API model: {model_name}" if glossary_api_config is not None
+               else (f"model: {model_name}" if entity_model_name == model_name
+                     else f"entities: {entity_model_name}, rendering: {model_name}"))
         )
-        translator = BookTranslator(model_name=model_name)
+        translator = BookTranslator(
+            model_name=model_name,
+            glossary_api_config=glossary_api_config,
+        )
         prepare_id = f"prepare-{uuid.uuid4().hex[:8]}"
 
         def emit_prepare_stage(stage, frac, message=None, **extra):
@@ -5392,10 +5706,16 @@ def prepare():
             try:
                 emit_prepare_stage('extracting', 0.0, 'Scanning the source for recurring names…')
                 try:
-                    candidates, review_queue = translator.build_glossary_candidates(
-                        text,
-                        progress_callback=progress_with_pause('extracting'),
-                    )
+                    if glossary_api_config is not None:
+                        candidates, review_queue = translator.build_glossary_candidates_api(
+                            text, source_lang=source_lang,
+                            progress_callback=progress_with_pause('extracting'),
+                        )
+                    else:
+                        candidates, review_queue = translator.build_glossary_candidates(
+                            text,
+                            progress_callback=progress_with_pause('extracting'),
+                        )
                 except RuntimeError as e:
                     logger.translation_logger.error(f"Stage 0 failed: {e}")
                     _emit_progress(prepare_id, {
@@ -5410,7 +5730,7 @@ def prepare():
                     f"Found {extracted} candidate name(s) across {len(review_queue)} review pair(s)",
                 )
                 resolver = (
-                    translator if entity_model_name == model_name
+                    translator if glossary_api_config is not None or entity_model_name == model_name
                     else BookTranslator(model_name=entity_model_name)
                 )
                 run_pause_checkpoint(prepare_id)
@@ -5486,6 +5806,8 @@ def prepare():
                     },
                     'rendering_conflicts': rendering_conflicts,
                     'source_chars': len(text),
+                    **({'glossary_api_usage': dict(translator.glossary_api_usage_totals)}
+                       if glossary_api_config is not None else {}),
                     # Which entries were settled in an earlier run, so the
                     # interface can set them apart from the ones to read.
                     'shared_glossary': {
@@ -5534,7 +5856,24 @@ def translate():
         file = request.files['file']
         source_lang = request.form.get('sourceLanguage')
         target_lang = request.form.get('targetLanguage')
-        model_name = request.form.get('model')
+        translation_backend = (request.form.get('translationBackend') or 'ollama').strip()
+        translation_api_config = None
+        if translation_backend == 'openai_compatible':
+            try:
+                translation_api_config = build_translation_api_config(
+                    base_url=request.form.get('translationApiBaseUrl', ''),
+                    model=request.form.get('translationApiModel', ''),
+                    api_key=request.form.get('translationApiKey', ''),
+                    api_format=request.form.get('translationApiFormat', 'chat_completions'),
+                    reasoning_effort=request.form.get('translationApiReasoningEffort', 'none'),
+                )
+            except TranslationAPIError as e:
+                return jsonify({'error': str(e)}), 400
+            model_name = translation_api_config['model']
+        elif translation_backend == 'ollama':
+            model_name = request.form.get('model')
+        else:
+            return jsonify({'error': 'Choose Ollama or an OpenAI-compatible API for Translation.'}), 400
         genre = request.form.get('genre', 'unknown')  # Get genre from request
         try:
             terminology = TerminologyManager.from_text(
@@ -5581,11 +5920,15 @@ def translate():
                 INSERT INTO translations (
                     filename, source_lang, target_lang, model,
                     status, original_text, genre, source_format, book_title, book_author,
-                    document_fingerprint
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    document_fingerprint, translation_backend, translation_api_base_url,
+                    translation_api_format, translation_api_reasoning_effort
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (filename, source_lang, target_lang, model_name,
                   'in_progress', text, genre, source_format, book_title, book_author,
-                  document_fingerprint))
+                  document_fingerprint, translation_backend,
+                  translation_api_config['base_url'] if translation_api_config else None,
+                  translation_api_config['api_format'] if translation_api_config else 'chat_completions',
+                  translation_api_config['reasoning_effort'] if translation_api_config else 'none'))
             translation_id = cur.lastrowid
             conn.executemany(
                 '''
@@ -5623,7 +5966,10 @@ def translate():
             if shared:
                 shared_glossary.store(conn, shared, terminology.terms, local_sources)
 
-        translator = BookTranslator(model_name=model_name)
+        translator = BookTranslator(
+            model_name=model_name,
+            translation_api_config=translation_api_config,
+        )
 
         # Work runs in a daemon thread. The SSE response only observes the
         # progress queue — closing the browser no longer kills the overnight run.
@@ -5704,6 +6050,9 @@ def resume_job(run_id):
 @with_error_handling
 def resume_translation(translation_id):
     """Continue Stage 1 from the last finished chunk after an interrupt."""
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict) or not isinstance(payload.get('translation_api_key', ''), str):
+        return jsonify({'error': 'API key must be text'}), 400
     if is_run_active(translation_id):
         return jsonify({'error': 'This translation is already running'}), 409
 
@@ -5745,7 +6094,26 @@ def resume_translation(translation_id):
         )
         for r in term_rows
     ])
-    translator = BookTranslator(model_name=row['model'])
+    translation_api_config = None
+    if row['translation_backend'] == 'openai_compatible':
+        try:
+            translation_api_config = build_translation_api_config(
+                base_url=row['translation_api_base_url'] or '',
+                model=row['model'],
+                api_key=payload.get('translation_api_key') or '',
+                api_format=row['translation_api_format'] or 'chat_completions',
+                reasoning_effort=row['translation_api_reasoning_effort'] or 'none',
+            )
+        except TranslationAPIError as e:
+            return jsonify({'error': (
+                f'{e} Re-enter the key in Settings; API keys are not stored with translations.'
+            )}), 400
+    elif (unavailable := _ollama_unavailable_response()) is not None:
+        return unavailable
+    translator = BookTranslator(
+        model_name=row['model'],
+        translation_api_config=translation_api_config,
+    )
 
     _clear_progress_queue(translation_id)
     _emit_progress(translation_id, {
@@ -5890,6 +6258,13 @@ def refine(translation_id):
         for r in term_rows
     ])
 
+    if mode != 'skip' and not override_model and row['translation_backend'] == 'openai_compatible':
+        return jsonify({'error': (
+            'This draft was translated through an external API. Choose a local '
+            'Refinement model in Settings before pressing Continue.'
+        )}), 400
+    if mode != 'skip' and (unavailable := _ollama_unavailable_response()) is not None:
+        return unavailable
     refine_model = override_model or row['model']
     # 'manual' never reaches the verifier and 'skip' calls no model at all.
     models_in_use = {

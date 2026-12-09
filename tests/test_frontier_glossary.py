@@ -22,9 +22,14 @@ class FakeResponse:
         self._data = data
         self.status_code = status_code
         self.ok = 200 <= status_code < 300
+        self.headers = {}
+        self.closed = False
 
     def json(self):
         return self._data
+
+    def close(self):
+        self.closed = True
 
 
 class FakeClient:
@@ -64,6 +69,31 @@ def test_openai_uses_web_search_and_returns_only_validated_glossary():
     assert request['json']['store'] is False
     assert request['headers']['Authorization'] == 'Bearer session-key'
     assert request['timeout'] == (10, 600)
+
+
+def test_basisweb_retries_503_and_keeps_direct_openai_credentials_separate(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(frontier.time, 'sleep', sleeps.append)
+    monkeypatch.setenv('OPENAI_API_KEY', 'direct-key')
+    monkeypatch.setenv('BASISWEB_API_KEY', 'gateway-key')
+    unavailable = FakeResponse({}, 503)
+    unavailable.headers['Retry-After'] = '8'
+    client = FakeClient([unavailable, FakeResponse({
+        'output': [
+            {'type': 'web_search_call'},
+            {'type': 'message', 'content': [{'type': 'output_text', 'text': CORRECTED}]},
+        ],
+    })])
+    result = frontier.verify_glossary(
+        'custom', 'PROMPT', ORIGINAL, base_url='https://gapi.basisweb.ru/v1/',
+        api_format='responses', client=client,
+    )
+    assert result.glossary == CORRECTED
+    assert sleeps == [8] and unavailable.closed
+    assert len(client.calls) == 2
+    for url, request in client.calls:
+        assert url == 'https://gapi.basisweb.ru/v1/responses'
+        assert request['headers']['Authorization'] == 'Bearer gateway-key'
 
 
 def test_anthropic_uses_server_web_search_and_extracts_text():

@@ -22,6 +22,22 @@ class FakeAccessDenied(Exception):
     pass
 
 
+def test_external_api_launch_skips_ollama_setup(monkeypatch):
+    calls = []
+
+    def unexpected_ollama_probe():
+        pytest.fail('The external-only launcher should not probe Ollama')
+
+    monkeypatch.setattr(sys, 'argv', ['launch.py', '--external-api'])
+    monkeypatch.setattr(launch.os, 'chdir', lambda _: None)
+    monkeypatch.setattr(launch, 'print_terminal_banner', lambda **kwargs: None)
+    monkeypatch.setattr(launch, 'ensure_venv', lambda: calls.append('dependencies'))
+    monkeypatch.setattr(launch, 'find_ollama', unexpected_ollama_probe)
+    monkeypatch.setattr(launch, 'start_translator', lambda: calls.append('server'))
+    launch.main()
+    assert calls == ['dependencies', 'server']
+
+
 class FakeNoSuchProcess(Exception):
     pass
 

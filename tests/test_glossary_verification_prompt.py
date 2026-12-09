@@ -143,6 +143,7 @@ def test_the_automatic_verifier_is_never_asked_to_write_one(monkeypatch):
 
 def test_frontier_provider_catalog_exposes_no_secret_values(monkeypatch):
     monkeypatch.setenv('OPENAI_API_KEY', 'never-return-this-secret')
+    monkeypatch.setenv('BASISWEB_API_KEY', 'never-return-the-gateway-key')
     app_module.app.config.update(TESTING=True)
 
     response = app_module.app.test_client().get('/frontier-providers')
@@ -150,9 +151,13 @@ def test_frontier_provider_catalog_exposes_no_secret_values(monkeypatch):
     assert response.status_code == 200
     payload = response.get_json()
     assert {provider['id'] for provider in payload['providers']} == {
-        'openai', 'anthropic', 'google',
+        'openai', 'custom', 'anthropic', 'google',
     }
     assert 'never-return-this-secret' not in response.get_data(as_text=True)
+    assert 'never-return-the-gateway-key' not in response.get_data(as_text=True)
+    assert next(provider for provider in payload['providers'] if provider['id'] == 'custom')[
+        'environment_key_available'
+    ] is True
     assert response.headers['Cache-Control'] == 'no-store'
 
 

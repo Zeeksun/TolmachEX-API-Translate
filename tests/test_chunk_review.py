@@ -198,6 +198,23 @@ def test_frontier_review_routes_send_one_chunk_or_all_open_cases(
     assert final_chunks[1] == 'Исправленный фрагмент'
 
 
+def test_saving_nonconflicting_edits_keeps_the_chunk_open_for_manual_review(review_app):
+    client, translation_id, _ = review_app
+    response = client.patch(
+        f'/translations/{translation_id}/review-chunks/1',
+        json={
+            'text': 'Частично исправленный фрагмент',
+            'expected_revision': 2,
+            'needs_manual_review': True,
+        },
+    )
+    assert response.status_code == 200
+    second = client.get(f'/translations/{translation_id}/review-chunks').get_json()['chunks'][1]
+    assert second['review_status'] == 'open'
+    assert second['revision'] == 3
+    assert second['final'] == 'Частично исправленный фрагмент'
+
+
 def test_frontier_review_rejects_chunks_without_applicable_manual_fixes(
     review_app,
 ):

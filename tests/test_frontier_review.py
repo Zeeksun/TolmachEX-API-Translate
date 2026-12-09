@@ -100,6 +100,7 @@ def test_openai_decides_every_issue_and_returns_a_deterministic_final():
         'text': 'Фирма производила дрели.',
         'applied_issue_indexes': [0],
         'kept_issue_indexes': [1],
+        'conflicting_issue_indexes': [],
         'choices': [
             {
                 'issue_index': 0,
@@ -164,12 +165,12 @@ def test_incomplete_or_malformed_cloud_decisions_are_rejected(decisions, message
         )
 
 
-def test_conflicting_applied_fixes_fail_without_returning_partial_text():
+def test_overlapping_fixes_leave_conflict_for_manual_review():
     cases = [{**CASES[0], 'issues': [
         {
             'issue_index': 0,
             'span': 'выпускала дрели',
-            'replacement': 'производила сверла',
+            'replacement': 'производила дрели',
             'type': 'mistranslation',
             'severity': 'major',
         },
@@ -189,10 +190,49 @@ def test_conflicting_applied_fixes_fail_without_returning_partial_text():
         ],
     }]))
 
-    with pytest.raises(FrontierGlossaryError, match='conflict'):
+    result = review.decide_review_cases('openai', cases, 'session-key', client=client)
+    decision = result.decisions[0]
+    assert decision['text'] == 'Фирма производила дрели.'
+    assert decision['applied_issue_indexes'] == [0]
+    assert decision['kept_issue_indexes'] == [1]
+    assert decision['conflicting_issue_indexes'] == [1]
+    assert decision['choices'][1]['apply'] is False
+    assert 'manual review' in decision['choices'][1]['reason']
+
+
+def test_review_batches_are_validated_in_order_and_use_basisweb(monkeypatch):
+    cases = [{**CASES[0], 'chunk_index': i} for i in range(6)]
+    raw = [{
+        'chunk_index': case['chunk_index'],
+        'choices': [
+            {'issue_index': issue['issue_index'], 'apply': False, 'reason': 'Keep.'}
+            for issue in case['issues']
+        ],
+    } for case in cases]
+    calls = []
+
+    def post(url, **kwargs):
+        assert url == 'https://gapi.basisweb.ru/v1/responses'
+        assert kwargs['headers']['Authorization'] == 'Bearer gateway-key'
+        calls.append(kwargs['json']['input'])
+        batch = raw[:5] if len(calls) == 1 else raw[5:]
+        return FakeResponse(_openai_response(batch))
+
+    client = FakeClient({})
+    monkeypatch.setattr(client, 'post', post)
+    result = review.decide_review_cases(
+        'custom', cases, 'gateway-key', submitted_base_url='https://gapi.basisweb.ru/v1/',
+        api_format='responses', client=client,
+    )
+    assert len(calls) == 2
+    assert '"chunk_index": 5' not in calls[0]
+    assert '"chunk_index": 5' in calls[1]
+    assert [decision['chunk_index'] for decision in result.decisions] == list(range(6))
+
+    calls.clear()
+    raw.pop()
+    with pytest.raises(FrontierGlossaryError, match='batch 2: .*did not decide every'):
         review.decide_review_cases(
-            'openai',
-            cases,
-            'session-key',
-            client=client,
+            'custom', cases, 'gateway-key', submitted_base_url='https://gapi.basisweb.ru/v1/',
+            api_format='responses', client=client,
         )

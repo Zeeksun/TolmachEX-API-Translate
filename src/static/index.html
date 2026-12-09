@@ -828,11 +828,11 @@
 
                 <!-- Model choices live in Settings. These controls keep the
                      active choices available to their respective workflows. -->
-                <select id="model" required hidden aria-hidden="true"><option value="">Loading models…</option></select>
-                <select id="refinementModel" required hidden aria-hidden="true"><option value="">Loading models…</option></select>
-                <select id="verifierModel" required hidden aria-hidden="true"><option value="">Loading models…</option></select>
-                <select id="generalInstructModel" required hidden aria-hidden="true"><option value="">Loading models…</option></select>
-                <select id="judgeModel" required hidden aria-hidden="true"><option value="">Loading models…</option></select>
+                <select id="model" hidden aria-hidden="true"><option value="">Loading models…</option></select>
+                <select id="refinementModel" hidden aria-hidden="true"><option value="">Loading models…</option></select>
+                <select id="verifierModel" hidden aria-hidden="true"><option value="">Loading models…</option></select>
+                <select id="generalInstructModel" hidden aria-hidden="true"><option value="">Loading models…</option></select>
+                <select id="judgeModel" hidden aria-hidden="true"><option value="">Loading models…</option></select>
 
                 <div class="form-group">
                     <label for="genre">Text genre</label>
@@ -963,6 +963,7 @@
                 <div class="progress-section" id="progressSection">
                 <div class="progress-bar-container"><div class="progress-bar" id="progressBar"></div></div>
                 <p class="rail-note" id="progressInfo">Waiting for a translation</p>
+                <p class="rail-note" id="apiUsageInfo" hidden></p>
                 <button type="button" class="header-action" id="pauseJobBtn" title="Pause this job" hidden>⏸</button>
                     <div class="rail-row">
                         <span class="rail-label">Time remaining</span>
@@ -1321,6 +1322,8 @@
         let translationStartTime = null;
         // Set once Start (Stage 1) finishes, so Continue knows which draft to refine.
         let currentTranslationId = null;
+        let currentTranslationBackend = 'ollama';
+        let currentTranslationApiBaseUrl = '';
         // The in-process run that the Pause button currently controls: a
         // translation id (Start/Continue) or a "prepare-…" id (PREPARE).
         let currentJobId = null;
@@ -1411,6 +1414,9 @@
             workspaceLoadToken += 1;
             draftReadyForRefine = false;
             currentTranslationId = null;
+            currentTranslationBackend = 'ollama';
+            currentTranslationApiBaseUrl = '';
+            updateApiUsageInfo(null, 'ollama');
             const refineBtn = document.getElementById('refineHeaderBtn');
             if (refineBtn) refineBtn.disabled = true;
             setTestButtonsEnabled('1', false);
@@ -2160,9 +2166,28 @@
             });
         }
 
+        function getFrontierProvider() {
+            let provider = localStorage.getItem('frontierProvider') || 'openai';
+            if (provider === 'basisweb') {
+                provider = 'custom';
+                localStorage.setItem('frontierProvider', provider);
+                if (!sessionStorage.getItem('frontierApiKey:custom')) {
+                    const legacyKey = sessionStorage.getItem('frontierApiKey:basisweb');
+                    if (legacyKey) sessionStorage.setItem('frontierApiKey:custom', legacyKey);
+                }
+                if (!localStorage.getItem('frontierModel:custom')) {
+                    const legacyModel = localStorage.getItem('frontierModel:basisweb');
+                    if (legacyModel) localStorage.setItem('frontierModel:custom', legacyModel);
+                }
+                localStorage.setItem('frontierBaseUrl', 'https://gapi.basisweb.ru/v1');
+                localStorage.setItem('frontierApiFormat', 'responses');
+            }
+            return provider;
+        }
+
         async function verifyGlossaryAutomatically() {
             const button = document.getElementById('verifyGlossaryFrontierBtn');
-            const provider = localStorage.getItem('frontierProvider') || 'openai';
+            const provider = getFrontierProvider();
             const apiKey = sessionStorage.getItem(`frontierApiKey:${provider}`) || '';
             const model = localStorage.getItem(`frontierModel:${provider}`) || '';
             const originalLabel = button.textContent;
@@ -2177,6 +2202,8 @@
                         provider,
                         apiKey,
                         model,
+                        baseUrl: localStorage.getItem('frontierBaseUrl') || '',
+                        apiFormat: localStorage.getItem('frontierApiFormat') || 'responses',
                         glossary: document.getElementById('glossary').value,
                         sourceLanguage: document.getElementById('sourceLanguage').value,
                         targetLanguage: document.getElementById('targetLanguage').value,
@@ -2895,11 +2922,13 @@
         }
 
         function frontierReviewSettings() {
-            const provider = localStorage.getItem('frontierProvider') || 'openai';
+            const provider = getFrontierProvider();
             return {
                 provider,
                 apiKey: sessionStorage.getItem(`frontierApiKey:${provider}`) || '',
                 model: localStorage.getItem(`frontierModel:${provider}`) || '',
+                baseUrl: localStorage.getItem('frontierBaseUrl') || '',
+                apiFormat: localStorage.getItem('frontierApiFormat') || 'responses',
             };
         }
 
@@ -2912,6 +2941,7 @@
                     body: JSON.stringify({
                         text: decision.text,
                         expected_revision: Number(decision.revision || 0),
+                        needs_manual_review: Boolean(decision.conflicting_issue_indexes?.length),
                     }),
                 }
             );
@@ -2944,7 +2974,7 @@
             reviewIsCloudDeciding = true;
             button.textContent = all ? 'Reviewing all…' : 'Reviewing…';
             if (all) {
-                setReviewCloudStatus('Cloud provider is deciding every open proposed fix…');
+                setReviewCloudStatus('Cloud provider is reviewing open proposed fixes in batches…');
             } else {
                 setReviewActionStatus('Cloud provider is deciding which proposed fixes to apply…');
             }
@@ -2964,15 +2994,24 @@
                 let applied = 0;
                 let kept = 0;
                 let saved = 0;
-                for (const decision of data.decisions) {
+                let needsReview = 0;
+                let changedElsewhere = 0;
+                for (const [index, decision] of data.decisions.entries()) {
                     if (all) {
                         setReviewCloudStatus(
-                            `Applying cloud decision ${saved + 1} of ${data.decisions.length}…`
+                            `Applying cloud decision ${index + 1} of ${data.decisions.length}…`
                         );
                     }
-                    await applyCloudReviewDecision(translationId, decision);
+                    try {
+                        await applyCloudReviewDecision(translationId, decision);
+                    } catch (error) {
+                        if (!all || error.status !== 409) throw error;
+                        changedElsewhere += 1;
+                        continue;
+                    }
                     applied += (decision.applied_issue_indexes || []).length;
                     kept += (decision.kept_issue_indexes || []).length;
+                    if (decision.conflicting_issue_indexes?.length) needsReview += 1;
                     saved += 1;
                 }
 
@@ -2983,10 +3022,11 @@
                     reviewSelection: selectedIndex,
                 });
                 const provider = `${data.provider_label || data.provider} · ${data.model}`;
-                const message = `${provider}: ${applied} applied · ${kept} kept · ${saved} chunk${saved === 1 ? '' : 's'} resolved`;
+                const message = `${provider}: ${applied} applied · ${kept} kept · ${saved} saved`
+                    + (needsReview ? ` · ${needsReview} with conflicts for manual review` : '')
+                    + (changedElsewhere ? ` · ${changedElsewhere} skipped because the draft changed` : '');
                 if (all) setReviewCloudStatus(message, 'is-saved');
                 else setReviewActionStatus(message);
-                showCopyToast('Cloud Review Desk decisions applied and saved.');
             } catch (error) {
                 reviewIsCloudDeciding = false;
                 if (all) setReviewCloudStatus(error.message, 'is-error');
@@ -3213,10 +3253,23 @@
             formData.append('file', file);
             formData.append('sourceLanguage', document.getElementById('sourceLanguage').value);
             formData.append('targetLanguage', document.getElementById('targetLanguage').value);
-            // One model does both of Stage 0's passes. The server still
-            // accepts a separate entity model and falls back to this one when
-            // it is absent, so nothing needs sending for the second role.
-            formData.append('model', document.getElementById('generalInstructModel').value);
+            const glossaryBackend = localStorage.getItem('glossaryBackend') || 'ollama';
+            formData.append('glossaryBackend', glossaryBackend);
+            if (glossaryBackend === 'openai_compatible') {
+                const api = getTranslationApiSettingsForStart();
+                if (!api.baseUrl.trim() || !api.model.trim() || !api.apiKey.trim()) {
+                    alert('External Glossary API is selected. Enter the Base URL, model ID, and API key in Settings, then save.');
+                    return;
+                }
+                formData.append('glossaryApiBaseUrl', api.baseUrl);
+                formData.append('glossaryApiFormat', api.apiFormat);
+                formData.append('glossaryApiModel', api.model);
+                formData.append('glossaryApiReasoningEffort', api.reasoningEffort);
+                formData.append('glossaryApiKey', api.apiKey);
+                formData.append('model', api.model);
+            } else {
+                formData.append('model', document.getElementById('generalInstructModel').value);
+            }
             formData.append('genre', document.getElementById('genre').value);
             appendSharedGlossaryFields(formData);
 
@@ -3321,7 +3374,9 @@
                         + (kept.length ? ` Your existing ${kept.join(' and ')} was left alone — clear it and press again to replace.` : '');
                 } else if (candidateCount) {
                     status.classList.add('has-errors');
-                    status.textContent = `Found ${candidateCount} source candidate(s), but the glossary-rendering model returned no usable renderings — it most likely timed out or answered in prose instead of JSON. Pick a smaller or faster instruct model in SETTINGS and press PREPARE again.`;
+                    status.textContent = glossaryBackend === 'openai_compatible'
+                        ? `Found ${candidateCount} source candidate(s), but the external glossary API returned no usable renderings. Check the API response format and model output limit, then press PREPARE again.`
+                        : `Found ${candidateCount} source candidate(s), but the glossary-rendering model returned no usable renderings — it most likely timed out or answered in prose instead of JSON. Pick a smaller or faster instruct model in SETTINGS and press PREPARE again.`;
                 } else {
                     status.textContent = 'No recurring proper nouns found. Check the language pair, or add terms by hand.';
                 }
@@ -3338,6 +3393,12 @@
                 }
                 if (addedByModel.length) {
                     status.textContent += ` Added by the model from context, missed by extraction: ${addedByModel.join(', ')}.`;
+                }
+                const glossaryUsage = data.glossary_api_usage || {};
+                const glossaryInputTokens = Number(glossaryUsage.input_tokens || 0);
+                const glossaryOutputTokens = Number(glossaryUsage.output_tokens || 0);
+                if (glossaryBackend === 'openai_compatible') {
+                    status.textContent += ` External API: ${glossaryInputTokens.toLocaleString()} input / ${glossaryOutputTokens.toLocaleString()} output tokens.`;
                 }
                 if (renderingConflicts.length) {
                     status.classList.add('has-errors');
@@ -3883,6 +3944,40 @@
             judgeModel: 'judgeModel',
         };
 
+        function getTranslationApiSettingsForStart() {
+            let baseUrl = localStorage.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1';
+            let apiFormat = localStorage.getItem('translationApiFormat');
+            if (baseUrl.replace(/\/+$/, '').endsWith('/responses')) {
+                baseUrl = baseUrl.replace(/\/+$/, '').slice(0, -'/responses'.length);
+                apiFormat = 'responses';
+                localStorage.setItem('translationApiBaseUrl', baseUrl);
+                localStorage.setItem('translationApiFormat', apiFormat);
+            }
+            return {
+                backend: localStorage.getItem('translationBackend') || 'ollama',
+                baseUrl,
+                apiFormat: apiFormat || 'chat_completions',
+                model: localStorage.getItem('translationApiModel') || 'gpt-6-luna',
+                reasoningEffort: localStorage.getItem('translationApiReasoningEffort') || 'none',
+                apiKey: sessionStorage.getItem('translationApiKey') || '',
+            };
+        }
+
+        function updateApiUsageInfo(usage, backend = currentTranslationBackend) {
+            const element = document.getElementById('apiUsageInfo');
+            if (!element) return;
+            if (backend !== 'openai_compatible' || !usage) {
+                element.hidden = true;
+                element.textContent = '';
+                return;
+            }
+            const inputTokens = Math.max(0, Number(usage.input_tokens) || 0);
+            const outputTokens = Math.max(0, Number(usage.output_tokens) || 0);
+            const cachedTokens = Math.max(0, Number(usage.cached_input_tokens) || 0);
+            element.textContent = `External API usage: ${inputTokens.toLocaleString()} input / ${outputTokens.toLocaleString()} output tokens${cachedTokens ? ` · ${cachedTokens.toLocaleString()} cached input` : ''}`;
+            element.hidden = false;
+        }
+
         function syncModelsFromSettings() {
             for (const [selectId, storageKey] of Object.entries(MODEL_PREFERENCE_KEYS)) {
                 const select = document.getElementById(selectId);
@@ -4112,6 +4207,7 @@
                             ${t.source_lang} → ${t.target_lang} | ${new Date(t.created_at).toLocaleString()}
                             ${t.progress ? ` | ${t.progress.toFixed(0)}%` : ''}
                             ${t.glossary_terms ? ` | ${t.glossary_terms} glossary terms` : ''}
+                            ${t.translation_backend === 'openai_compatible' ? ` | API ${(Number(t.translation_api_input_tokens || 0)).toLocaleString()} in / ${(Number(t.translation_api_output_tokens || 0)).toLocaleString()} out${Number(t.translation_api_cached_input_tokens || 0) ? ` / ${(Number(t.translation_api_cached_input_tokens || 0)).toLocaleString()} cached` : ''}` : ''}
                         </div>
                     </div>
                     <div class="history-actions">
@@ -4145,7 +4241,25 @@
             formData.append('file', fileToUpload);
             formData.append('sourceLanguage', document.getElementById('sourceLanguage').value);
             formData.append('targetLanguage', document.getElementById('targetLanguage').value);
-            formData.append('model', document.getElementById('model').value);
+            const translationApi = getTranslationApiSettingsForStart();
+            currentTranslationBackend = translationApi.backend;
+            updateApiUsageInfo(null);
+            if (translationApi.backend === 'openai_compatible') {
+                if (!translationApi.baseUrl.trim() || !translationApi.model.trim() || !translationApi.apiKey.trim()) {
+                    alert('External Translation API is selected. Enter the Base URL, model ID, and API key in Settings, then save.');
+                    return;
+                }
+                formData.append('translationBackend', 'openai_compatible');
+                formData.append('translationApiBaseUrl', translationApi.baseUrl);
+                formData.append('translationApiFormat', translationApi.apiFormat);
+                formData.append('translationApiModel', translationApi.model);
+                formData.append('translationApiReasoningEffort', translationApi.reasoningEffort);
+                formData.append('translationApiKey', translationApi.apiKey);
+                formData.append('model', translationApi.model);
+            } else {
+                formData.append('translationBackend', 'ollama');
+                formData.append('model', document.getElementById('model').value);
+            }
             formData.append('genre', document.getElementById('genre').value);
             const glossaryText = document.getElementById('glossary').value;
             formData.append('glossary', glossaryText);
@@ -4627,10 +4741,20 @@
             forgetStage1Finished(id);
             try {
                 await loadTranslationIntoWorkspace(id, { scroll: true, silent: false });
+                let apiKey = '';
+                if (currentTranslationBackend === 'openai_compatible') {
+                    const api = getTranslationApiSettingsForStart();
+                    const savedEndpoint = api.baseUrl.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+                    if (!api.apiKey || savedEndpoint !== currentTranslationApiBaseUrl) {
+                        alert(`Set this translation’s endpoint (${currentTranslationApiBaseUrl}) and API key in Settings before resuming.`);
+                        return;
+                    }
+                    apiKey = api.apiKey;
+                }
                 await streamStage1Job(`${API_URL}/resume-translation/${id}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: '{}',
+                    body: JSON.stringify({ translation_api_key: apiKey }),
                 }, { claimed: true });
             } finally {
                 releaseLiveStream();
@@ -4714,6 +4838,7 @@
                                 updateEta(data.progress);
                             }
                             if (data.terminology) updateTerminologyStatus(data.terminology);
+                            if (data.api_usage) updateApiUsageInfo(data.api_usage);
                             if (data.machine_translation_chunk) {
                                 appendPanelPreview('machineTranslation', withWarningMarker(data.machine_translation_chunk, data.warning));
                             }
@@ -4785,6 +4910,13 @@
                 // in flight — applying would re-disable CONTINUE from a stale
                 // snapshot that still lacked draft_chunks.
                 if (loadToken !== workspaceLoadToken) return;
+                currentTranslationBackend = t.translation_backend || 'ollama';
+                currentTranslationApiBaseUrl = t.translation_api_base_url || '';
+                updateApiUsageInfo({
+                    input_tokens: t.translation_api_input_tokens,
+                    output_tokens: t.translation_api_output_tokens,
+                    cached_input_tokens: t.translation_api_cached_input_tokens,
+                });
 
                 // This translation is no longer tied to a freshly selected file.
                 sourcePreviewToken += 1;

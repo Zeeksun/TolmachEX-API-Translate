@@ -22,6 +22,15 @@ from frontier_glossary import (
     _model_id,
     _post_json,
 )
+from translation_api import (
+    TranslationAPIError,
+    _read_message_content,
+    build_translation_api_config,
+    read_responses_text,
+)
+
+
+REVIEW_BATCH_SIZE = 5
 
 
 @dataclass(frozen=True)
@@ -40,30 +49,30 @@ def build_review_prompt(cases: List[Dict[str, Any]]) -> str:
     )
 
 
-def _openai(prompt: str, api_key: str, model: str, client: Any) -> str:
+def _openai(provider: str, prompt: str, api_key: str, model: str, client: Any,
+            endpoint: Optional[str] = None, api_format: str = 'responses') -> str:
+    if api_format == 'chat_completions':
+        data = _post_json(
+            provider, client, endpoint or 'https://api.openai.com/v1/chat/completions',
+            headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
+            payload={'model': model, 'messages': [{'role': 'user', 'content': prompt}],
+                     'max_tokens': 12000},
+        )
+        return _read_message_content(data)
+    payload = {'model': model, 'input': prompt}
+    if provider == 'openai':
+        payload['store'] = False
     data = _post_json(
-        'openai',
+        provider,
         client,
-        'https://api.openai.com/v1/responses',
+        endpoint or PROVIDERS[provider]['responses_url'],
         headers={
             'Authorization': f'Bearer {api_key}',
             'Content-Type': 'application/json',
         },
-        payload={
-            'model': model,
-            'input': prompt,
-            'reasoning': {'effort': 'medium'},
-            'store': False,
-        },
+        payload=payload,
     )
-    parts = []
-    for item in data.get('output') or []:
-        if not isinstance(item, dict) or item.get('type') != 'message':
-            continue
-        for part in item.get('content') or []:
-            if isinstance(part, dict) and part.get('type') == 'output_text':
-                parts.append(part.get('text') or '')
-    return '\n'.join(part for part in parts if part).strip()
+    return read_responses_text(data)
 
 
 def _anthropic(prompt: str, api_key: str, model: str, client: Any) -> str:
@@ -213,9 +222,11 @@ def _validated_decisions(
                 f'The frontier model did not decide every issue for chunk {chunk_index + 1}'
             )
 
-        final_text = str(case['final'])
+        original_final = str(case['final'])
         applied = []
         kept = []
+        conflicts = []
+        patches = []
         ordered_choices = []
         for issue_index in sorted(expected_issues):
             choice = choices[issue_index]
@@ -225,18 +236,26 @@ def _validated_decisions(
                 continue
             issue = expected_issues[issue_index]
             span = issue['span']
-            replacement = issue['replacement']
-            position = final_text.find(span)
-            if position < 0:
-                raise FrontierGlossaryError(
-                    f'Chosen fixes conflict in chunk {chunk_index + 1}; nothing was applied'
+            start = original_final.find(span)
+            end = start + len(span)
+            # Use offsets in the original text so a fix cannot accidentally
+            # edit a new phrase inserted by an earlier fix or another occurrence.
+            if start < 0 or any(start < other_end and end > other_start
+                                for other_start, other_end, _ in patches):
+                choice['apply'] = False
+                choice['reason'] += (
+                    ' Left for manual review because the source span is missing '
+                    'or overlaps another selected fix.'
                 )
-            final_text = (
-                final_text[:position]
-                + replacement
-                + final_text[position + len(span):]
-            )
+                kept.append(issue_index)
+                conflicts.append(issue_index)
+                continue
+            patches.append((start, end, issue['replacement']))
             applied.append(issue_index)
+
+        final_text = original_final
+        for start, end, replacement in sorted(patches, reverse=True):
+            final_text = final_text[:start] + replacement + final_text[end:]
 
         validated.append({
             'chunk_index': chunk_index,
@@ -244,6 +263,7 @@ def _validated_decisions(
             'text': final_text,
             'applied_issue_indexes': applied,
             'kept_issue_indexes': kept,
+            'conflicting_issue_indexes': conflicts,
             'choices': ordered_choices,
         })
     return validated
@@ -255,9 +275,11 @@ def decide_review_cases(
     submitted_key: Optional[str] = None,
     submitted_model: Optional[str] = None,
     *,
+    submitted_base_url: Optional[str] = None,
+    api_format: str = 'responses',
     client: Any = requests,
 ) -> FrontierReviewResult:
-    """Ask one configured cloud provider to apply or keep every proposed fix."""
+    """Validate all batches before returning any changes to the Review Desk."""
     if provider not in PROVIDERS:
         raise FrontierGlossaryError('Choose a supported frontier provider', 400)
     if not cases:
@@ -267,19 +289,41 @@ def decide_review_cases(
         )
     model = _model_id(provider, submitted_model)
     api_key = _api_key(provider, submitted_key)
-    prompt = build_review_prompt(cases)
-    if provider == 'openai':
-        response_text = _openai(prompt, api_key, model, client)
-    elif provider == 'anthropic':
-        response_text = _anthropic(prompt, api_key, model, client)
-    else:
-        response_text = _google(prompt, api_key, model, client)
-    if not response_text:
-        raise FrontierGlossaryError(
-            f"{PROVIDERS[provider]['label']} returned no Review Desk decision"
-        )
+    decisions = []
+    for start in range(0, len(cases), REVIEW_BATCH_SIZE):
+        batch = cases[start:start + REVIEW_BATCH_SIZE]
+        prompt = build_review_prompt(batch)
+        try:
+            if provider == 'custom':
+                try:
+                    config = build_translation_api_config(
+                        base_url=submitted_base_url or '', model=model, api_key=api_key,
+                        api_format=api_format, reasoning_effort='auto',
+                    )
+                except TranslationAPIError as exc:
+                    raise FrontierGlossaryError(str(exc), 400) from exc
+                response_text = _openai(
+                    provider, prompt, api_key, model, client,
+                    endpoint=config['endpoint'], api_format=api_format,
+                )
+            elif 'responses_url' in PROVIDERS[provider]:
+                response_text = _openai(provider, prompt, api_key, model, client)
+            elif provider == 'anthropic':
+                response_text = _anthropic(prompt, api_key, model, client)
+            else:
+                response_text = _google(prompt, api_key, model, client)
+            if not response_text:
+                raise FrontierGlossaryError(
+                    f"{PROVIDERS[provider]['label']} returned no Review Desk decision"
+                )
+            decisions.extend(_validated_decisions(batch, response_text))
+        except FrontierGlossaryError as exc:
+            batch_number = start // REVIEW_BATCH_SIZE + 1
+            raise FrontierGlossaryError(
+                f'Review Desk batch {batch_number}: {exc}', exc.status_code,
+            ) from exc
     return FrontierReviewResult(
-        decisions=_validated_decisions(cases, response_text),
+        decisions=decisions,
         provider=provider,
         provider_label=PROVIDERS[provider]['label'],
         model=model,

@@ -13,6 +13,7 @@ the program here, and a changed prompt is a changed translation.
 
 | File | Role | Called from |
 | --- | --- | --- |
+| `stage0_prepare/api_entity_extraction.md` | Stage 0 — extract glossary candidates from an excerpt via the external API | `BookTranslator.build_glossary_candidates_api` |
 | `stage0_prepare/rendering_from_candidates.md` | Stage 0 — name the proper nouns found in the text, one rendering each | `BookTranslator._rendering_prompt` |
 | `stage0_prepare/rendering_from_excerpt.md` | Stage 0 — the same question when extraction found no candidates (a script with no capitalisation to go on) | `BookTranslator._rendering_prompt` |
 | `stage0_prepare/rendering_rules.md` | The answer format and rules appended to both of the above | `BookTranslator._rendering_prompt` |

@@ -319,6 +319,10 @@ CASES = {
     'manual_glossary_verification': manual_glossary_verification,
     'automatic_glossary_verification': automatic_glossary_verification,
     'review_frontier_decision': review_frontier_decision,
+    'stage0_api_entity_extraction': lambda: prompts.render(
+        'stage0_prepare/api_entity_extraction',
+        source_name='English', excerpt='Darcy entered the room.',
+    ),
     'stage0_rendering_from_candidates': stage0_rendering_from_candidates,
     'stage0_rendering_from_excerpt': stage0_rendering_from_excerpt,
     'stage0_cluster_adjudication': stage0_cluster_adjudication,

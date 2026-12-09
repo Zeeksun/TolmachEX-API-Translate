@@ -346,19 +346,21 @@ def main() -> None:
     print()
     log("▸", f"Book Translator setup ({platform.system()})")
     ensure_venv()
-    log("▸", "Ollama")
-    ollama = find_ollama()
-    if not ollama:
-        if not ask("Ollama is not installed. Install it now?"):
-            fail("Ollama is required for translation.")
-        if not install_ollama():
-            fail("Complete the Ollama installation, then run this launcher again.")
+    if "--external-api" not in sys.argv[1:]:
+        log("▸", "Ollama")
         ollama = find_ollama()
-        if not ollama:
-            fail("Ollama was installed but is not yet on PATH. Close and reopen the launcher.")
-    log("✓", f"Ollama: {ollama}")
-    start_ollama(ollama)
-    ensure_pipeline_models(ollama)
+        if not ollama and ask("Ollama is not installed. Install it for the local model roles?"):
+            if not install_ollama():
+                fail("Complete the Ollama installation, then run this launcher again.")
+            ollama = find_ollama()
+            if not ollama:
+                fail("Ollama was installed but is not yet on PATH. Close and reopen the launcher.")
+        if ollama:
+            log("✓", f"Ollama: {ollama}")
+            start_ollama(ollama)
+            ensure_pipeline_models(ollama)
+        else:
+            log("!", "Ollama is unavailable. Configure an external provider in Settings.")
     start_translator()
 
 

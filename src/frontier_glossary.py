@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -19,6 +20,15 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from terminology import split_note
+from translation_api import (
+    OPENAI_RESPONSES_URL,
+    TranslationAPIError,
+    build_translation_api_config,
+    RETRYABLE_STATUSES,
+    RETRY_DELAYS,
+    read_responses_text,
+    retry_delay,
+)
 
 
 PROVIDERS: Dict[str, Dict[str, str]] = {
@@ -26,6 +36,12 @@ PROVIDERS: Dict[str, Dict[str, str]] = {
         'label': 'OpenAI',
         'model': 'gpt-5.6-luna',
         'env_key': 'OPENAI_API_KEY',
+        'responses_url': OPENAI_RESPONSES_URL,
+    },
+    'custom': {
+        'label': 'Custom',
+        'model': 'gpt-5.6-luna',
+        'env_key': 'CUSTOM_API_KEY',
     },
     'anthropic': {
         'label': 'Anthropic',
@@ -43,6 +59,8 @@ FRONTIER_READ_TIMEOUT = 600
 LOCAL_ENV_FILE = Path(__file__).resolve().parents[1] / '.env.local'
 LOCAL_ENV_NAMES = {
     'OPENAI_API_KEY',
+    'CUSTOM_API_KEY',
+    'BASISWEB_API_KEY',
     'ANTHROPIC_API_KEY',
     'GEMINI_API_KEY',
     'GOOGLE_API_KEY',
@@ -138,6 +156,8 @@ def provider_catalog() -> List[Dict[str, Any]]:
     catalog = []
     for provider, details in PROVIDERS.items():
         env_names = [details['env_key']]
+        if provider == 'custom':
+            env_names.append('BASISWEB_API_KEY')
         if provider == 'google':
             env_names.append('GOOGLE_API_KEY')
         catalog.append({
@@ -160,6 +180,8 @@ def _api_key(provider: str, submitted_key: Optional[str]) -> str:
 
     local_values = _local_env_values()
     env_names = [PROVIDERS[provider]['env_key']]
+    if provider == 'custom':
+        env_names.append('BASISWEB_API_KEY')
     if provider == 'google':
         env_names.append('GOOGLE_API_KEY')
     for name in env_names:
@@ -174,6 +196,21 @@ def _api_key(provider: str, submitted_key: Optional[str]) -> str:
 
 def _safe_http_error(provider: str, response: requests.Response) -> FrontierGlossaryError:
     label = PROVIDERS[provider]['label']
+    if provider == 'custom' and response.status_code == 400:
+        try:
+            data = response.json()
+            error = data.get('error') if isinstance(data, dict) else None
+            detail = error.get('message', '') if isinstance(error, dict) else str(error or '')
+        except (ValueError, AttributeError):
+            detail = ''
+        lowered = detail.lower()
+        if 'web_search' in lowered and any(
+            word in lowered for word in ('unsupported', 'not supported', 'unknown', 'unavailable')
+        ):
+            return FrontierGlossaryError(
+                'The selected Custom API does not support web search; '
+                'the glossary was not treated as verified', 400,
+            )
     if response.status_code in {401, 403}:
         message = f'{label} rejected the API key'
     elif response.status_code == 429:
@@ -204,23 +241,30 @@ def _post_json(
     headers: Dict[str, str],
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
-    try:
-        response = client.post(
-            url,
-            headers=headers,
-            json=payload,
-            timeout=(10, FRONTIER_READ_TIMEOUT),
-        )
-    except requests.Timeout as exc:
-        raise FrontierGlossaryError(
-            f"{PROVIDERS[provider]['label']} verification timed out"
-        ) from exc
-    except requests.RequestException as exc:
-        raise FrontierGlossaryError(
-            f"{PROVIDERS[provider]['label']} could not be reached"
-        ) from exc
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            response = client.post(
+                url,
+                headers=headers,
+                json=payload,
+                timeout=(10, FRONTIER_READ_TIMEOUT),
+                allow_redirects=False,
+            )
+        except requests.Timeout:
+            raise FrontierGlossaryError(
+                f"{PROVIDERS[provider]['label']} request timed out"
+            ) from None
+        except requests.RequestException:
+            raise FrontierGlossaryError(
+                f"{PROVIDERS[provider]['label']} could not be reached"
+            ) from None
+        if response.status_code not in RETRYABLE_STATUSES or delay is None:
+            break
+        wait = retry_delay(response, delay)
+        response.close()
+        time.sleep(wait)
 
-    if not response.ok:
+    if not 200 <= response.status_code < 300:
         raise _safe_http_error(provider, response)
     try:
         data = response.json()
@@ -236,41 +280,37 @@ def _post_json(
 
 
 def _openai(
+    provider: str,
     prompt: str,
     api_key: str,
     model: str,
     client: Any,
+    endpoint: Optional[str] = None,
 ) -> Tuple[str, bool]:
+    payload = {
+        'model': model,
+        'input': prompt,
+        'tools': [{'type': 'web_search', 'search_context_size': 'high'}],
+        'tool_choice': 'auto',
+    }
+    if provider == 'openai':
+        payload['store'] = False
     data = _post_json(
-        'openai',
+        provider,
         client,
-        'https://api.openai.com/v1/responses',
+        endpoint or PROVIDERS[provider]['responses_url'],
         headers={
             'Authorization': f'Bearer {api_key}',
             'Content-Type': 'application/json',
         },
-        payload={
-            'model': model,
-            'input': prompt,
-            'reasoning': {'effort': 'medium'},
-            'tools': [{'type': 'web_search', 'search_context_size': 'high'}],
-            'tool_choice': 'auto',
-            'store': False,
-        },
+        payload=payload,
     )
-    output = data.get('output') or []
-    searched = any(
+    output = data.get('output')
+    searched = isinstance(output, list) and any(
         isinstance(item, dict) and item.get('type') == 'web_search_call'
         for item in output
     )
-    text_parts = []
-    for item in output:
-        if not isinstance(item, dict) or item.get('type') != 'message':
-            continue
-        for part in item.get('content') or []:
-            if isinstance(part, dict) and part.get('type') == 'output_text':
-                text_parts.append(part.get('text') or '')
-    return '\n'.join(part for part in text_parts if part).strip(), searched
+    return read_responses_text(data), searched
 
 
 def _anthropic(
@@ -493,6 +533,8 @@ def verify_glossary(
     original_glossary: str,
     submitted_key: Optional[str] = None,
     submitted_model: Optional[str] = None,
+    base_url: Optional[str] = None,
+    api_format: str = 'responses',
     *,
     client: Any = requests,
 ) -> FrontierResult:
@@ -501,8 +543,24 @@ def verify_glossary(
         raise FrontierGlossaryError('Choose a supported frontier provider', 400)
     model = _model_id(provider, submitted_model)
     api_key = _api_key(provider, submitted_key)
-    if provider == 'openai':
-        candidate, searched = _openai(prompt, api_key, model, client)
+    if provider == 'custom':
+        if api_format != 'responses':
+            raise FrontierGlossaryError(
+                'The selected Custom API format does not support web search. '
+                'Choose OpenAI Responses API for glossary verification.', 400,
+            )
+        try:
+            config = build_translation_api_config(
+                base_url=base_url or '', model=model, api_key=api_key,
+                api_format=api_format, reasoning_effort='auto',
+            )
+        except TranslationAPIError as exc:
+            raise FrontierGlossaryError(str(exc), 400) from exc
+        candidate, searched = _openai(
+            provider, prompt, api_key, model, client, endpoint=config['endpoint'],
+        )
+    elif 'responses_url' in PROVIDERS[provider]:
+        candidate, searched = _openai(provider, prompt, api_key, model, client)
     elif provider == 'anthropic':
         candidate, searched = _anthropic(prompt, api_key, model, client)
     elif provider == 'google':

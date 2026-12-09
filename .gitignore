@@ -25,17 +25,59 @@ wheels/
 venv/
 .venv/
 ENV/
+
+# Local credentials and provider configuration
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
+*.env
+*.env.local
+*.local.json
+*.local.toml
+*.local.yml
+*.local.yaml
+secrets/
+credentials/
+secrets.*
+credentials.*
+api-key.*
+api-keys.*
+api_key.*
+api_keys.*
+local-api-keys.*
+*.key
+*.pem
+.envrc
+.netrc
 
 # Runtime data (created automatically when the app starts)
 /uploads/
+/books/
 /translations/
+/glossaries/
 /logs/
+*.epub
+*.docx
+*.pdf
+/*.txt
+!/requirements.txt
+!/requirements-dev.txt
 *.db
+*.sqlite
 *.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Local test dependencies and runtime files
+/.test-deps/
+/.test-runtime/
 
 # IDE and tooling
 .idea/
