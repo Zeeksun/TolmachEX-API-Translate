@@ -9,8 +9,8 @@
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         .component-actions { display:flex; flex-wrap:wrap; gap:18px; margin-top:5px; }
-        :root { --canvas:#f7f8f9; --paper:#fff; --ink:#111827; --muted:#6b7280; --faint:#9ca3af; --line:#e5e7eb; --soft:#f0f1f3; --accent:#5b7c99; --accent-dark:#46647c; --warning:#a16207; }
-        :root.theme-dark { --canvas:#17181c; --paper:#1f2126; --ink:#e8e9ec; --muted:#9195a1; --faint:#6b6f7b; --line:#2c2e35; --soft:#26282e; --accent:#86a4bd; --accent-dark:#a2bdd1; --warning:#facc15; }
+        :root { color-scheme:light; --canvas:#f7f8f9; --paper:#fff; --ink:#111827; --muted:#6b7280; --faint:#9ca3af; --line:#e5e7eb; --soft:#f0f1f3; --accent:#5b7c99; --accent-dark:#46647c; --warning:#a16207; }
+        :root.theme-dark { color-scheme:dark; --canvas:#17181c; --paper:#1f2126; --ink:#e8e9ec; --muted:#9195a1; --faint:#6b6f7b; --line:#2c2e35; --soft:#26282e; --accent:#86a4bd; --accent-dark:#a2bdd1; --warning:#facc15; }
         body { min-height:100vh; background:var(--canvas); color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; -webkit-font-smoothing:antialiased; }
         .container { max-width:1920px; margin:0 auto; padding:0 26px 44px; }
         .app-topbar { display:flex; align-items:center; justify-content:space-between; gap:24px; padding:16px 0; margin-bottom:18px; border-bottom:1px solid var(--line); }
@@ -29,7 +29,7 @@
         .section-kicker, .role-heading { color:var(--faint); font-size:.72rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
         .form-group { margin-top:22px; }.role-heading { display:block; }.form-group select, .form-group input { width:100%; margin-top:8px; padding:11px 12px; border:1px solid var(--line); border-radius:6px; background:var(--paper); color:var(--ink); font:inherit; }.form-group select { appearance:none; -webkit-appearance:none; background-image:none; cursor:pointer; }.form-group select, .form-group select option, .form-group input { font-family:ui-monospace,"SFMono-Regular","SF Mono",Menlo,Monaco,Consolas,"Liberation Mono",monospace; font-size:.80rem; font-weight:500; letter-spacing:.01em; text-transform:none; }.form-group select:focus, .form-group input:focus { outline:2px solid color-mix(in srgb, var(--accent) 40%, transparent); border-color:var(--accent); }.form-group input::placeholder { color:var(--faint); font-weight:400; }
         .hint { margin-top:7px; color:var(--muted); font-size:.8rem; line-height:1.5; }.warning { color:var(--warning); font-weight:600; }.actions { display:flex; align-items:center; gap:14px; margin-top:28px; }.save-action { border:0; padding:0; background:transparent; color:var(--accent); font:inherit; font-size:.8rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; cursor:pointer; }.save-action:hover { color:var(--accent-dark); text-decoration:underline; }.save-action:disabled { color:var(--faint); cursor:not-allowed; text-decoration:none; }.saved { color:var(--muted); font-size:.82rem; }
-        .footer-note { margin-top:52px; padding-top:22px; border-top:1px solid var(--line); color:var(--faint); font-size:.70rem; line-height:1.6; }.footer-note strong { display:block; margin-bottom:10px; color:inherit; font-weight:400; }.footer-note p + p { margin-top:0; }.footer-note a { color:var(--muted); text-decoration:none; }.footer-note a:hover { text-decoration:underline; }
+        .footer-note { margin-top:52px; padding-top:22px; border-top:1px solid var(--line); color:var(--muted); font-size:.72rem; line-height:1.6; }.footer-note strong { color:var(--ink); font-weight:600; }.footer-note p + p { margin-top:0; }.footer-note a { color:var(--muted); text-decoration:none; }.footer-note a:hover { color:var(--accent); text-decoration:underline; }
         .neural-list { margin-top:18px; border-top:1px solid var(--line); }.neural-row { display:flex; flex-direction:column; gap:5px; padding:15px 0; border-bottom:1px solid var(--line); }.neural-row:last-child { border-bottom:none; }.neural-name { font-size:.92rem; font-weight:700; }.neural-role { margin-top:4px; color:var(--muted); font-size:.8rem; line-height:1.45; }.neural-role code { padding:1px 5px; border-radius:4px; background:var(--soft); font-size:.95em; }.neural-role a { color:var(--accent); text-decoration:none; }.neural-role a:hover { text-decoration:underline; }.neural-kind { order:-1; color:var(--faint); font-size:.72rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
         .settings-columns { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:22px; align-items:start; }.settings-columns .card { min-width:0; }.settings-stack { min-width:0; }.settings-stack .card + .card { margin-top:22px; }.frontier-model { margin-top:8px; color:var(--ink); font-family:ui-monospace,"SFMono-Regular","SF Mono",Menlo,Monaco,Consolas,"Liberation Mono",monospace; font-size:.8rem; }.key-availability { margin-top:7px; color:var(--accent); font-size:.78rem; line-height:1.5; }
         @media (max-width:980px) { .settings-columns { grid-template-columns:1fr; } }
@@ -60,7 +60,7 @@
                 <h2>Glossary Preparation</h2>
                 <p>Choose how TolmachEX prepares book terminology. Local Ollama uses the installed local components; Custom API sends book excerpts to the selected endpoint.</p>
                 <p>TolmachEX loads these lists automatically from your local Ollama server.<br>To add a model, pull it in <a href="https://ollama.com" target="_blank" rel="noopener noreferrer">Ollama</a> and reload this page; it will appear in the lists. A separate model choice is saved for each role.</p>
-                <p>A stack that personally produced good results for the author: Glossary preparation <code>gemma4:31b-cloud</code> (32.7B), Translation <code>translategemma:27b</code> (27.4B), Refinement <code>gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code>mistral-large-4:cloud</code> (cloud open-source models).</p>
+                <p>Example model configuration: Glossary preparation <code>gemma4:31b-cloud</code> (32.7B), Translation <code>translategemma:27b</code> (27.4B), Refinement <code>gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code>mistral-large-4:cloud</code>.</p>
                 <div class="form-group">
                     <label class="role-heading" for="glossaryBackend">Glossary preparation provider</label>
                     <select id="glossaryBackend">
@@ -160,21 +160,14 @@
             </div>
         </main>
         <footer class="footer-note">
-            <strong>Disclaimer</strong>
-            <p>TolmachEX is a fork of Tolmach Book Translator, free and open-source software released under the GNU Affero General Public License version 3 only (AGPL-3.0-only). Copyright (C) 2024-2026 Artem Kazakov Kozlov. TolmachEX does not claim ownership of your source texts or of any generated output.</p>
-            <p>You are solely responsible for ensuring that you have the legal right to use, translate, edit, and publish the source text, and for complying with all applicable copyright and intellectual-property laws.</p>
-            <div class="footer-note-compact">
-                <p>You are also responsible for reviewing and complying with the licenses, terms of service, and usage restrictions of all models and third-party dependencies (including commercial APIs), as well as any limitations on the use of generated output. Tolmach does not verify or guarantee compliance with any third-party terms.</p>
-                <p>Machine translation may contain errors, omissions, or fabricated content — proofreading before publication is strongly recommended. Text is processed locally by default; if you configure remote models, your source text may be sent to those providers under their own terms.</p>
-                <p>Tolmach is provided “as is”, without warranties of any kind. The author (KazKozDev) and contributors accept no liability for any use of the software or its output. Tolmach is not affiliated with or endorsed by the providers of any third-party models; all trademarks belong to their respective owners.</p>
-                <div class="component-actions">
-                    <button class="save-action" type="button" id="exportPortableSettings">Export settings</button>
-                    <button class="save-action" type="button" id="pickPortableSettings">Import settings</button>
-                    <input type="file" id="importPortableSettings" accept=".json,application/json" hidden>
-                </div>
-                <p id="portableSettingsMessage" role="status"></p>
-                <p>Source code: <a href="https://github.com/KazKozDev/book-translator" target="_blank" rel="noopener noreferrer">https://github.com/KazKozDev/book-translator</a></p>
+            <p><strong>TolmachEX v1.0</strong> · Developed and maintained by Zeeksun · Copyright © 2026 Zeeksun — TolmachEX modifications.</p>
+            <p>Based on Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). Original project copyright © 2024–2026 Artem Kazakov Kozlov. <a href="/guide.html#about-legal-information">About &amp; Legal Information · AGPL-3.0-only</a></p>
+            <div class="component-actions">
+                <button class="save-action" type="button" id="exportPortableSettings">Export settings</button>
+                <button class="save-action" type="button" id="pickPortableSettings">Import settings</button>
+                <input type="file" id="importPortableSettings" accept=".json,application/json" hidden>
             </div>
+            <p id="portableSettingsMessage" role="status"></p>
         </footer>
     </div>
     <script>

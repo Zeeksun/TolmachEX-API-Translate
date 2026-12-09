@@ -174,7 +174,10 @@ def build(*, make_zip=False):
         shutil.copy2(REPO / 'LICENSE', stage / 'LICENSE')
         shutil.copy2(REPO / 'DISCLAIMER.md', stage / 'DISCLAIMER.md')
         (stage / 'THIRD-PARTY-NOTICES.txt').write_text(
-            'TolmachEX is based on book-translator by KazKozDev. See SOURCE.zip and LICENSE.\n'
+            'TolmachEX is an independently maintained fork of Tolmach Book Translator.\n'
+            'TolmachEX modifications and development: Copyright (C) 2026 Zeeksun.\n'
+            'Original project: Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev), Copyright (C) 2024-2026.\n'
+            'See SOURCE.zip, DISCLAIMER.md, and LICENSE.\n'
             'Python copyright and license: runtime/LICENSE.txt.\n'
             'Bundled Python packages: runtime/site-packages/*.dist-info, including license files and metadata.\n'
             'Microsoft WebView2 Runtime is provided by Microsoft and maintained independently.\n',

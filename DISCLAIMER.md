@@ -1,13 +1,43 @@
-Disclaimer
+# TolmachEX v1.0 — AI Book Translator
 
-Tolmach Book Translator is free and open-source software released under the GNU Affero General Public License version 3 only (AGPL-3.0-only). Copyright (C) 2024-2026 Artem Kazakov Kozlov. Tolmach does not claim ownership of your source texts or of any generated output.
+Copyright © 2026 Zeeksun — TolmachEX modifications and development.
 
-You are solely responsible for ensuring that you have the legal right to use, translate, edit, and publish the source text, and for complying with all applicable copyright and intellectual-property laws.
+Original project copyright © 2024–2026 Artem Kazakov Kozlov (KazKozDev).
 
-You are also responsible for reviewing and complying with the licenses, terms of service, and usage restrictions of all models and third-party dependencies (including commercial APIs), as well as any limitations on the use of generated output. Tolmach does not verify or guarantee compliance with any third-party terms.
+TolmachEX is an independently maintained fork of Tolmach Book Translator, featuring extended API support, advanced glossary management, improved terminology consistency, and a portable Windows desktop interface.
 
-Machine translation may contain errors, omissions, or fabricated content — proofreading before publication is strongly recommended. Text is processed locally by default; if you configure remote models, your source text may be sent to those providers under their own terms.
+## License
 
-Tolmach is provided “as is”, without warranties of any kind. The author (KazKozDev) and contributors accept no liability for any use of the software or its output. Tolmach is not affiliated with or endorsed by the providers of any third-party models; all trademarks belong to their respective owners.
+TolmachEX is free and open-source software distributed under the GNU Affero General Public License version 3 only (AGPL-3.0-only).
 
-Source code: https://github.com/KazKozDev/book-translator
+The complete license text is included with the application and its source code in [`LICENSE`](LICENSE).
+
+## Copyright and responsible use
+
+TolmachEX claims no ownership of source materials or generated translations. Users are responsible for ensuring that they have the necessary rights to process, translate, modify, and distribute their content.
+
+Users are responsible for complying with applicable copyright and intellectual property laws.
+
+## Privacy and external services
+
+Processing takes place locally or through external AI providers, depending on the selected configuration.
+
+When external providers are used, relevant source passages, glossary entries, translations, and contextual information may be transmitted to their services.
+
+Users are responsible for complying with the applicable licenses, privacy policies, terms of service, and usage restrictions of third-party models, libraries, and API providers.
+
+External API requests may incur charges according to the selected provider's pricing. This includes glossary preparation, translation, glossary verification, and automated review.
+
+## Translation quality and liability
+
+AI-generated translations may contain inaccuracies, omissions, inconsistencies, or fabricated content. Human proofreading is strongly recommended before publication or distribution.
+
+TolmachEX is provided without warranty, as permitted by the applicable license and law. The developers and contributors disclaim liability to the extent permitted by law.
+
+TolmachEX is an independent project and is not affiliated with or endorsed by third-party AI providers. All trademarks belong to their respective owners.
+
+## Source code and acknowledgments
+
+TolmachEX — developed and maintained by Zeeksun: <https://github.com/Zeeksun/TolmachEX-API-Translate>
+
+Original Tolmach Book Translator — created by Artem Kazakov Kozlov (KazKozDev): <https://github.com/KazKozDev/book-translator>

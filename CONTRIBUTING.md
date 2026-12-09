@@ -1,14 +1,13 @@
 # Contributing
 
-Thanks for contributing to Book Translator.
+Thanks for contributing to TolmachEX.
 
 ## What this project is, so a PR is not wasted
 
-The direction is set by one person, and it has changed by rewrites rather than
-by growth: the modular v2 line was replaced wholesale by this pipeline, and its
-contributors' code did not survive that. Their findings did — see the Credits in
-the [README](README.md), and the [`v2.1.0`](https://github.com/KazKozDev/book-translator/releases/tag/v2.1.0)
-release, which keeps that line installable.
+TolmachEX is an independently maintained fork of Tolmach Book Translator by
+Artem Kazakov Kozlov (KazKozDev). The [README](README.md) describes the current
+project and its origins. For historical upstream releases, see the original
+project's [`v2.1.0`](https://github.com/KazKozDev/book-translator/releases/tag/v2.1.0).
 
 So before writing anything large, open an issue and ask. A focused fix, a
 language addition, or a bug with a reproduction is always welcome. An
@@ -24,8 +23,8 @@ architecture change is worth a conversation first.
 ## Local setup
 
 ```bash
-git clone https://github.com/KazKozDev/book-translator.git
-cd book-translator
+git clone https://github.com/Zeeksun/TolmachEX-API-Translate.git
+cd TolmachEX-API-Translate
 pip install -r requirements-dev.txt
 python -m pytest tests -q
 python launch.py

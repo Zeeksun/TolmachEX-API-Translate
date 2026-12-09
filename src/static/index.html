@@ -284,6 +284,7 @@
 
         /* Workbench — light neutral grey, blue accent */
         :root {
+            color-scheme: light;
             --canvas: #f7f8f9; --paper: #ffffff; --ink: #111827; --muted: #6b7280; --faint: #9ca3af;
             --line: #e5e7eb; --line-soft: #f0f1f3; --accent: #5b7c99; --accent-dark: #46647c;
         }
@@ -464,11 +465,11 @@
         .text-panel-content.is-placeholder { color: var(--faint); opacity: .55; }
 
         .deck-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 2px 0; }
-        .footer-note { margin-top: 52px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--faint); font-size: .70rem; line-height: 1.6; }
-        .footer-note strong { display: block; margin-bottom: 10px; color: inherit; font-weight: 400; }
-        .footer-note p + p { margin-top: 0; }
-        .footer-note a { color: var(--muted); text-decoration: none; }
-        .footer-note a:hover { text-decoration: underline; }
+        .footer-note { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 24px; margin-top:52px; padding:18px 0 8px; border-top:1px solid var(--line); color:var(--muted); font-size:.72rem; line-height:1.6; }
+        .footer-note p { margin:0; }
+        .footer-note strong { color:var(--ink); font-weight:600; }
+        .footer-note a { color:var(--muted); text-decoration:none; }
+        .footer-note a:hover { color:var(--accent); text-decoration:underline; }
         .deck-status-group { display: flex; align-items: center; gap: 12px; }
         .deck-status { color: var(--muted); font-size: .78rem; }
         .deck-status-group .header-action { font-size: .78rem; font-weight: 600; }
@@ -714,6 +715,7 @@
            saved preference or (absent one) the OS setting. See the toggle
            button script for how the class gets there. */
         :root.theme-dark {
+            color-scheme: dark;
             --canvas: #17181c; --paper: #1f2126; --ink: #e8e9ec; --muted: #9195a1; --faint: #6b6f7b;
             --line: #2c2e35; --line-soft: #26282e; --accent: #86a4bd; --accent-dark: #a2bdd1;
         }
@@ -1313,16 +1315,9 @@
             </div>
         </section>
         <footer class="footer-note">
-            <strong>Copyright (C) 2024-2026 Artem Kazakov Kozlov</strong>
-            <p>TolmachEX is a fork of Tolmach Book Translator, free and open-source software released under the GNU Affero General Public License version 3 only (AGPL-3.0-only). TolmachEX does not claim ownership of your source texts or of any generated output.</p>
-            <p>You are solely responsible for ensuring that you have the legal right to use, translate, edit, and publish the source text, and for complying with all applicable copyright and intellectual-property laws.</p>
-            <div class="footer-note-compact">
-                <p>You are also responsible for reviewing and complying with the licenses, terms of service, and usage restrictions of all models and third-party dependencies (including commercial APIs), as well as any limitations on the use of generated output. Tolmach does not verify or guarantee compliance with any third-party terms.</p>
-                <p>Machine translation may contain errors, omissions, or fabricated content — proofreading before publication is strongly recommended. Text is processed locally by default; if you configure remote models, your source text may be sent to those providers under their own terms.</p>
-                <p>Tolmach is provided “as is”, without warranties of any kind. The author (KazKozDev) and contributors accept no liability for any use of the software or its output. Tolmach is not affiliated with or endorsed by the providers of any third-party models; all trademarks belong to their respective owners.</p>
-                <p>Source code: <a href="https://github.com/KazKozDev/book-translator" target="_blank" rel="noopener noreferrer">https://github.com/KazKozDev/book-translator</a></p>
-            </div>
-            <p>The ($) marker means an optional paid request to the external frontier model selected in Settings. It works only after you choose a provider and enter a valid API key; the provider may charge your account under its own pricing. These are the two points where a frontier model adds the most value: Verify automatically ($) checks the glossary before translation, improving terminology consistency across the entire book, while Review all automatically ($) evaluates the proposed refinement fixes for every open chunk and saves substantial manual review time. You should still review the final text.</p>
+            <div><strong>TolmachEX v1.0</strong><p>Developed and maintained by Zeeksun.</p><p>Copyright © 2026 Zeeksun — TolmachEX modifications.</p></div>
+            <div><p>Based on Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev).</p><p>Original project copyright © 2024–2026 Artem Kazakov Kozlov.</p><p>Open Source · AGPL-3.0-only.</p></div>
+            <div><a href="https://github.com/Zeeksun/TolmachEX-API-Translate" target="_blank" rel="noopener noreferrer">TolmachEX source code</a><br><a href="https://github.com/KazKozDev/book-translator" target="_blank" rel="noopener noreferrer">Original project</a><br><a href="/guide.html#about-legal-information">About &amp; Legal Information</a> · <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0-only license</a></div>
         </footer>
     </div>
 

@@ -10,11 +10,13 @@
         * { margin: 0; padding: 0; box-sizing: border-box; }
 
         :root {
+            color-scheme: light;
             --canvas: #f7f8f9; --paper: #ffffff; --ink: #111827; --muted: #6b7280; --faint: #9ca3af;
             --line: #e5e7eb; --line-soft: #f0f1f3; --accent: #5b7c99; --accent-dark: #46647c;
             --good: #2e7d32; --bad: #b91c1c;
         }
         :root.theme-dark {
+            color-scheme: dark;
             --canvas: #17181c; --paper: #1f2126; --ink: #e8e9ec; --muted: #9195a1; --faint: #6b6f7b;
             --line: #2c2e35; --line-soft: #26282e; --accent: #86a4bd; --accent-dark: #a2bdd1;
             --good: #4ade80; --bad: #f87171;
@@ -97,6 +99,11 @@
         .mode-row code { align-self: start; justify-self: start; font-weight: 700; }
         .mode-row p { color: var(--muted); font-size: .82rem; line-height: 1.55; }
         .note { margin-top: 16px; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--line-soft); color: var(--muted); font-size: .8rem; line-height: 1.55; }
+        .legal-card { margin-top:22px; scroll-margin-top:20px; }
+        .legal-card h2 { margin-top:5px; font-size:1.15rem; }
+        .legal-card h3 { margin-top:22px; font-size:.9rem; }
+        .legal-card p { margin-top:8px; color:var(--muted); font-size:.82rem; line-height:1.6; }
+        .legal-card a { color:var(--accent-dark); }
         .good { color: var(--good); font-weight: 600; }
         .bad { color: var(--bad); font-weight: 600; }
 
@@ -159,7 +166,7 @@
                         <ol class="steps">
                             <li>
                                 <div class="step-title">Configure models in <a href="/settings.html">Settings</a></div>
-                                <p>Choose Local Ollama or Custom API independently for Glossary Preparation and Translation. Refinement, Verifier, and Judge use local Ollama models. Use TranslateGemma only for Translation. Verifier should differ from Refinement; Judge should differ from Translation. A stack that personally produced good results for the author: Glossary preparation <code>gemma4:31b-cloud</code> (32.7B), Translation <code>translategemma:27b</code> (27.4B), Refinement <code>gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code>mistral-large-4:cloud</code> (cloud open-source models).</p>
+                                <p>Choose Local Ollama or Custom API independently for Glossary Preparation and Translation. Refinement, Verifier, and Judge use local Ollama models. Use TranslateGemma only for Translation. Verifier should differ from Refinement; Judge should differ from Translation. Example model configuration: Glossary preparation <code>gemma4:31b-cloud</code> (32.7B), Translation <code>translategemma:27b</code> (27.4B), Refinement <code>gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code>mistral-large-4:cloud</code>.</p>
                             </li>
                             <li>
                                 <div class="step-title">Upload the source — <code>→ 1 UPLOAD</code></div>
@@ -221,7 +228,7 @@
                                 <p>Use the rendering where it fits; the model may choose another form when context requires it.</p>
                             </div>
                         </div>
-                        <div class="note">Automatic frontier verification sends the glossary and language pair to the selected API provider. It does not send the full book. API usage may be billed. A pasted key stays in the current browser tab session; a server environment key can be used instead.</div>
+                        <div class="note">Automatic frontier verification sends the glossary and language pair to the selected API provider. External requests may incur charges under that provider's pricing. API keys stay in the current browser or Portable app session; a server environment key can be used instead. See <a href="#about-legal-information">About &amp; Legal Information</a>.</div>
                     </section>
 
                     <section class="card">
@@ -343,19 +350,37 @@
                     </section>
                 </div>
             </div>
-        </main>
+            <section class="card legal-card" id="about-legal-information" aria-labelledby="legal-title">
+                <div class="section-title">About &amp; Legal Information</div>
+                <h2 id="legal-title">TolmachEX v1.0 — AI Book Translator</h2>
+                <p>Copyright © 2026 Zeeksun — TolmachEX modifications and development.</p>
+                <p>Original project copyright © 2024–2026 Artem Kazakov Kozlov (KazKozDev).</p>
+                <p>TolmachEX is an independently maintained fork of Tolmach Book Translator, featuring extended API support, advanced glossary management, improved terminology consistency, and a portable Windows desktop interface.</p>
 
-        <footer class="footer-note">
-            <strong>Disclaimer</strong>
-            <p>TolmachEX is a fork of Tolmach Book Translator, free and open-source software released under the GNU Affero General Public License version 3 only (AGPL-3.0-only). Copyright (C) 2024-2026 Artem Kazakov Kozlov. TolmachEX does not claim ownership of your source texts or of any generated output.</p>
-            <p>You are solely responsible for ensuring that you have the legal right to use, translate, edit, and publish the source text, and for complying with all applicable copyright and intellectual-property laws.</p>
-            <div class="footer-note-compact">
-                <p>You are also responsible for reviewing and complying with the licenses, terms of service, and usage restrictions of all models and third-party dependencies (including commercial APIs), as well as any limitations on the use of generated output. Tolmach does not verify or guarantee compliance with any third-party terms.</p>
-                <p>Machine translation may contain errors, omissions, or fabricated content — proofreading before publication is strongly recommended. Text is processed locally by default; if you configure remote models, your source text may be sent to those providers under their own terms.</p>
-                <p>Tolmach is provided “as is”, without warranties of any kind. The author (KazKozDev) and contributors accept no liability for any use of the software or its output. Tolmach is not affiliated with or endorsed by the providers of any third-party models; all trademarks belong to their respective owners.</p>
-                <p>Source code: <a href="https://github.com/KazKozDev/book-translator" target="_blank" rel="noopener noreferrer">https://github.com/KazKozDev/book-translator</a></p>
-            </div>
-        </footer>
+                <h3>License</h3>
+                <p>TolmachEX is free and open-source software distributed under the GNU Affero General Public License version 3 only (AGPL-3.0-only).</p>
+                <p>The complete license text is included with the application and its source code. <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read the AGPL-3.0-only license</a>.</p>
+
+                <h3>Copyright and responsible use</h3>
+                <p>TolmachEX claims no ownership of source materials or generated translations. Users are responsible for ensuring that they have the necessary rights to process, translate, modify, and distribute their content.</p>
+                <p>Users are responsible for complying with applicable copyright and intellectual property laws.</p>
+
+                <h3>Privacy and external services</h3>
+                <p>Processing takes place locally or through external AI providers, depending on the selected configuration.</p>
+                <p>When external providers are used, relevant source passages, glossary entries, translations, and contextual information may be transmitted to their services.</p>
+                <p>Users are responsible for complying with the applicable licenses, privacy policies, terms of service, and usage restrictions of third-party models, libraries, and API providers.</p>
+                <p>External API requests may incur charges according to the selected provider's pricing. This includes glossary preparation, translation, glossary verification, and automated review.</p>
+
+                <h3>Translation quality and liability</h3>
+                <p>AI-generated translations may contain inaccuracies, omissions, inconsistencies, or fabricated content. Human proofreading is strongly recommended before publication or distribution.</p>
+                <p>TolmachEX is provided without warranty, as permitted by the applicable license and law. The developers and contributors disclaim liability to the extent permitted by law.</p>
+                <p>TolmachEX is an independent project and is not affiliated with or endorsed by third-party AI providers. All trademarks belong to their respective owners.</p>
+
+                <h3>Source code and acknowledgments</h3>
+                <p>TolmachEX — developed and maintained by Zeeksun: <a href="https://github.com/Zeeksun/TolmachEX-API-Translate" target="_blank" rel="noopener noreferrer">TolmachEX repository</a>.</p>
+                <p>Original Tolmach Book Translator — created by Artem Kazakov Kozlov (KazKozDev): <a href="https://github.com/KazKozDev/book-translator" target="_blank" rel="noopener noreferrer">original project repository</a>.</p>
+            </section>
+        </main>
     </div>
     <script>
         function isDarkThemeActive() {

@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Translate a whole novel on your own computer.</b><br>
-  A Windows desktop fork of the open-source Tolmach book translator.<br>
+  An independently maintained Windows desktop fork of Tolmach Book Translator.<br>
   Consistent names. Verified edits. Your text stays under your control.
 </p>
 
@@ -113,7 +113,7 @@ Mr. Darcy   => мистер Дарси | inflectable
 **Private by design**
 - The Portable app, glossary, and job data stay in its application folder and use SQLite
 - **Local models** keep the book on your computer. **Ollama Cloud models** (the `-cloud` ones) send text to Ollama's servers, so use local models for sensitive manuscripts
-- Optional cloud glossary verification sends only the glossary and language pair, never the book
+- When you configure an external provider, the relevant source passages, glossary entries, translations, or context may be sent to that provider. Check the provider's privacy terms before use
 
 ## Translate EPUB and PDF books in 11 languages
 
@@ -149,7 +149,7 @@ Any of 11 languages as source or target: English, Russian, Spanish, French, Germ
 
 - **Ollama** on the same computer, Python 3.10+ (installed via `uv` if missing), and enough memory and disk for your models
 - **Minimum models:** `translategemma:12b` for translation plus `gemma4:31b` for the other roles
-- **Author's stack** (cloud open-source models): Glossary and Refinement `gemma4:31b-cloud`, Translation `translategemma:27b`, Verifier and Judge `mistral-large-4:cloud`
+- **Example model stack** (cloud models): Glossary and Refinement `gemma4:31b-cloud`, Translation `translategemma:27b`, Verifier and Judge `mistral-large-4:cloud`
 
 ## Honest expectations
 
@@ -230,6 +230,16 @@ Tests need no Ollama, models, or network.
 
 </details>
 
+## About and attribution
+
+TolmachEX v1.0 is developed and maintained by Zeeksun. Copyright © 2026 Zeeksun — TolmachEX modifications and development.
+
+TolmachEX is based on Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). Original project copyright © 2024–2026 Artem Kazakov Kozlov. TolmachEX does not claim authorship of the original project.
+
+- [TolmachEX repository](https://github.com/Zeeksun/TolmachEX-API-Translate)
+- [Original Tolmach Book Translator repository](https://github.com/KazKozDev/book-translator)
+- [Full legal information](DISCLAIMER.md)
+
 ## License
 
 [AGPL-3.0-only](LICENSE)
@@ -237,15 +247,15 @@ Tests need no Ollama, models, or network.
 <br><br>
 
 <p align="center">
-  <a href="https://github.com/KazKozDev/book-translator/blob/main/LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg"></a>
-  <a href="https://github.com/KazKozDev/book-translator/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/KazKozDev/book-translator/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/blob/main/LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg"></a>
+  <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Zeeksun/TolmachEX-API-Translate/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://www.python.org/"><img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&amp;logoColor=white"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/KazKozDev/book-translator/issues">Issues</a> ·
+  <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/issues">Issues</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="DISCLAIMER.md">Disclaimer</a> ·
-  <a href="https://www.linkedin.com/in/kazkozdev/">LinkedIn</a>
+  <a href="https://github.com/KazKozDev/book-translator">Original project</a>
 </p>

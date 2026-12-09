@@ -1,50 +1,54 @@
 # TolmachEX · Book Translator · V1.0 — Windows 11 x64
 
-## Запуск
+TolmachEX is an independently maintained fork of Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). TolmachEX modifications and development are maintained by Zeeksun.
 
-1. Откройте **TolmachEX.exe** из готовой папки приложения. Если у вас ZIP дистрибутива, сначала полностью распакуйте его в папку, где у вас есть право записи.
-2. Если Windows сообщает об отсутствии WebView2 Runtime, установите его со [страницы Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/).
-3. Выберите модели и API в **Settings**. Ключи API действуют до закрытия приложения. Для локальных языковых моделей запустите отдельно установленный Ollama. Он хранит свои данные по собственным правилам.
+## Launch
 
-В верхней строке отображается **TOLMACHEX · BOOK TRANSLATOR · V1.0**. Версия 1.0 относится к этому форку TolmachEX. Она не меняет идентификаторы базы, API или сохранённых проектов.
+1. Run **TolmachEX.exe** from the extracted application folder. If you have the distribution ZIP, extract it fully to a writable folder first.
+2. If Windows reports that WebView2 Runtime is missing, install it from the [Microsoft download page](https://developer.microsoft.com/microsoft-edge/webview2/).
+3. Configure models and APIs in **Settings**. API keys remain available until the application closes. To use local language models, install and run Ollama separately; Ollama manages its data under its own rules.
 
-## Подготовка и перевод
+The application header shows **TOLMACHEX · BOOK TRANSLATOR · V1.0**. Version 1.0 identifies this TolmachEX fork and does not change database, API, or saved-project identifiers.
 
-1. Откройте **Settings** и настройте роли: **Glossary Preparation**, **Translation**, **Refinement & Verification**, **Quality Check**, а при необходимости — **Glossary Verification & Review Desk**. Настройки подготовки глоссария и перевода независимы.
-2. На главной странице выберите язык, жанр и исходную книгу. Нажмите **Prepare**, чтобы предложить термины; проверьте и поправьте список.
-3. Для серии выберите **Shared Glossary**, затем после **Prepare** нажмите **Sync with Shared Glossary**. Проверьте объединённые термины. Используйте **Update Shared Glossary** только для подтверждённого пополнения общего списка.
-4. Нажмите **Start** для создания черновика. Start не обновляет общий глоссарий автоматически.
-5. **Continue** запускает Refinement. Этот этап необязателен: выберите **Skip refinement** в Settings, чтобы оставить черновик итоговым, либо **Suggest only**, чтобы применить предлагаемые исправления вручную.
-6. Сверьте Source, Draft и Final в **Review desk**, запустите нужные **Quality Check** и экспортируйте результат.
+## Prepare and translate
 
-Prepare для книги сохраняет её глоссарий отдельно по книге и языковой паре. Подготовленный список можно проверять и изменять перед Start.
+1. Open **Settings** and configure the roles: **Glossary Preparation**, **Translation**, **Refinement & Verification**, **Quality Check**, and, if needed, **Glossary Verification & Review Desk**. Glossary preparation and translation settings are independent.
+2. On the home page, choose the languages and genre, then select the source book. Press **Prepare** to propose terms, then review and edit the glossary.
+3. For a series, choose a **Shared Glossary**. After **Prepare**, press **Sync with Shared Glossary** and review the merged terms. Use **Update Shared Glossary** only to approve entries for the shared list.
+4. Press **Start** to create the draft. Start does not automatically update the shared glossary.
+5. **Continue** runs Refinement. This stage is optional: choose **Skip refinement** in Settings to keep the draft as final, or **Suggest only** to review proposed edits manually.
+6. Compare Source, Draft, and Final in the **Review desk**, run the needed **Quality Check** items, and export the result.
 
-Функции локального распознавания терминов и нейросетевых проверок предложат загрузку при первом использовании. Управлять ими можно в **Settings → Manage Components**. Компоненты используют процессор. Для COMET-Kiwi сначала получите доступ к модели на Hugging Face. При установке можно передать токен чтения на один сеанс.
+Prepare stores a book's glossary separately for each book and language pair. You can review and edit it before Start.
 
-## Перенос и обновление
+Local terminology detection and neural quality checks prompt you to download their components when first used. Manage those components in **Settings → Manage Components**. Components run on the CPU. COMET-Kiwi requires access to its model on Hugging Face; an optional read token can be supplied for one installation session.
 
-Для переноса закройте окно и скопируйте всю папку TolmachEX на новое место. Запустите EXE из скопированной папки.
+## Move and update the Portable application
 
-Для обновления рабочей Portable-версии:
+To move the application, close it and copy the entire TolmachEX folder to the new location. Run the EXE from the copied folder.
 
-1. Закройте TolmachEX и сделайте резервную копию всей рабочей папки приложения.
-2. Откройте папку новой сборки с `TolmachEX.exe`. Если у вас ZIP дистрибутива, сначала распакуйте его в отдельную папку.
-3. В рабочей папке переименуйте старую папку `runtime`, например в `runtime.previous`. Скопируйте на её место новую папку `runtime` целиком.
-4. Скопируйте из новой сборки с заменой только файлы `TolmachEX.exe`, `Import Legacy Data.exe`, `PORTABLE.md`, `LICENSE`, `DISCLAIMER.md`, `SOURCE.zip` и `THIRD-PARTY-NOTICES.txt`. Рабочие `data`, `config`, `components`, `models`, `logs`, `cache` и `temp` оставьте на месте.
-5. Запустите обновлённый `TolmachEX.exe` из рабочей папки. При необходимости отката закройте приложение и запустите `TolmachEX.exe` из резервной копии.
+To update a working Portable installation:
 
-## Перенос из браузерной версии
+1. Close TolmachEX and back up the entire application folder.
+2. Open the folder containing the new `TolmachEX.exe`. If you have a distribution ZIP, extract it to a separate folder first.
+3. In the working folder, rename the old `runtime` folder, for example to `runtime.previous`. Copy the complete new `runtime` folder into its place.
+4. Replace only these files from the new build: `TolmachEX.exe`, `Import Legacy Data.exe`, `PORTABLE.md`, `LICENSE`, `DISCLAIMER.md`, `SOURCE.zip`, and `THIRD-PARTY-NOTICES.txt`. Keep the working `data`, `config`, `components`, `models`, `logs`, `cache`, and `temp` folders.
+5. Run the updated `TolmachEX.exe`. To roll back, close the application and run `TolmachEX.exe` from the backup.
 
-1. В прежней версии откройте **Settings → Export settings** и сохраните JSON. Если это старая копия, откройте обновлённый исходный интерфейс с прежним адресом и портом, чтобы прочитать настройки из того же профиля браузера.
-2. Закройте прежний сервер. Распакуйте Portable в новую папку. До первого запуска откройте **Import Legacy Data.exe** и выберите папку старой версии, где находится `translations.db`. Импорт создаёт согласованные копии баз SQLite и переносит обычные файлы из папок книг, глоссариев, переводов, моделей и журналов. Исходная папка остаётся доступной.
-3. Запустите Portable, откройте **Settings → Import settings**, выберите JSON и подтвердите применение настроек. Снова введите API-ключи. Если книга была выбрана в браузере, выберите исходный файл заново. Глоссарий и сохранённые задачи загружаются из перенесённой базы.
+## Move from the browser version
 
-Если у старой версии есть кэш Hugging Face вне папки проекта, можно скопировать папки `models--…` из его `hub` в `models/hub` Portable. Установщик сначала проверит доступные локальные веса. При копировании сохраните файлы, на которые указывают ссылки внутри кэша. Виртуальное окружение старой версии содержит пути к той установке и заменяется встроенным окружением.
+1. In the previous version, open **Settings → Export settings** and save the JSON file. For an older copy, open the updated source interface at the same address and port to read settings from the same browser profile.
+2. Stop the old server and extract Portable to a new folder. Before its first launch, run **Import Legacy Data.exe** and select the old application folder containing `translations.db`. The importer creates consistent SQLite copies and transfers ordinary files from the books, glossaries, translations, models, and logs folders. The source folder remains available.
+3. Run Portable, open **Settings → Import settings**, select the JSON file, and confirm the import. Re-enter API keys. If a book was selected in the browser version, select its source file again. Glossaries and saved jobs load from the imported database.
 
-## Сборка из исходников
+If the old version has a Hugging Face cache outside its project folder, you can copy its `models--…` folders from `hub` into Portable's `models/hub`. The installer checks for local weights first. Preserve the files targeted by links inside the cache. The old virtual environment contains paths tied to its installation and is replaced by Portable's embedded environment.
 
-Для запуска из исходников в браузере дважды щёлкните `Launch Book-Translator.bat` в корне проекта. Из терминала можно выполнить `python launch.py`.
+## Build from source
 
-Для сборки Portable установите на Windows x64 Python 3.12 или новее с pip 25.3 или новее. Дважды щёлкните `Build-portable.bat` в корне проекта. Если нужных файлов ещё нет в кэше, сборщик загружает их с Python.org и PyPI. При повторной сборке он берёт подготовленный Python и библиотеки из `build`, пока их версии совпадают.
+To run from source in a browser, double-click `Launch Book-Translator.bat` in the project root, or run `python launch.py` from a terminal.
 
-После сборки окно покажет полный путь к `TolmachEX.exe`. Каждая сборка получает свою папку `dist/portable-…/TolmachEX`. Запускайте EXE из неё или перенесите всю папку целиком. Для создания дополнительного ZIP дистрибутива выполните `.\Build-portable.bat --zip` из терминала в корне проекта. Файл `SOURCE.zip` внутри приложения содержит исходный код и входит в комплект каждой сборки.
+To build Portable, install Python 3.12 or newer and pip 25.3 or newer on Windows x64. Double-click `Build-portable.bat` in the project root. If required files are not already cached, the build downloads them from Python.org and PyPI. Later builds reuse the prepared Python runtime and libraries in `build` while their versions match.
+
+After the build, a window shows the full path to `TolmachEX.exe`. Each build has its own folder under `dist/portable-…/TolmachEX`. Run the EXE there or move the entire folder. To create an additional ZIP distribution, run `Build-portable.bat --zip` from a terminal in the project root. Each Portable distribution includes `SOURCE.zip` with the corresponding source code, along with `LICENSE`, `DISCLAIMER.md`, and `THIRD-PARTY-NOTICES.txt`.
+
+For project history, full legal information, and source links, see the [README](../README.md) and [DISCLAIMER](../DISCLAIMER.md). The original license is included as `LICENSE`; the third-party notices accompany bundled runtime and package licensing information.
