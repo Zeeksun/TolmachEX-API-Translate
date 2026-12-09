@@ -1,4 +1,4 @@
-# TolmachEX · Book Translator · V1.0.1 — Windows 11 x64
+# TolmachEX · Book Translator — Windows 11 x64
 
 TolmachEX is an independently maintained fork of Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). TolmachEX modifications and development are maintained by Zeeksun.
 
@@ -12,7 +12,7 @@ The embedded Python runtime runs without a system Python installation. Ollama is
 
 Download Portable from the official release page and verify the published SHA-256 checksum. Extract the entire ZIP with Windows Explorer. The bundled desktop host has its own .NET configuration for loading the managed libraries shipped in the ZIP. Windows keeps its download origin markers and applies its normal security checks.
 
-The application header shows **TOLMACHEX · BOOK TRANSLATOR · V1.0.1**. Version 1.0.1 identifies this TolmachEX maintenance release and does not change database, API, or saved-project identifiers.
+The application header displays the installed version.
 
 ## Prepare and translate
 
@@ -31,7 +31,13 @@ Local terminology detection and neural quality checks prompt you to download the
 
 To move the application, close it and copy the entire TolmachEX folder to the new location. Run the EXE from the copied folder.
 
-To update a working Portable installation:
+TolmachEX checks the official GitHub Releases once per launch, in the background. When a compatible stable release is available, select **Update to v…** beside the language selector. Read the release notes and choose **Download and install**. You can cancel while TolmachEX prepares the update. Finish active work before confirming the restart.
+
+The updater replaces `runtime` and the distributed files listed below. Books, translations, glossaries, settings, models, and logs stay in the application folder. API keys entered in Settings are kept for one session and must be entered again after restart.
+
+The installer stores its journal, staging area and backups in `temp`. Before starting the new version, it saves the SQLite databases and their sidecar files, along with Portable preferences and window settings. It removes the backup after the new window loads and the databases can be read. If startup fails, it restores the previous program and the saved database and settings files. If the updater is interrupted, open `TolmachEX.exe` again from the same folder to resume recovery. The updater writes recovery details to `logs/update.log`.
+
+### Manual update for copies without the update button
 
 1. Close TolmachEX and back up the entire application folder.
 2. Open the folder containing the new `TolmachEX.exe`. If you have a distribution ZIP, extract it to a separate folder first.
@@ -54,5 +60,12 @@ To run from source in a browser, double-click `Launch Book-Translator.bat` in th
 To build Portable, install Python 3.12 or newer and pip 25.3 or newer on Windows x64. Double-click `Build-portable.bat` in the project root. If required files are not already cached, the build downloads them from Python.org and PyPI. Later builds reuse the prepared Python runtime and libraries in `build` while their versions match.
 
 After the build, a window shows the full path to `TolmachEX.exe`. Each build has its own folder under `dist/portable-…/TolmachEX`. Run the EXE there or move the entire folder. To create an additional ZIP distribution, run `Build-portable.bat --zip` from a terminal in the project root. Each Portable distribution includes `SOURCE.zip` with the corresponding source code, along with `LICENSE`, `DISCLAIMER.md`, and `THIRD-PARTY-NOTICES.txt`.
+
+## Publish a stable GitHub Release
+
+1. Set the release version in `src/static/version.js` before building. Build the tested stable source with `Build-portable.bat --zip`. For application version `1.1`, the build creates `TolmachEX-v1.1.0-Windows-x64-Portable.zip` and its `.zip.sha256` file.
+2. In [the official GitHub repository](https://github.com/Zeeksun/TolmachEX-API-Translate/releases), create a release with a matching three-part `vX.Y.Z` tag on the stable commit. Attach the generated ZIP and checksum with their original filenames and add the release notes.
+3. Before publishing, verify that GitHub lists the ZIP asset with a `sha256:` digest matching the generated checksum, then publish it as a stable release. The updater reads the digest from the public GitHub API. The checksum file is available for manual downloads. Drafts and prereleases are excluded from the in-app check.
+4. Test with a disposable copy of a previous updater-enabled build and a separate set of test data. That copy must retain the root launcher and the current archive layout. Startup migrations must be transactional and limited to the backed-up `translations.db`, `cache.db` and Portable settings files. Changes that migrate additional storage need a compatible backup and recovery path before distribution through this updater.
 
 For project history, full legal information, and source links, see the [README](../README.md) and [DISCLAIMER](../DISCLAIMER.md). The original license is included as `LICENSE`; the third-party notices accompany bundled runtime and package licensing information.

@@ -42,7 +42,7 @@ class InstallationError(RuntimeError):
 
 
 class Components:
-    def __init__(self, root, busy):
+    def __init__(self, root, busy, *, trial=False):
         self.root = root
         self.components = root / 'components'
         self.hub = root / 'models' / 'hub'
@@ -61,7 +61,7 @@ class Components:
         self.errors = {}
         self.sizes = {}
         pending = self.runtime / '.remove-on-restart'
-        if pending.exists():
+        if not trial and pending.exists():
             shutil.rmtree(self.runtime)
         if self.ready(STACK):
             site.addsitedir(str(self.runtime))

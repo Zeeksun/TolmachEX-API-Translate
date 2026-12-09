@@ -1,4 +1,4 @@
-<h1 align="center">TolmachEX · Book Translator · V1.0.1</h1>
+<h1 align="center">TolmachEX · Book Translator · V1.1</h1>
 
 <p align="center">
   <img src="src/static/assets/tolmachex-icon.png" alt="TolmachEX emblem" width="96">
@@ -27,9 +27,11 @@
 
 TolmachEX opens in its own desktop window and stores its database, settings, logs, components, and models inside its application folder. It does not open an external browser. Extract the Portable ZIP to a writable folder and run `TolmachEX.exe`. See [Portable setup, migration and updates](portable/PORTABLE.md).
 
+Portable checks the official GitHub Releases once at launch. When a compatible stable release is available, a button beside the language selector opens the release notes and asks you to confirm the download. TolmachEX verifies the full archive, keeps your data, and restarts. If the updated app fails to start, it restores the previous version.
+
 WebView2 Runtime is required. If it is missing, Windows will show a message with the Microsoft download page. Ollama is optional: install and run it separately for local model roles. Custom API providers can be configured from **Settings**.
 
-On Windows x64, double-click [Build-portable.bat](Build-portable.bat) to build the current source with Python 3.12+. Each build gets a new folder under `dist`. Run `Build-portable.bat --zip` from a terminal to also create a distribution ZIP. See the [Portable guide](portable/PORTABLE.md) for prerequisites and update steps.
+On Windows x64, double-click [Build-portable.bat](Build-portable.bat) to build the current source with Python 3.12+. Each build gets a new folder under `dist`. Run `Build-portable.bat --zip` to create the distribution ZIP and its SHA-256 checksum. See the [release checklist](portable/PORTABLE.md#publish-a-stable-github-release).
 
 ## Run from source
 
@@ -238,7 +240,7 @@ Tests need no Ollama, models, or network.
 
 ## About and attribution
 
-TolmachEX v1.0.1 is developed and maintained by Zeeksun. Copyright © 2026 Zeeksun — TolmachEX modifications and development.
+TolmachEX is developed and maintained by Zeeksun. Copyright © 2026 Zeeksun — TolmachEX modifications and development.
 
 TolmachEX is based on Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). Original project copyright © 2024–2026 Artem Kazakov Kozlov. TolmachEX does not claim authorship of the original project.
 

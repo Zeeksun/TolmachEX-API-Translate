@@ -28,7 +28,7 @@ def test_direct_python_banner_matches_tolmach_identity(monkeypatch, capsys):
 
     output = capsys.readouterr().out
     assert output.startswith('\n\n\n████████╗')
-    assert 'T O L M A C H E X  ·  B O O K   T R A N S L A T O R  ·  V1.0.1' in output
+    assert f'T O L M A C H E X  ·  B O O K   T R A N S L A T O R  ·  V{banner.APP_VERSION}' in output
     assert output.endswith('\n\n\n')
 
 

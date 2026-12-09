@@ -15,11 +15,14 @@ from pathlib import Path
 
 PORTABLE = Path(__file__).resolve().parent
 REPO = PORTABLE.parent
+sys.path.insert(0, str(REPO / 'src'))
+from app_version import APP_VERSION, archive_name  # noqa: E402
+
 BUILD = REPO / 'build'
 DOWNLOADS = BUILD / 'portable-downloads'
 WHEELS = BUILD / 'portable-wheels312'
 DIST = REPO / 'dist'
-RELEASE = 'TolmachEX-v1.0.1-Windows-x64-Portable'
+RELEASE = archive_name(APP_VERSION)
 PYTHON_ZIP = 'python-3.12.10-embed-amd64.zip'
 PYTHON_DIGEST = '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3'
 PROXY_SOURCE = 'proxy_tools-0.1.0.tar.gz'
@@ -127,6 +130,7 @@ def copy_sources(app):
 
     shutil.copytree(REPO / 'src', app / 'src', ignore=exclude)
     for name in ('desktop.py', 'server.py', 'paths.py', 'components.py', 'verify_component.py', 'localization.py',
+                 'updates.py',
                  'requirements-neural.txt'):
         shutil.copy2(PORTABLE / name, app / name)
 
@@ -150,6 +154,16 @@ def source_release(stage):
     archive(REPO, stage / 'SOURCE.zip', paths)
 
 
+def compile_native(stage, compiler):
+    flags = [str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
+             '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll',
+             '/win32icon:' + str(REPO / 'src' / 'static' / 'assets' / 'tolmachex.ico')]
+    shared = [str(PORTABLE / name) for name in ('Launcher.cs', 'UpdatePaths.cs')]
+    subprocess.run([*flags, '/out:' + str(stage / 'TolmachEX.exe'), *shared], check=True)
+    subprocess.run([*flags, '/main:UpdateWorker', '/out:' + str(stage / 'runtime' / 'TolmachEX.Update.exe'),
+                    *shared, str(PORTABLE / 'UpdateWorker.cs'), str(PORTABLE / 'TrialProcess.cs')], check=True)
+
+
 def build(*, make_zip=False):
     if sys.platform != 'win32' or sys.version_info < (3, 12):
         raise RuntimeError('Для сборки нужны Windows x64 и Python 3.12 или новее.')
@@ -170,11 +184,7 @@ def build(*, make_zip=False):
         shutil.copy2(PORTABLE / 'TolmachEX.Desktop.exe.config', runtime)
         copy_sources(runtime / 'app')
         launcher = stage / 'TolmachEX.exe'
-        subprocess.run([str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
-                        '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll',
-                        '/win32icon:' + str(REPO / 'src' / 'static' / 'assets' / 'tolmachex.ico'),
-                        '/out:' + str(launcher),
-                        str(PORTABLE / 'Launcher.cs')], check=True)
+        compile_native(stage, compiler)
         shutil.copy2(launcher, stage / 'Import Legacy Data.exe')
         shutil.copy2(PORTABLE / 'PORTABLE.md', stage / 'PORTABLE.md')
         shutil.copy2(REPO / 'LICENSE', stage / 'LICENSE')
@@ -192,8 +202,12 @@ def build(*, make_zip=False):
         source_release(stage)
         if make_zip:
             print('Создание ZIP дистрибутива.', flush=True)
-            archive(stage, bundle / (RELEASE + '.zip'),
+            package = bundle / (RELEASE + '.zip')
+            archive(stage, package,
                     (item for item in stage.rglob('*') if item.is_file()), RELEASE + '/')
+            package.with_suffix('.zip.sha256').write_text(
+                f'{digest(package)}  {package.name}\n', encoding='ascii',
+            )
         bundle.rename(final)
     print(f'Сборка завершена. Приложение: {final / stage.name / launcher.name}')
     if make_zip:

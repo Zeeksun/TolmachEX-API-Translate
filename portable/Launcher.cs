@@ -11,11 +11,11 @@ internal static class Launcher
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
 
-    private static Dictionary<string, object> ReadJson(string relativePath)
+    private static Dictionary<string, object> ReadJson(string root, string relativePath)
     {
         try
         {
-            return Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(Root, relativePath)))
+            return Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(root, relativePath)))
                 ?? new Dictionary<string, object>();
         }
         catch (IOException) { }
@@ -25,30 +25,33 @@ internal static class Launcher
         return new Dictionary<string, object>();
     }
 
-    private static readonly string Language = ReadLanguage();
-    private static readonly Dictionary<string, object> English = Catalog("en");
-    private static readonly Dictionary<string, object> Selected = Language == "en" ? English : Catalog(Language);
-
-    private static string ReadLanguage()
+    internal static string ReadLanguage(string root)
     {
         object value;
-        if (ReadJson(@"config\preferences.json").TryGetValue("interfaceLanguage", out value)
+        if (ReadJson(root, @"config\preferences.json").TryGetValue("interfaceLanguage", out value)
             && Array.IndexOf(Languages, value as string) >= 0)
             return (string)value;
         return "en";
     }
 
-    private static Dictionary<string, object> Catalog(string language)
+    private static Dictionary<string, object> Catalog(string root, string language)
     {
-        return ReadJson(@"runtime\app\src\static\locales\" + language + ".json");
+        string relative = @"runtime\app\src\static\locales\" + language + ".json";
+        var catalog = ReadJson(root, relative);
+        if (catalog.Count == 0)
+            catalog = ReadJson(root, Path.Combine(@"temp\update\backup", relative));
+        if (catalog.Count == 0)
+            catalog = ReadJson(root, Path.Combine(@"temp\update\stage", relative));
+        return catalog;
     }
 
-    private static string Text(string key, string fallback)
+    internal static string Text(string root, string key, string fallback)
     {
         object value;
-        if (Selected.TryGetValue(key, out value) && value is string)
+        string language = ReadLanguage(root);
+        if (Catalog(root, language).TryGetValue(key, out value) && value is string)
             return (string)value;
-        if (English.TryGetValue(key, out value) && value is string)
+        if (language != "en" && Catalog(root, "en").TryGetValue(key, out value) && value is string)
             return (string)value;
         return fallback;
     }
@@ -58,28 +61,26 @@ internal static class Launcher
     {
         try
         {
-            string arguments = @"runtime\app\desktop.py";
-            bool importData = Path.GetFileNameWithoutExtension(Application.ExecutablePath) == "Import Legacy Data";
-            if (importData || (args.Length == 1 && args[0] == "--import-legacy"))
+            var updates = new UpdatePaths(Root);
+            FileStream guard;
+            try { guard = updates.LaunchLock(); }
+            catch (IOException error)
             {
-                using (var dialog = new FolderBrowserDialog())
-                {
-                    dialog.Description = Text("desktop.legacy_picker", "Select the folder of your previous TolmachEX installation");
-                    dialog.ShowNewFolderButton = false;
-                    if (dialog.ShowDialog() != DialogResult.OK)
-                        return;
-                    arguments += " --import-legacy \"" + Path.Combine(dialog.SelectedPath, ".") + "\"";
-                }
+                // Sharing violation means another launcher or the updater owns this copy.
+                if ((error.HResult & 0xFFFF) == 32)
+                    return;
+                throw;
             }
-            var start = new ProcessStartInfo(Path.Combine(Root, @"runtime\TolmachEX.Desktop.exe"), arguments);
-            start.WorkingDirectory = Root;
-            start.UseShellExecute = false;
-            start.CreateNoWindow = true;
-            using (var child = Process.Start(start))
+            using (guard)
             {
-                child.WaitForExit();
-                if (child.ExitCode != 0)
-                    throw new InvalidOperationException("desktop.python_stopped");
+                updates.EnsureTemp();
+                updates.CheckPaths();
+                if (File.Exists(updates.Marker("apply")))
+                {
+                    updates.StartRecovery();
+                    return;
+                }
+                StartDesktop(args);
             }
         }
         catch (Exception error)
@@ -92,13 +93,40 @@ internal static class Launcher
             }
             catch (Exception) { }
             string details = error.Message == "desktop.python_stopped"
-                ? Text("desktop.python_stopped", "Embedded Python stopped unexpectedly. See logs\\desktop.log.")
+                ? Text(Root, "desktop.python_stopped", "Embedded Python stopped unexpectedly. See logs\\desktop.log.")
                 : error.Message;
-            var direction = Language == "ar" ? MessageBoxOptions.RightAlign | MessageBoxOptions.RtlReading : 0;
-            MessageBox.Show(Text("desktop.launcher_failed",
+            var direction = ReadLanguage(Root) == "ar" ? MessageBoxOptions.RightAlign | MessageBoxOptions.RtlReading : 0;
+            MessageBox.Show(Text(Root, "desktop.launcher_failed",
                     "Could not start TolmachEX. Make sure the full archive was extracted to a writable folder.")
                 + "\n\n" + details, "TolmachEX", MessageBoxButtons.OK, MessageBoxIcon.Error,
                 MessageBoxDefaultButton.Button1, direction);
+        }
+    }
+
+    private static void StartDesktop(string[] args)
+    {
+        string arguments = @"runtime\app\desktop.py";
+        bool importData = Path.GetFileNameWithoutExtension(Application.ExecutablePath) == "Import Legacy Data";
+        if (importData || (args.Length == 1 && args[0] == "--import-legacy"))
+        {
+            using (var dialog = new FolderBrowserDialog())
+            {
+                dialog.Description = Text(Root, "desktop.legacy_picker", "Select the folder of your previous TolmachEX installation");
+                dialog.ShowNewFolderButton = false;
+                if (dialog.ShowDialog() != DialogResult.OK)
+                    return;
+                arguments += " --import-legacy \"" + Path.Combine(dialog.SelectedPath, ".") + "\"";
+            }
+        }
+        var start = new ProcessStartInfo(Path.Combine(Root, @"runtime\TolmachEX.Desktop.exe"), arguments);
+        start.WorkingDirectory = Root;
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        using (var child = Process.Start(start))
+        {
+            child.WaitForExit();
+            if (child.ExitCode != 0)
+                throw new InvalidOperationException("desktop.python_stopped");
         }
     }
 }

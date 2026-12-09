@@ -17,16 +17,19 @@ from paths import configure, import_legacy, instance_lock, read_json, write_json
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+SOURCE = HERE / 'src' if (HERE / 'src').is_dir() else HERE.parent / 'src'
+sys.path.insert(0, str(SOURCE))
+from app_version import APP_VERSION  # noqa: E402
+
 APP_ICON = HERE / 'src' / 'static' / 'assets' / 'tolmachex.ico'
 if not APP_ICON.is_file():
     APP_ICON = ROOT / 'src' / 'static' / 'assets' / 'tolmachex.ico'
 APP_USER_MODEL_ID = 'Zeeksun.TolmachEX'
-VERSION = '1.0.1'
 LANG_IDS = {'en': 0x0409, 'ru': 0x0419, 'es': 0x0C0A, 'fr': 0x040C, 'zh-CN': 0x0804, 'ar': 0x0401}
 
 
 def caption(root):
-    return f"TolmachEX · {translate(root, 'brand.descriptor')} · V{VERSION}"
+    return f"TolmachEX · {translate(root, 'brand.descriptor')} · V{APP_VERSION}"
 
 
 def message(root, key, flags=0x40, **values):
@@ -97,7 +100,8 @@ def install_webview_hooks(winforms, service, state_file):
         def on_webview_ready(self, sender, args):
             if not args.IsSuccess:
                 logging.error('WebView2 initialization: %s', args.InitializationException)
-                message(service.root, 'desktop.webview_open_failed', 0x10)
+                if not (service.updates and service.updates.validating):
+                    message(service.root, 'desktop.webview_open_failed', 0x10)
                 self.form.BeginInvoke(Action(self.form.Close))
                 return
             super().on_webview_ready(sender, args)
@@ -168,18 +172,19 @@ def set_app_user_model_id():
 
 
 def run_window(root):
-    sys.path.insert(0, str(HERE / 'src'))
     import translator
     import webview
     from webview.guilib import initialize
 
     from server import DesktopServer
+    from updates import Updates
 
     webview.settings['ALLOW_DOWNLOADS'] = True
     webview.settings['ALLOW_FILE_URLS'] = False
     require_webview_runtime(webview)
     winforms = initialize('edgechromium')
-    service = DesktopServer(translator, root)
+    updates = Updates.for_installation(root, Path(__file__).resolve(), trial='--update-trial' in sys.argv)
+    service = DesktopServer(translator, root, updates)
     state_file = root / 'config' / 'window.json'
     install_webview_hooks(winforms, service, state_file)
     saved = read_json(state_file, {})
@@ -222,6 +227,14 @@ def run_window(root):
         return True
 
     window.events.closing += closing
+    if updates:
+        def restart_when_requested():
+            service.update_restart.wait()
+            allow_close.set()
+            window.destroy()
+
+        threading.Thread(target=restart_when_requested, daemon=True).start()
+        updates.check()
     service.thread.start()
     try:
         webview.start(gui='edgechromium', private_mode=True,
@@ -254,6 +267,8 @@ def main():
                 traceback.print_exc(file=log)
         except OSError:
             pass
+        if '--update-trial' in sys.argv and (root / 'temp' / 'update' / 'apply').is_file():
+            return
         details = 'desktop.folder_not_writable' if isinstance(exc, PermissionError) else str(exc)
         if details.startswith('desktop.'):
             details = translate(root, details)

@@ -1,8 +1,10 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <script src="/version.js"></script>
     <script src="/portable.js"></script>
     <script src="/i18n.js"></script>
+    <script src="/update.js" defer></script>
     <link rel="stylesheet" href="/i18n.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -352,9 +354,13 @@
                     </section>
                 </div>
             </div>
+            <section class="card legal-card" id="portable-updates" aria-labelledby="portable-updates-title">
+                <h2 id="portable-updates-title" data-i18n="update.guide_title">Portable updates</h2>
+                <p data-i18n="update.guide_body">TolmachEX checks GitHub Releases once when you open the Portable app. If a compatible stable update is available, a button appears beside the language selector. Review the release notes and confirm the download. TolmachEX keeps your data and restarts to install the update. If the new version fails to start, the previous version is restored.</p>
+            </section>
             <section class="card legal-card" id="about-legal-information" aria-labelledby="legal-title">
                 <div class="section-title" data-i18n="home.about_legal_information">About &amp; Legal Information</div>
-                <h2 id="legal-title" data-i18n="guide.tolmachex_v1_0_1_ai_book">TolmachEX v1.0.1 — AI Book Translator</h2>
+                <h2 id="legal-title" data-app-version="guide.tolmachex_ai_book">TolmachEX — AI Book Translator</h2>
                 <p data-i18n="guide.copyright_2026_zeeksun_tolmachex_modifications_and">Copyright © 2026 Zeeksun — TolmachEX modifications and development.</p>
                 <p data-i18n="guide.original_project_copyright_2024_2026_artem">Original project copyright © 2024–2026 Artem Kazakov Kozlov (KazKozDev).</p>
                 <p data-i18n="guide.tolmachex_is_an_independently_maintained_fork">TolmachEX is an independently maintained fork of Tolmach Book Translator, featuring extended API support, advanced glossary management, improved terminology consistency, and a portable Windows desktop interface.</p>

@@ -2,6 +2,15 @@
 
 Notable changes to Tolmach are documented here.
 
+## [1.1] — 2026-12-10
+
+- Added complete interface localization in the six official United Nations languages: English, Arabic, Chinese, French, Russian, and Spanish. The Arabic interface supports right-to-left layout throughout the application.
+- Added an automatic background check for newer stable releases when the Windows Portable application starts.
+- Added an in-app release dialog with release notes, download size, progress, and cancellation. The app verifies the full archive and its GitHub SHA-256 asset digest before preparing installation.
+- Added an external Windows updater that replaces application files after TolmachEX closes, tests the new startup, and restores the previous application when installation or startup fails.
+- Preserve Portable settings, window state, SQLite databases and journals during updates. Keep downloaded models, glossary and translation files, components, and logs in the application folder. API keys remain scoped to the current session.
+- Set the product version in one source shared by the interface, launcher, window title, build, and portable archive.
+
 ## [1.0.1] — 2026-12-09
 
 - Fixed Windows downloads failing to start after Explorer preserved Mark of the Web on the bundled .NET assemblies. The dedicated embedded desktop host enables loading the managed libraries shipped with the application without changing Windows security settings or removing file-origin markers.

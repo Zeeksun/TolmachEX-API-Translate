@@ -1,4 +1,4 @@
-# TolmachEX v1.0.1 — AI Book Translator
+# TolmachEX v1.1 — AI Book Translator
 
 Copyright © 2026 Zeeksun — TolmachEX modifications and development.
 

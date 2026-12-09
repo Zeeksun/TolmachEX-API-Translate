@@ -3,8 +3,10 @@
 import hmac
 import re
 import secrets
+import sqlite3
 import tempfile
 import threading
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
@@ -14,6 +16,7 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 from components import Components, EVALUATION_GROUPS, GROUPS, InstallationError
 from localization import LANGUAGES
 from paths import read_json, write_json
+from updates import UpdateError
 
 
 PREFERENCE_KEYS = {
@@ -55,18 +58,20 @@ class QuietHandler(WSGIRequestHandler):
 
 
 class DesktopServer:
-    def __init__(self, backend, root):
+    def __init__(self, backend, root, updates=None):
         self.backend = backend
         self.app = backend.app
         self.root = root
         self.token = secrets.token_urlsafe(32)
         self.lock = threading.RLock()
         self.stop_requested = False
+        self.update_restart = threading.Event()
+        self.updates = updates
         self.active_requests = 0
         self.preferences_file = root / 'config' / 'preferences.json'
         self.preferences = read_json(self.preferences_file, {})
         self.session = {}
-        self.components = Components(root, self.busy)
+        self.components = Components(root, self.busy, trial=bool(updates and updates.trial))
         self.app.before_request_funcs.setdefault(None, []).insert(0, self.before_request)
         self.app.after_request(self.after_request)
         self.app.teardown_request(self.teardown_request)
@@ -76,6 +81,9 @@ class DesktopServer:
         api.add_url_rule('/document', view_func=self.document, methods=['GET', 'PUT', 'DELETE'])
         api.add_url_rule('/components', view_func=self.component_list)
         api.add_url_rule('/components/<group>/<action>', view_func=self.component_action, methods=['POST'])
+        if updates:
+            api.add_url_rule('/update', view_func=self.update_status)
+            api.add_url_rule('/update/<action>', view_func=self.update_action, methods=['POST'])
         self.app.register_blueprint(api)
         self.http = make_server('127.0.0.1', 0, self.app, threaded=True,
                                 request_handler=QuietHandler)
@@ -90,19 +98,21 @@ class DesktopServer:
                 or request.headers.get('Origin', self.origin) != self.origin
                 or request.headers.get('Sec-Fetch-Site') == 'cross-site'):
             abort(403)
-        control = request.blueprint == 'portable'
+        mutating = request.method not in ('GET', 'HEAD', 'OPTIONS')
+        update_control = request.endpoint == 'portable.update_action'
         group = None
         if request.endpoint == 'prepare' and request.form.get('glossaryBackend', 'ollama') == 'ollama':
             group = 'local-glossary'
         if request.endpoint == 'evaluate':
             group = EVALUATION_GROUPS.get(request.view_args['test_name'])
         with self.lock:
-            if self.stop_requested and request.method != 'GET':
+            if mutating and (self.stop_requested or
+                             (self.updates and self.updates.validating and not update_control)):
                 abort(503)
             if group and not self.components.ready(group):
                 entry = self.components.describe(group)
                 return jsonify({'error': 'This feature requires ' + entry['name'] + '.', 'component': entry}), 428
-            if not control and request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            if mutating and not update_control and request.endpoint != 'portable.component_action':
                 self.active_requests += 1
                 g.portable_request = True
 
@@ -142,6 +152,49 @@ class DesktopServer:
         self.http.server_close()
         if self.components.worker:
             self.components.worker.join()
+        if self.updates:
+            self.updates.shutdown()
+
+    def update_status(self):
+        return jsonify(self.updates.status(consume_result=True))
+
+    def update_action(self, action):
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            abort(400)
+        try:
+            with self.lock:
+                if self.stop_requested:
+                    abort(503)
+                if action == 'boot':
+                    if self.updates.validating:
+                        self.confirm_update_boot()
+                elif self.updates.validating:
+                    raise UpdateError('unavailable')
+                elif action == 'download' and payload.get('confirmed') is True:
+                    self.updates.start(payload.get('version'))
+                elif action == 'cancel':
+                    self.updates.cancel()
+                elif action == 'install' and payload.get('confirmed') is True:
+                    if self.busy() or self.components.installing:
+                        raise UpdateError('busy')
+                    self.updates.handoff()
+                    self.begin_shutdown()
+                    self.update_restart.set()
+                else:
+                    abort(400)
+        except UpdateError as exc:
+            return jsonify({'error': str(exc)}), 409
+        return jsonify(self.updates.status())
+
+    def confirm_update_boot(self):
+        for path, query in (
+            (self.backend.DB_PATH, 'SELECT id, status FROM translations LIMIT 1'),
+            (self.backend.CACHE_DB_PATH, 'SELECT * FROM translation_cache LIMIT 1'),
+        ):
+            with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True)) as db:
+                db.execute(query).fetchone()
+        write_json(self.updates.folder / 'boot-ok', {})
 
     def prefs(self):
         with self.lock:
@@ -217,6 +270,8 @@ class DesktopServer:
             abort(404)
         try:
             with self.lock:
+                if self.stop_requested:
+                    abort(503)
                 if action == 'install':
                     payload = request.get_json(silent=True) or {}
                     token = payload.get('hfToken') if isinstance(payload, dict) and group == 'comet' else None

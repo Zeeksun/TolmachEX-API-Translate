@@ -1,6 +1,5 @@
 // The browser edition keeps its original storage. The Windows window uses
 // files for durable settings and a process-only store for provider keys.
-const TOLMACHEX_VERSION = '1.0.1';
 const portableMode = Boolean(window.chrome?.webview);
 const portableApi = '/api/portable';
 
@@ -38,6 +37,13 @@ const tolmachSession = portableMode ? {
 
 // Keep the fork's public identity and version consistent on every app page.
 function applyTolmachEXBranding() {
+    document.querySelectorAll('[data-app-version]').forEach(element => {
+        if (element.dataset.appVersion) {
+            i18n.bind(element, element.dataset.appVersion, {version: TOLMACHEX_VERSION});
+        } else {
+            element.textContent = `TolmachEX v${TOLMACHEX_VERSION}`;
+        }
+    });
     document.querySelectorAll('.brand').forEach(brand => {
         const name = brand.querySelector('.brand-name') || brand.querySelector('a');
         if (name) {

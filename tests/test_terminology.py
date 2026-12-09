@@ -100,12 +100,18 @@ def test_the_browser_parses_notes_by_the_same_rules():
     index_html = (
         Path(app_module.__file__).parent / 'static' / 'index.html'
     ).read_text(encoding='utf-8')
+    english = (
+        Path(app_module.__file__).parent / 'static' / 'locales' / 'en.json'
+    ).read_text(encoding='utf-8')
 
-    assert "const GLOSSARY_NOTE_SUFFIX = /\\{([^{}]*)\\}\\s*$/;" in index_html
+    assert 'const GLOSSARY_NOTE_SUFFIX = /\\{([^{}]*)\\}\\s*$/;' in index_html
     assert 'const GLOSSARY_MAX_NOTE_LENGTH = 200;' in index_html
-    assert "'the note is empty'" in index_html
-    assert "'an unbalanced brace" in index_html
-    assert 'a note exceeds ${GLOSSARY_MAX_NOTE_LENGTH} characters' in index_html
+    assert "'home.glossary_empty_note'" in index_html
+    assert "'home.glossary_unbalanced_brace'" in index_html
+    assert "'home.glossary_long_note'" in index_html
+    assert '"home.glossary_empty_note": "The note is empty."' in english
+    assert '"home.glossary_unbalanced_brace": "Unmatched brace.' in english
+    assert '"home.glossary_long_note": "A note exceeds {limit} characters."' in english
 
 
 def test_an_entry_with_no_note_is_formatted_exactly_as_it_was():
