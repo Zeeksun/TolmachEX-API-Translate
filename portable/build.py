@@ -129,22 +129,6 @@ def copy_sources(app):
         shutil.copy2(PORTABLE / name, app / name)
 
 
-def remove_package_tests(runtime):
-    """Keep dependency test suites and bytecode caches out of the release."""
-    for package in runtime.joinpath('site-packages').iterdir():
-        if not package.is_dir() or package.name.endswith('.dist-info'):
-            continue
-        for candidate in package.rglob('tests'):
-            if candidate.is_dir():
-                shutil.rmtree(candidate)
-        for candidate in package.rglob('test'):
-            if candidate.is_dir():
-                shutil.rmtree(candidate)
-    for candidate in runtime.joinpath('site-packages').rglob('__pycache__'):
-        if candidate.is_dir():
-            shutil.rmtree(candidate)
-
-
 def archive(root, destination, paths, prefix=''):
     with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as result:
         for path in sorted(paths, key=lambda item: item.as_posix()):
@@ -180,7 +164,6 @@ def build(*, make_zip=False):
         runtime = stage / 'runtime'
         print('Сборка приложения из текущих исходников.', flush=True)
         shutil.copytree(dependency_runtime, runtime)
-        remove_package_tests(runtime)
         (runtime / 'pythonw.exe').rename(runtime / 'TolmachEX.Desktop.exe')
         shutil.copy2(PORTABLE / 'TolmachEX.Desktop.exe.config', runtime)
         copy_sources(runtime / 'app')
