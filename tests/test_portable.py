@@ -27,6 +27,20 @@ def portable_root(tmp_path):
     return root
 
 
+def test_native_dialogs_use_the_portable_interface_language(tmp_path, modules):
+    from localization import language, translate
+
+    root = portable_root(tmp_path)
+    assert language(root) == 'en'
+    assert translate(root, 'brand.descriptor') == 'Book Translator'
+    modules.paths.write_json(root / 'config' / 'preferences.json', {'interfaceLanguage': 'ar'})
+    assert language(root) == 'ar'
+    assert translate(root, 'brand.descriptor') == 'مترجم الكتب'
+    assert '\u2068fixture:9b\u2069' in translate(root, 'desktop.start_failed', details='fixture:9b')
+    modules.paths.write_json(root / 'config' / 'preferences.json', {'interfaceLanguage': ['ar']})
+    assert language(root) == 'en'
+
+
 def test_loopback_credentials_and_port_independent_workspace(tmp_path, modules):
     root = portable_root(tmp_path)
 
@@ -48,11 +62,14 @@ def test_loopback_credentials_and_port_independent_workspace(tmp_path, modules):
                             timeout=3).status_code == 403
         base = app.origin + '/api/portable'
         prefs = requests.post(base + '/preferences', headers=headers, timeout=3, json={
-            'theme': 'dark', 'translationModel': 'example',
+            'theme': 'dark', 'translationModel': 'example', 'interfaceLanguage': 'ar',
             'translationApiKey': 'synthetic-secret',
             'translationApiBaseUrl': 'https://account:secret@invalid.test/v1',
         })
-        assert prefs.json() == {'theme': 'dark', 'translationModel': 'example'}
+        assert prefs.json() == {'theme': 'dark', 'translationModel': 'example', 'interfaceLanguage': 'ar'}
+        invalid = requests.post(base + '/preferences', headers=headers, timeout=3,
+                                json={'interfaceLanguage': '../en'})
+        assert invalid.json()['interfaceLanguage'] == 'ar'
         response = requests.post(base + '/session', headers=headers, timeout=3, json={
             'key': 'translationApiKey', 'value': 'synthetic-secret',
         })
@@ -71,7 +88,8 @@ def test_loopback_credentials_and_port_independent_workspace(tmp_path, modules):
         new_headers = {'X-Tolmach-Session': restarted.token}
         base = restarted.origin + '/api/portable'
         assert requests.get(base + '/preferences', headers=headers, timeout=3).status_code == 403
-        assert requests.get(base + '/preferences', headers=new_headers, timeout=3).json()['theme'] == 'dark'
+        prefs = requests.get(base + '/preferences', headers=new_headers, timeout=3).json()
+        assert prefs == {'theme': 'dark', 'translationModel': 'example', 'interfaceLanguage': 'ar'}
         assert requests.get(base + '/document', headers=new_headers, timeout=3).content == b'Example book'
         assert requests.post(base + '/session', headers=new_headers, timeout=3,
                              json={'key': 'translationApiKey'}).json() is None

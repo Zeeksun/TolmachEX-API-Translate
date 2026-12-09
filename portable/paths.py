@@ -34,7 +34,7 @@ def instance_lock(root):
         try:
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError as exc:
-            raise RuntimeError('TolmachEX уже работает в этой папке.') from exc
+            raise RuntimeError('desktop.already_running') from exc
         try:
             yield
         finally:
@@ -94,7 +94,7 @@ def import_legacy(source, root):
     """Snapshot an old checkout into an unused Portable directory."""
     source = source.resolve(strict=True)
     if source == root or not (source / 'translations.db').is_file():
-        raise ValueError('Выберите папку исходной версии, содержащую translations.db.')
+        raise ValueError('desktop.legacy_select_database')
     destinations = {
         'translations.db': 'data/translations.db',
         'cache.db': 'data/cache.db',
@@ -119,7 +119,7 @@ def import_legacy(source, root):
                     with closing(sqlite3.connect(target)) as backup:
                         db.backup(backup)
                         if backup.execute('PRAGMA quick_check').fetchone() != ('ok',):
-                            raise sqlite3.DatabaseError('Проверка копии SQLite не пройдена.')
+                            raise sqlite3.DatabaseError('desktop.database_check_failed')
                 files.append(target)
             else:
                 # Mirror regular user files. Linked external folders can be moved
@@ -138,7 +138,7 @@ def import_legacy(source, root):
                         shutil.copy2(item, copy)
                         files.append(copy)
         if any((root / file.relative_to(staged)).exists() for file in files):
-            raise FileExistsError('В Portable уже есть данные. Для импорта распакуйте ZIP в новую папку.')
+            raise FileExistsError('desktop.legacy_data_exists')
         committed = []
         try:
             for file in files:

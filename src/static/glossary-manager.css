@@ -20,8 +20,8 @@ body {
 .app-topbar { border-bottom: 1px solid var(--line); padding: 16px 0; margin-bottom: 20px; gap: 16px; }
 .brand, nav { letter-spacing: .09em; text-transform: uppercase; }
 .brand a { color: var(--ink); font-size: .95rem; font-weight: 700; }
-.brand span { margin-left: 15px; color: var(--muted); font-size: .8rem; }
-.brand-descriptor::before, .brand-version::before { content: '·'; margin-right: 15px; opacity: .5; }
+.brand span { margin-inline-start: 15px; color: var(--muted); font-size: .8rem; }
+.brand-descriptor::before, .brand-version::before { content: '·'; margin-inline-end: 15px; opacity: .5; }
 .brand .brand-version { color: var(--muted); font-size: .72rem; }
 .local-status { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: .72rem; font-weight: 500; letter-spacing: .09em; text-transform: uppercase; }
 .local-status .sep { color: #d1d5db; }
@@ -52,7 +52,7 @@ button:disabled { opacity: .48; cursor: default; }
 .theme-dark .theme-toggle::before { content: '\1F319'; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #library { list-style: none; padding: 0; margin: 14px 0 0; max-height: 68vh; overflow-y: auto; }
-#library button { display: block; width: 100%; text-align: left; margin-bottom: 6px; overflow-wrap: anywhere; }
+#library button { display: block; width: 100%; text-align: start; margin-bottom: 6px; overflow-wrap: anywhere; }
 #library button[aria-current=true] { border-color: var(--accent); background: var(--soft); }
 #library small { color: var(--muted); display: block; }
 .section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -60,7 +60,7 @@ button:disabled { opacity: .48; cursor: default; }
 #search { flex: 1 1 245px; min-width: 0; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
 table { width: 100%; min-width: 640px; border-collapse: collapse; table-layout: fixed; }
-th, td { padding: 6px 7px; text-align: left; vertical-align: top; }
+th, td { padding: 6px 7px; text-align: start; vertical-align: top; }
 th { background: var(--soft); }
 td { border-top: 1px solid var(--line); }
 td input:not([type=checkbox]), td select { width: 100%; min-width: 0; }

@@ -25,12 +25,12 @@ const visibleIssues = new Map();
 
 function node(tag, text) {
     const element = document.createElement(tag);
-    if (text !== undefined) element.textContent = text;
+    if (text !== undefined) i18n.write(element, text);
     return element;
 }
 
 function option(value, text = value) {
-    return new Option(text, value);
+    return i18n.option(value, text);
 }
 
 function scope(entry) {
@@ -42,8 +42,10 @@ function samePair(a, b) {
 }
 
 function pairLabel(entry) {
-    return (languages[entry.sourceLanguage] || entry.sourceLanguage) + ' → '
-        + (languages[entry.targetLanguage] || entry.targetLanguage);
+    return i18n.message('glossary.language_pair', {
+        source: i18n.ui(languages[entry.sourceLanguage] || entry.sourceLanguage),
+        target: i18n.ui(languages[entry.targetLanguage] || entry.targetLanguage),
+    });
 }
 
 function termsPayload(rows) {
@@ -56,12 +58,12 @@ async function api(action, body) {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
     }) : await fetch(base, {cache: 'no-store'});
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'The glossary request failed (' + response.status + ').');
+    if (!response.ok) throw new Error(data.error || i18n.t("glossary.the_glossary_request_failed", {status: response.status}));
     return data;
 }
 
 function message(text, error = false) {
-    $('status').textContent = text;
+    i18n.write($('status'), i18n.ui(text));
     $('status').classList.toggle('error', error);
 }
 
@@ -77,7 +79,7 @@ async function task(work, dialog) {
     try {
         await work();
     } catch (error) {
-        if (errorBox && dialog.open) errorBox.textContent = error.message;
+        if (errorBox && dialog.open) i18n.write(errorBox, i18n.ui(error.message));
         else message(error.message, true);
     } finally {
         for (const control of controls) control.disabled = false;
@@ -87,7 +89,7 @@ async function task(work, dialog) {
 }
 
 function canLeave() {
-    return !dirty || confirm('Discard all unsaved changes in this glossary?');
+    return !dirty || confirm(i18n.t("glossary.discard_all_unsaved_changes_in_this"));
 }
 
 function renderLibrary() {
@@ -98,7 +100,7 @@ function renderLibrary() {
         if (active) button.setAttribute('aria-current', 'true');
         const updated = entry.updated_at ? new Date(entry.updated_at.replace(' ', 'T') + 'Z') : null;
         const date = updated && !Number.isNaN(updated.getTime()) ? ' · ' + updated.toLocaleString() : '';
-        button.append(node('strong', entry.name), node('small', pairLabel(entry) + ' · ' + entry.terms + ' terms' + date));
+        button.append(node('strong', entry.name), node('small', i18n.message("glossary.terms", {value1: pairLabel(entry), terms: entry.terms, date})));
         button.onclick = () => {
             if (!active && canLeave()) task(async () => loadDraft(await api('open', scope(entry))));
         };
@@ -106,7 +108,7 @@ function renderLibrary() {
         item.append(button);
         return item;
     });
-    if (!items.length) items.push(node('li', 'No shared glossaries yet.'));
+    if (!items.length) items.push(node('li', i18n.message("glossary.no_shared_glossaries_yet")));
     $('library').replaceChildren(...items);
 }
 
@@ -137,7 +139,7 @@ function loadDraft(entry, reset = true) {
     $('welcome').hidden = Boolean(entry);
     if (entry) {
         $('glossary-title').textContent = entry.name;
-        $('glossary-pair').textContent = pairLabel(entry);
+        i18n.write($('glossary-pair'), pairLabel(entry));
         if (reset) resetFilters();
         renderTerms();
     }
@@ -167,10 +169,9 @@ function matchingIssues() {
 
 function updateIndicators(matches) {
     for (const [row, indicator] of visibleIssues) {
-        indicator.textContent = [row.issue, matches.get(row)].filter(Boolean).join(' · ');
+        i18n.write(indicator, i18n.join(i18n.ui(row.issue), row.issue && matches.has(row) ? ' · ' : '', i18n.ui(matches.get(row))));
     }
-    $('counts').textContent = draft.length + ' terms · ' + selected.size + ' selected · ' + matches.size
-        + ' matching · ' + draft.filter(row => row.issue).length + ' invalid';
+    i18n.write($('counts'), i18n.message("glossary.terms_selected_matching_invalid", {length: draft.length, size: selected.size, value3: matches.size, value4: draft.filter(row => row.issue).length}));
     const onPage = visible.filter(row => selected.has(row)).length;
     $('select-page').checked = visible.length > 0 && onPage === visible.length;
     $('select-page').indeterminate = onPage > 0 && onPage < visible.length;
@@ -178,7 +179,7 @@ function updateIndicators(matches) {
     $('remove-selected').disabled = !selected.size;
     $('save').disabled = !dirty;
     $('discard').disabled = !dirty;
-    $('draft-status').textContent = dirty ? 'Unsaved changes' : '';
+    i18n.write($('draft-status'), dirty ? i18n.message("home.unsaved_changes") : '');
 }
 
 function scheduleAnalysis(row) {
@@ -212,7 +213,7 @@ function termRow(row) {
     const tr = node('tr');
     const checkbox = node('input');
     checkbox.type = 'checkbox';
-    checkbox.setAttribute('aria-label', 'Select term' + (row.source ? ' ' + row.source : ''));
+    i18n.write(checkbox, i18n.message("glossary.select_term", {value1: row.source ? ' ' + row.source : ''}), "aria-label");
     checkbox.checked = selected.has(row);
     checkbox.onchange = () => {
         if (checkbox.checked) selected.add(row);
@@ -227,11 +228,13 @@ function termRow(row) {
         const cell = node('td');
         const control = node(field === 'mode' ? 'select' : 'input');
         if (field === 'mode') {
-            if (!modes.includes(row.mode)) control.append(option(row.mode, row.mode || 'Invalid mode'));
+            if (!modes.includes(row.mode)) control.append(option(row.mode, row.mode || i18n.message("glossary.invalid_mode")));
             control.append(...modes.map(mode => option(mode)));
         }
         control.value = row[field];
-        control.setAttribute('aria-label', labels[index] + (row.source ? ' for ' + row.source : ''));
+        if (field !== 'mode') control.dir = 'auto';
+        const label = i18n.ui(labels[index]);
+        i18n.write(control, row.source ? i18n.message('glossary.field_for_term', {label, source: row.source}) : label, 'aria-label');
         control.oninput = () => {
             row[field] = control.value;
             scheduleAnalysis(row);
@@ -246,9 +249,9 @@ function termRow(row) {
         }
         tr.append(cell);
     });
-    const remove = node('button', 'Delete');
+    const remove = node('button', i18n.message("home.delete"));
     remove.type = 'button';
-    remove.setAttribute('aria-label', 'Delete term' + (row.source ? ' ' + row.source : ''));
+    i18n.write(remove, i18n.message("glossary.delete_term", {value1: row.source ? ' ' + row.source : ''}), "aria-label");
     remove.onclick = () => removeTerms(new Set([row]));
     const actions = node('td');
     actions.append(remove);
@@ -274,7 +277,7 @@ function renderTerms() {
     visibleIssues.clear();
     const rows = visible.map(termRow);
     if (!rows.length) {
-        const cell = node('td', draft.length ? 'No terms match these filters.' : 'No terms in this glossary.');
+        const cell = node('td', draft.length ? i18n.message("glossary.no_terms_match_these_filters") : i18n.message("glossary.no_terms_in_this_glossary"));
         cell.colSpan = 6;
         rows.push(node('tr'));
         rows[0].append(cell);
@@ -298,11 +301,11 @@ function removeTerms(rows) {
 
 function openNameDialog(action) {
     if (action === 'create' ? !canLeave() : dirty) {
-        if (action !== 'create') message('Save or discard your draft before renaming or copying this glossary.', true);
+        if (action !== 'create') message(i18n.message("glossary.save_or_discard_your_draft_before"), true);
         return;
     }
     nameAction = action;
-    $('name-title').textContent = {create: 'New glossary', rename: 'Rename glossary', copy: 'Copy glossary'}[action];
+    i18n.write($('name-title'), i18n.ui({create: 'New glossary', rename: 'Rename glossary', copy: 'Copy glossary'}[action]));
     $('language-fields').hidden = action !== 'create';
     $('name').value = action === 'rename' ? current.name : '';
     $('name-dialog').querySelector('.dialog-error').textContent = '';
@@ -312,16 +315,18 @@ function openNameDialog(action) {
 }
 
 function describeVariant(row) {
-    const origin = row.origin || (row.line ? 'Line ' + row.line : 'Current glossary');
-    const description = row.raw ?? [row.source || '(empty source)', row.target || '(empty translation)',
-        row.mode || '(empty mode)', row.note].filter(Boolean).join(' · ');
-    return origin + ' — ' + description + (row.issue ? ' · ' + row.issue : '');
+    const origin = row.origin || (row.line ? i18n.message('glossary.import_line', {line: row.line}) : i18n.ui('Current glossary'));
+    const description = row.raw ?? i18n.join(
+        row.source || i18n.ui('(empty source)'), ' · ', row.target || i18n.ui('(empty translation)'),
+        ' · ', row.mode || i18n.ui('(empty mode)'), row.note ? ' · ' + row.note : '',
+    );
+    return i18n.join(origin, ' — ', description, row.issue ? ' · ' : '', i18n.ui(row.issue));
 }
 
 async function openPreview(title, incoming) {
     if (!incoming.length) {
         if ($('merge-dialog').open) $('merge-dialog').close();
-        message('The selected source contains no terms.');
+        message(i18n.message("glossary.the_selected_source_contains_no_terms"));
         return;
     }
     const analyzed = await api('analyze', {entries: termsPayload(draft)});
@@ -334,7 +339,7 @@ async function openPreview(title, incoming) {
     });
     const conflicts = groups.filter(group => group.variants.length > 1);
     preview = {groups, conflicts, invalid, page: 0};
-    $('preview-title').textContent = title;
+    i18n.write($('preview-title'), i18n.ui(title));
     $('strategy').value = 'manual';
     $('preview-filter').value = '';
     $('skip-label').hidden = !invalid.length;
@@ -347,9 +352,7 @@ async function openPreview(title, incoming) {
 function updatePreviewSummary() {
     const manual = $('strategy').value === 'manual';
     const unresolved = manual ? preview.conflicts.filter(group => group.choice === null).length : 0;
-    $('preview-counts').textContent = preview.groups.reduce((count, group) => count + group.additions.length, 0)
-        + ' valid incoming entries · ' + preview.conflicts.length + ' matching terms · ' + preview.invalid.length
-        + ' invalid entries' + (unresolved ? ' · ' + unresolved + ' choices remaining' : '');
+    i18n.write($('preview-counts'), i18n.message("glossary.valid_incoming_entries_matching_terms_invalid", {value1: preview.groups.reduce((count, group) => count + group.additions.length, 0), length: preview.conflicts.length, value3: preview.invalid.length, value4: unresolved ? i18n.message("glossary.choices_remaining", {unresolved}) : ''}));
     $('apply-preview').disabled = !preview.groups.length || unresolved > 0
         || (preview.invalid.length > 0 && !$('skip-invalid').checked);
 }
@@ -373,8 +376,8 @@ function renderPreview() {
         } else {
             const group = node('fieldset');
             const different = entry.variants.some(row => row.target !== entry.variants[0].target);
-            group.append(node('legend', entry.additions[0].source + ' — '
-                + (different ? 'conflicting translations' : 'duplicate source')));
+            group.append(node('legend', i18n.join(entry.additions[0].source, ' — ',
+                i18n.ui(different ? 'Conflicting translations' : 'Duplicate source'))));
             entry.variants.forEach((row, choice) => {
                 const label = node('label');
                 const radio = node('input');
@@ -386,7 +389,7 @@ function renderPreview() {
                     entry.choice = choice;
                     updatePreviewSummary();
                 };
-                label.append(radio, ' ' + describeVariant(row));
+                label.append(radio, ' ', node('span', describeVariant(row)));
                 group.append(label);
             });
             item.append(group);
@@ -434,13 +437,14 @@ function applyPreview() {
     $('preview-dialog').close();
     resetFilters();
     renderTerms();
-    message('Preview applied. Save changes to update the shared glossary.');
+    message(i18n.message("glossary.preview_applied_save_changes_to_update"));
 }
 
 function describeTheme() {
     const dark = document.documentElement.classList.contains('theme-dark');
-    $('theme').title = dark ? 'Switch to light mode' : 'Switch to dark mode';
-    $('theme').setAttribute('aria-label', $('theme').title);
+    const description = i18n.message(dark ? 'home.switch_to_light_mode' : 'home.switch_to_dark_mode');
+    i18n.write($('theme'), description, 'title');
+    i18n.write($('theme'), description, 'aria-label');
 }
 
 $('theme').onclick = () => {
@@ -486,19 +490,19 @@ $('reload').onclick = () => {
 $('save').onclick = () => task(async () => {
     loadDraft(await api('save', {...scope(current), revision: current.revision, entries: termsPayload(draft)}), false);
     await refreshLibrary();
-    message('Shared glossary saved.');
+    message(i18n.message("glossary.shared_glossary_saved"));
 });
 $('discard').onclick = () => {
     if (canLeave()) loadDraft(current, false);
 };
 $('delete').onclick = () => {
-    const detail = dirty ? ' Its unsaved edits will also be discarded.' : '';
-    if (!confirm('Delete “' + current.name + '” and all its saved terms?' + detail)) return;
+    const detail = dirty ? i18n.message('glossary.delete_unsaved') : '';
+    if (!confirm(i18n.t("glossary.delete_and_all_its_saved_terms", {name: current.name, detail}))) return;
     task(async () => {
         await api('delete', {...scope(current), revision: current.revision});
         loadDraft(null);
         await refreshLibrary();
-        message('Shared glossary deleted.');
+        message(i18n.message("glossary.shared_glossary_deleted"));
     });
 };
 $('add').onclick = () => {
@@ -509,7 +513,7 @@ $('add').onclick = () => {
     $('terms').querySelector('input:not([type=checkbox])')?.focus();
 };
 $('remove-selected').onclick = () => {
-    if (confirm('Delete ' + selected.size + ' selected terms from the draft?')) removeTerms(selected);
+    if (confirm(i18n.t("glossary.delete_selected_terms_from_the_draft", {size: selected.size}))) removeTerms(selected);
 };
 $('select-page').onchange = () => {
     for (const row of visible) {
@@ -530,12 +534,12 @@ $('file').onchange = () => {
     if (!file) return;
     task(async () => {
         const format = file.name.split('.').at(-1).toLowerCase();
-        if (!['txt', 'tsv', 'csv'].includes(format)) throw new Error('Choose a TXT, TSV, or CSV file.');
+        if (!['txt', 'tsv', 'csv'].includes(format)) throw new Error(i18n.t("glossary.choose_a_txt_tsv_or_csv"));
         let content;
         try {
             content = new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer());
         } catch (error) {
-            throw new Error('Could not read the file. Save it as UTF-8 and try again.');
+            throw new Error(i18n.t("glossary.could_not_read_the_file_save"));
         }
         const data = await api('import', {content, format});
         await openPreview('Import preview', data.entries);
@@ -550,13 +554,13 @@ $('export').onclick = () => task(async () => {
     link.download = current.name + '.' + format;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    message('Saved glossary exported.');
+    message(i18n.message("glossary.saved_glossary_exported"));
 });
 $('merge').onclick = () => task(async () => {
     await refreshLibrary();
     const candidates = library.filter(entry => samePair(entry, current) && entry.name !== current.name);
     if (!candidates.length) {
-        message('There are no other shared glossaries for this language pair.');
+        message(i18n.message("glossary.there_are_no_other_shared_glossaries"));
         return;
     }
     const options = candidates.map(entry => {
@@ -564,10 +568,11 @@ $('merge').onclick = () => task(async () => {
         const checkbox = node('input');
         checkbox.type = 'checkbox';
         checkbox.value = entry.name;
-        label.append(checkbox, ' ' + entry.name + ' · ' + entry.terms + ' terms');
+        label.append(checkbox, ' ', node('bdi', entry.name), ' · ',
+            node('span', i18n.message('home.archive_glossary_terms', {count: entry.terms})));
         return label;
     });
-    $('merge-sources').replaceChildren(node('legend', 'Source glossaries'), ...options);
+    $('merge-sources').replaceChildren(node('legend', i18n.message("glossary.source_glossaries")), ...options);
     $('merge-dialog').querySelector('.dialog-error').textContent = '';
     $('merge-dialog').showModal();
 });

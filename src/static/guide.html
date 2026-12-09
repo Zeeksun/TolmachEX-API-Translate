@@ -2,9 +2,11 @@
 <html lang="en">
 <head>
     <script src="/portable.js"></script>
+    <script src="/i18n.js"></script>
+    <link rel="stylesheet" href="/i18n.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Guide — TolmachEX</title>
+    <title data-i18n="guide.guide_tolmachex">Guide — TolmachEX</title>
     <link rel="icon" href="/static/assets/tolmachex.ico" type="image/x-icon">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -32,7 +34,7 @@
 
         .app-topbar { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 0; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
         .brand { display: flex; align-items: baseline; gap: 15px; letter-spacing: .09em; text-transform: uppercase; }
-        .brand-descriptor::before, .brand-version::before { content: '·'; margin-right: 15px; opacity: .5; }
+        .brand-descriptor::before, .brand-version::before { content: '·'; margin-inline-end: 15px; opacity: .5; }
         .brand-name { color: var(--ink); font-size: .95rem; font-weight: 700; text-decoration: none; }
         a.brand-name:hover { color: var(--accent); }
         .brand-descriptor { color: var(--ink); opacity: .65; font-size: .8rem; font-weight: 500; }
@@ -64,7 +66,7 @@
         .steps li { position: relative; padding: 14px 0 14px 40px; border-bottom: 1px solid var(--line-soft); }
         .steps li:last-child { border-bottom: none; padding-bottom: 0; }
         .steps li::before {
-            position: absolute; top: 12px; left: 0;
+            position: absolute; top: 12px; inset-inline-start: 0;
             width: 24px; height: 24px; border-radius: 50%;
             background: var(--line-soft); color: var(--ink);
             font-size: .78rem; font-weight: 700; line-height: 24px; text-align: center;
@@ -98,7 +100,7 @@
         .mode-row:last-child { border-bottom: none; }
         .mode-row code { align-self: start; justify-self: start; font-weight: 700; }
         .mode-row p { color: var(--muted); font-size: .82rem; line-height: 1.55; }
-        .note { margin-top: 16px; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--line-soft); color: var(--muted); font-size: .8rem; line-height: 1.55; }
+        .note { margin-top: 16px; padding: 12px 14px; border-inline-start: 3px solid var(--accent); background: var(--line-soft); color: var(--muted); font-size: .8rem; line-height: 1.55; }
         .legal-card { margin-top:22px; scroll-margin-top:20px; }
         .legal-card h2 { margin-top:5px; font-size:1.15rem; }
         .legal-card h3 { margin-top:22px; font-size:.9rem; }
@@ -142,243 +144,243 @@
     <div class="container">
         <header class="app-topbar">
             <div class="brand"><a class="brand-name" href="/"></a><span class="brand-descriptor"></span></div>
-            <nav class="local-status" aria-label="Primary navigation">
-                <a class="repo-link" href="/">Home</a>
-                <span class="sep">•</span><span class="current-nav" aria-current="page">Guide</span>
-                <span class="sep">•</span><a class="repo-link" href="/settings.html">Settings</a>
-                <span class="sep">•</span><a class="repo-link" href="/glossary-manager.html">Glossary Manager</a>
-                <span class="sep">•</span><a class="repo-link" href="/logs.html" title="Live log">Log</a>
-                <span class="sep">•</span><button type="button" class="theme-toggle" id="themeToggle" title="Switch theme" aria-label="Switch theme"></button>
+            <nav class="local-status" aria-label="Primary navigation" data-i18n-aria-label="nav.primary">
+                <a class="repo-link" href="/" data-i18n="nav.home">Home</a>
+                <span class="sep">•</span><span class="current-nav" aria-current="page" data-i18n="nav.guide">Guide</span>
+                <span class="sep">•</span><a class="repo-link" href="/settings.html" data-i18n="nav.settings">Settings</a>
+                <span class="sep">•</span><a class="repo-link" href="/glossary-manager.html" data-i18n="nav.glossary_manager">Glossary Manager</a>
+                <span class="sep">•</span><a class="repo-link" href="/logs.html" title="Live log" data-i18n-title="nav.live_log" data-i18n="nav.log">Log</a>
+                <span class="sep">•</span><button type="button" class="theme-toggle" id="themeToggle" title="Switch theme" aria-label="Switch theme" data-i18n-title="nav.theme" data-i18n-aria-label="nav.theme"></button>
             </nav>
         </header>
 
         <main>
             <div class="page-head">
-                <div class="eyebrow">Guide</div>
-                <h1>Translate a book from upload to export</h1>
-                <p>Follow the workflow on the left. Use the reference on the right when a glossary, review, or Quality Check result needs a decision.</p>
+                <div class="eyebrow" data-i18n="nav.guide">Guide</div>
+                <h1 data-i18n="guide.translate_a_book_from_upload_to">Translate a book from upload to export</h1>
+                <p data-i18n="guide.follow_the_workflow_on_the_left">Follow the workflow on the left. Use the reference on the right when a glossary, review, or Quality Check result needs a decision.</p>
             </div>
 
             <div class="guide-columns">
                 <div class="guide-stack">
                     <section class="card">
-                        <div class="section-title">Step by step Workflow</div>
+                        <div class="section-title" data-i18n="guide.step_by_step_workflow">Step by step Workflow</div>
                         <ol class="steps">
                             <li>
-                                <div class="step-title">Configure models in <a href="/settings.html">Settings</a></div>
-                                <p>Choose Local Ollama or Custom API independently for Glossary Preparation and Translation. Custom API glossary preparation and translation work without Ollama. Refinement, Verifier, and Judge use local Ollama models. Use Skip refinement to finish a Custom API draft without a local model. Use TranslateGemma only for Translation. Verifier should differ from Refinement; Judge should differ from Translation. Example model configuration: Glossary preparation <code>gemma4:31b-cloud</code> (32.7B), Translation <code>translategemma:27b</code> (27.4B), Refinement <code>gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code>mistral-large-4:cloud</code>.</p>
+                                <div class="step-title" data-i18n-rich="guide.configure_models_in_settings">Configure models in <a href="/settings.html" data-i18n-slot="1">Settings</a></div>
+                                <p data-i18n-rich="guide.choose_local_ollama_or_custom_api">Choose Local Ollama or Custom API independently for Glossary Preparation and Translation. Custom API glossary preparation and translation work without Ollama. Refinement, Verifier, and Judge use local Ollama models. Use Skip refinement to finish a Custom API draft without a local model. Use TranslateGemma only for Translation. Verifier should differ from Refinement; Judge should differ from Translation. Example model configuration: Glossary preparation <code data-i18n-slot="1">gemma4:31b-cloud</code> (32.7B), Translation <code data-i18n-slot="2">translategemma:27b</code> (27.4B), Refinement <code data-i18n-slot="3">gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code data-i18n-slot="4">mistral-large-4:cloud</code>.</p>
                             </li>
                             <li>
-                                <div class="step-title">Upload the source — <code>→ 1 UPLOAD</code></div>
-                                <p>Select or drop a <code>.txt</code>, <code>.epub</code>, <code>.pdf</code>, or <code>.docx</code> file. A PDF is read as text — lines are rejoined into paragraphs, and chapter bookmarks or clear chapter headings become chapter breaks when they can be trusted. A scanned PDF with no text layer is refused. A DOCX keeps Heading&nbsp;1 sections as chapters when present. Choose source language, target language, and genre. The Original text panel shows a preview; Tolmach processes the full uploaded file.</p>
+                                <div class="step-title" data-i18n-rich="guide.upload_the_source">Upload the source — <code data-i18n-slot="1">→ 1 UPLOAD</code></div>
+                                <p data-i18n-rich="guide.select_or_drop_a_or_file">Select or drop a <code data-i18n-slot="1">.txt</code>, <code data-i18n-slot="2">.epub</code>, <code data-i18n-slot="3">.pdf</code>, or <code data-i18n-slot="4">.docx</code> file. A PDF is read as text — lines are rejoined into paragraphs, and chapter bookmarks or clear chapter headings become chapter breaks when they can be trusted. A scanned PDF with no text layer is refused. A DOCX keeps Heading&nbsp;1 sections as chapters when present. Choose source language, target language, and genre. The Original text panel shows a preview; Tolmach processes the full uploaded file.</p>
                             </li>
                             <li>
-                                <div class="step-title">Prepare, sync, and review the glossary</div>
-                                <p>Open <strong>Glossary</strong> and press <strong>→ PREPARE</strong>. Tolmach scans the whole source, groups recurring names and terms, and proposes target renderings. Existing glossary text is not overwritten.</p>
-                                <p>A full novel takes a while, so the Progress rail reports the stage: extracting names, resolving which source forms name one entity, proposing renderings, then checking for conflicts. The Pause button beside the bar works here as it does on Start and Continue.</p>
-                                <p>Review every line before Start. Delete noise, correct wrong renderings, and add missing terms. The editable draft is saved for this document and language pair, so it does not leak into another book.</p>
-                                <p>For a series, choose a <strong>Shared Glossary</strong> before Prepare. After Prepare finishes, press <strong>Sync with Shared Glossary</strong> to apply canonical terms and review new entries. Use <strong>Update Shared Glossary</strong> to explicitly approve book entries for the shared list. <strong>Start</strong> does not update it automatically.</p>
+                                <div class="step-title" data-i18n="guide.prepare_sync_and_review_the_glossary">Prepare, sync, and review the glossary</div>
+                                <p data-i18n-rich="guide.open_glossary_and_press_prepare_tolmach">Open <strong data-i18n-slot="1">Glossary</strong> and press <strong data-i18n-slot="2">→ PREPARE</strong>. Tolmach scans the whole source, groups recurring names and terms, and proposes target renderings. Existing glossary text is not overwritten.</p>
+                                <p data-i18n="guide.a_full_novel_takes_a_while">A full novel takes a while, so the Progress rail reports the stage: extracting names, resolving which source forms name one entity, proposing renderings, then checking for conflicts. The Pause button beside the bar works here as it does on Start and Continue.</p>
+                                <p data-i18n="guide.review_every_line_before_start_delete">Review every line before Start. Delete noise, correct wrong renderings, and add missing terms. The editable draft is saved for this document and language pair, so it does not leak into another book.</p>
+                                <p data-i18n-rich="guide.for_a_series_choose_a_shared">For a series, choose a <strong data-i18n-slot="1">Shared Glossary</strong> before Prepare. After Prepare finishes, press <strong data-i18n-slot="2">Sync with Shared Glossary</strong> to apply canonical terms and review new entries. Use <strong data-i18n-slot="3">Update Shared Glossary</strong> to explicitly approve book entries for the shared list. <strong data-i18n-slot="4">Start</strong> does not update it automatically.</p>
                             </li>
                             <li>
-                                <div class="step-title">Verify glossary renderings — optional</div>
-                                <p>Configure Glossary API in Settings, then press <strong>Verify automatically</strong>. The selected provider checks the glossary with web search. Review the proposed changes and choose <strong>Apply verified glossary</strong> or <strong>Keep original</strong>. Nothing is applied silently.</p>
+                                <div class="step-title" data-i18n="guide.verify_glossary_renderings_optional">Verify glossary renderings — optional</div>
+                                <p data-i18n-rich="guide.configure_glossary_api_in_settings_then">Configure Glossary API in Settings, then press <strong data-i18n-slot="1">Verify automatically</strong>. The selected provider checks the glossary with web search. Review the proposed changes and choose <strong data-i18n-slot="2">Apply verified glossary</strong> or <strong data-i18n-slot="3">Keep original</strong>. Nothing is applied silently.</p>
                             </li>
                             <li>
-                                <div class="step-title">Create the draft — <code>→ 2 START</code></div>
-                                <p>Start translates the book in chunks and streams completed batches into the Translation panel. Glossary terms submitted with Start become the terminology contract for this job.</p>
+                                <div class="step-title" data-i18n-rich="guide.create_the_draft">Create the draft — <code data-i18n-slot="1">→ 2 START</code></div>
+                                <p data-i18n="guide.start_translates_the_book_in_chunks">Start translates the book in chunks and streams completed batches into the Translation panel. Glossary terms submitted with Start become the terminology contract for this job.</p>
                             </li>
                             <li>
-                                <div class="step-title">Pause or resume at any time</div>
-                                <p>A <strong>Pause</strong> button sits beside the progress bar while Prepare, Start, or Continue is running. It suspends the job at the next chunk or batch boundary rather than stopping it, which frees the GPU while you decide, and pressing it again carries on from that boundary. Nothing is written to disk while a job is paused, so quitting the app at that point loses only the chunk that had not been saved yet. The button works even with Ollama stopped, because it is controlling a worker that is already running.</p>
-                                <div class="note">Pausing is not a save point. Use <strong>Resume</strong> in the Archive to continue a job after an interrupt, a server restart, or a machine that went to sleep.</div>
+                                <div class="step-title" data-i18n="guide.pause_or_resume_at_any_time">Pause or resume at any time</div>
+                                <p data-i18n-rich="guide.a_pause_button_sits_beside_the">A <strong data-i18n-slot="1">Pause</strong> button sits beside the progress bar while Prepare, Start, or Continue is running. It suspends the job at the next chunk or batch boundary rather than stopping it, which frees the GPU while you decide, and pressing it again carries on from that boundary. Nothing is written to disk while a job is paused, so quitting the app at that point loses only the chunk that had not been saved yet. The button works even with Ollama stopped, because it is controlling a worker that is already running.</p>
+                                <div class="note" data-i18n-rich="guide.pausing_is_not_a_save_point">Pausing is not a save point. Use <strong data-i18n-slot="1">Resume</strong> in the Archive to continue a job after an interrupt, a server restart, or a machine that went to sleep.</div>
                             </li>
                             <li>
-                                <div class="step-title">Optionally refine the draft — <code>→ 3 CONTINUE</code></div>
-                                <p>Refinement proposes located edits instead of rewriting whole chunks. Verifier compares each patch with the draft against the source; only accepted edits enter the final text. Current job shows found, applied, vetoed, and failed review counts. <a href="/logs.html" target="tolmach-log">Log</a> shows the same process per chunk.</p>
-                                <div class="note"><strong>Refinement mode</strong> in Settings changes what Continue does. <em>Suggest only</em> runs Refinement but writes nothing into the text: every proposed fix waits in Review for you to apply, and Verifier is not used. <em>Skip refinement</em> calls no model and keeps the draft as the final text. In Review, <strong>Restore draft</strong> puts a chunk's draft back into Final.</div>
-                                <div class="note">A chunk left in the source language is the one fault this pass is built to catch: it is reported as <code>untranslated</code> and patched at any severity, because whether a passage is translated is not a matter of degree. Edits are also refused when they would carry the source text back into the page, write in the source language, put a source word back as a glossary rendering, delete most of the span they replace, or print the passage that follows them a second time — in which case the draft is kept exactly as it was, and the count of edits that were not applied is shown under Refinement. That count also includes an error reported about text that is not in the draft at all, which is the commonest way a review produces nothing usable; the log names the reason for each. A name the glossary agreed to keep in the source language — <code>Rom =&gt; Rom</code>, or any English name left as it is in a French page — is a rendering and is never refused as the source word put back.</div>
+                                <div class="step-title" data-i18n-rich="guide.optionally_refine_the_draft">Optionally refine the draft — <code data-i18n-slot="1">→ 3 CONTINUE</code></div>
+                                <p data-i18n-rich="guide.refinement_proposes_located_edits_instead_of">Refinement proposes located edits instead of rewriting whole chunks. Verifier compares each patch with the draft against the source; only accepted edits enter the final text. Current job shows found, applied, vetoed, and failed review counts. <a href="/logs.html" target="tolmach-log" data-i18n-slot="1">Log</a> shows the same process per chunk.</p>
+                                <div class="note" data-i18n-rich="guide.refinement_mode_in_settings_changes_what"><strong data-i18n-slot="1">Refinement mode</strong> in Settings changes what Continue does. <em data-i18n-slot="2">Suggest only</em> runs Refinement but writes nothing into the text: every proposed fix waits in Review for you to apply, and Verifier is not used. <em data-i18n-slot="3">Skip refinement</em> calls no model and keeps the draft as the final text. In Review, <strong data-i18n-slot="4">Restore draft</strong> puts a chunk's draft back into Final.</div>
+                                <div class="note" data-i18n-rich="guide.a_chunk_left_in_the_source">A chunk left in the source language is the one fault this pass is built to catch: it is reported as <code data-i18n-slot="1">untranslated</code> and patched at any severity, because whether a passage is translated is not a matter of degree. Edits are also refused when they would carry the source text back into the page, write in the source language, put a source word back as a glossary rendering, delete most of the span they replace, or print the passage that follows them a second time — in which case the draft is kept exactly as it was, and the count of edits that were not applied is shown under Refinement. That count also includes an error reported about text that is not in the draft at all, which is the commonest way a review produces nothing usable; the log names the reason for each. A name the glossary agreed to keep in the source language — <code data-i18n-slot="2">Rom =&gt; Rom</code>, or any English name left as it is in a French page — is a rendering and is never refused as the source word put back.</div>
                             </li>
                             <li>
-                                <div class="step-title">Review the final text</div>
-                                <p>In Review desk, start with <strong>Needs review</strong>. Compare Source, Draft, and editable Final. Apply fixes manually, or press <strong>Review chunk automatically</strong> to let the configured cloud provider choose apply or keep and save that chunk. <strong>Review all automatically</strong> makes one provider pass over every open chunk with applicable fixes. You can also generate two or three alternatives and explicitly choose one.</p>
+                                <div class="step-title" data-i18n="guide.review_the_final_text">Review the final text</div>
+                                <p data-i18n-rich="guide.in_review_desk_start_with_needs">In Review desk, start with <strong data-i18n-slot="1">Needs review</strong>. Compare Source, Draft, and editable Final. Apply fixes manually, or press <strong data-i18n-slot="2">Review chunk automatically</strong> to let the configured cloud provider choose apply or keep and save that chunk. <strong data-i18n-slot="3">Review all automatically</strong> makes one provider pass over every open chunk with applicable fixes. You can also generate two or three alternatives and explicitly choose one.</p>
                             </li>
                             <li>
-                                <div class="step-title">Run checks, then export</div>
-                                <p>Quality Check tests run only when you press their arrow. Resolve blocking findings, save any manual edits, then use Copy, TXT, PDF, or EPUB. Recent translations remain in the local Archive and can be opened, continued, retried, downloaded, or deleted.</p>
+                                <div class="step-title" data-i18n="guide.run_checks_then_export">Run checks, then export</div>
+                                <p data-i18n="guide.quality_check_tests_run_only_when">Quality Check tests run only when you press their arrow. Resolve blocking findings, save any manual edits, then use Copy, TXT, PDF, or EPUB. Recent translations remain in the local Archive and can be opened, continued, retried, downloaded, or deleted.</p>
                             </li>
                         </ol>
                     </section>
 
                     <section class="card">
-                        <div class="section-title">Glossary</div>
-                        <h2>Format and enforcement</h2>
-                        <p>Use one entry per line: <code>source =&gt; target | mode</code>. Tab-separated <code>source[TAB]target[TAB]mode</code> rows are also accepted. The default mode is <code>inflectable</code>. An entry may end with an optional <code>{note}</code>: <code>Rom =&gt; Rom | inflectable {c'est un garçon de huit ans}</code>.</p>
-                        <div class="note">A note is free text in braces at the end of the line, for what you know that the book does not state outright — a name's gender, an ambiguity in the original. The Translation and Refinement models are told to follow it. Nothing can check it: only <code>exact</code> is enforced by a test. Write it in the target language, because that is the text it has to shape. <strong>Copy frontier prompt</strong> adds a second task that asks a frontier model to identify the book from its title and author, research the lore, and propose a note only where it is certain. The automatic <strong>Verify automatically</strong> path does not: it is given the glossary without your notes and can never write one.</div>
+                        <div class="section-title" data-i18n="home.glossary_2">Glossary</div>
+                        <h2 data-i18n="guide.format_and_enforcement">Format and enforcement</h2>
+                        <p data-i18n-rich="guide.use_one_entry_per_line_tab">Use one entry per line: <code data-i18n-slot="1">source =&gt; target | mode</code>. Tab-separated <code data-i18n-slot="2">source[TAB]target[TAB]mode</code> rows are also accepted. The default mode is <code data-i18n-slot="3">inflectable</code>. An entry may end with an optional <code data-i18n-slot="4">{note}</code>: <code data-i18n-slot="5">Rom =&gt; Rom | inflectable {c'est un garçon de huit ans}</code>.</p>
+                        <div class="note" data-i18n-rich="guide.a_note_is_free_text_in">A note is free text in braces at the end of the line, for what you know that the book does not state outright — a name's gender, an ambiguity in the original. The Translation and Refinement models are told to follow it. Nothing can check it: only <code data-i18n-slot="1">exact</code> is enforced by a test. Write it in the target language, because that is the text it has to shape. <strong data-i18n-slot="2">Copy frontier prompt</strong> adds a second task that asks a frontier model to identify the book from its title and author, research the lore, and propose a note only where it is certain. The automatic <strong data-i18n-slot="3">Verify automatically</strong> path does not: it is given the glossary without your notes and can never write one.</div>
                         <div class="mode-list">
                             <div class="mode-row">
                                 <code>exact</code>
-                                <p>Use the target text letter for letter. Best for fixed labels. Terminology delta checks these entries deterministically.</p>
+                                <p data-i18n="guide.use_the_target_text_letter_for">Use the target text letter for letter. Best for fixed labels. Terminology delta checks these entries deterministically.</p>
                             </div>
                             <div class="mode-row">
                                 <code>inflectable</code>
-                                <p>Keep the agreed rendering but allow grammatical endings. This is the normal mode for names.</p>
+                                <p data-i18n="guide.keep_the_agreed_rendering_but_allow">Keep the agreed rendering but allow grammatical endings. This is the normal mode for names.</p>
                             </div>
                             <div class="mode-row">
                                 <code>preferred</code>
-                                <p>Use the rendering where it fits; the model may choose another form when context requires it.</p>
+                                <p data-i18n="guide.use_the_rendering_where_it_fits">Use the rendering where it fits; the model may choose another form when context requires it.</p>
                             </div>
                         </div>
-                        <div class="note">Automatic frontier verification sends the glossary and language pair to the selected API provider. External requests may incur charges under that provider's pricing. API keys stay in the current browser or Portable app session; a server environment key can be used instead. See <a href="#about-legal-information">About &amp; Legal Information</a>.</div>
+                        <div class="note" data-i18n-rich="guide.automatic_frontier_verification_sends_the_glossary">Automatic frontier verification sends the glossary and language pair to the selected API provider. External requests may incur charges under that provider's pricing. API keys stay in the current browser or Portable app session; a server environment key can be used instead. See <a href="#about-legal-information" data-i18n-slot="1">About &amp; Legal Information</a>.</div>
                     </section>
 
                     <section class="card">
-                        <div class="section-title">Review and export</div>
+                        <div class="section-title" data-i18n="guide.review_and_export">Review and export</div>
                         <div class="reference-row">
-                            <div class="reference-head"><h3>Needs review</h3><span class="reference-kind">Default filter</span></div>
-                            <p>Shows chunks with warnings, detected issues, terminology signals, or unresolved review state. Use <strong>All chunks</strong> when you want a complete manual pass.</p>
+                            <div class="reference-head"><h3 data-i18n="home.needs_review">Needs review</h3><span class="reference-kind" data-i18n="guide.default_filter">Default filter</span></div>
+                            <p data-i18n-rich="guide.shows_chunks_with_warnings_detected_issues">Shows chunks with warnings, detected issues, terminology signals, or unresolved review state. Use <strong data-i18n-slot="1">All chunks</strong> when you want a complete manual pass.</p>
                         </div>
                         <div class="reference-row">
-                            <div class="reference-head"><h3>Proposed fixes</h3><span class="reference-kind">Manual decision</span></div>
-                            <p><strong>Apply</strong> changes one finding. <strong>Apply proposed fixes</strong> changes every still-applicable finding in the selected chunk. Both edit the Final field only; press <strong>Save final</strong> to keep the result. <strong>Review chunk automatically</strong> asks the cloud provider to apply or keep each finding and saves its decision immediately.</p>
+                            <div class="reference-head"><h3 data-i18n="guide.proposed_fixes">Proposed fixes</h3><span class="reference-kind" data-i18n="guide.manual_decision">Manual decision</span></div>
+                            <p data-i18n-rich="guide.apply_changes_one_finding_apply_proposed"><strong data-i18n-slot="1">Apply</strong> changes one finding. <strong data-i18n-slot="2">Apply proposed fixes</strong> changes every still-applicable finding in the selected chunk. Both edit the Final field only; press <strong data-i18n-slot="3">Save final</strong> to keep the result. <strong data-i18n-slot="4">Review chunk automatically</strong> asks the cloud provider to apply or keep each finding and saves its decision immediately.</p>
                         </div>
                         <div class="reference-row">
-                            <div class="reference-head"><h3>Translation options</h3><span class="reference-kind">Model call</span></div>
-                            <p>Generates two or three alternatives with the Translation model and ranks them with Judge. Tolmach never replaces the final text automatically; choose an option explicitly.</p>
+                            <div class="reference-head"><h3 data-i18n="home.translation_options">Translation options</h3><span class="reference-kind" data-i18n="guide.model_call">Model call</span></div>
+                            <p data-i18n="guide.generates_two_or_three_alternatives_with">Generates two or three alternatives with the Translation model and ranks them with Judge. Tolmach never replaces the final text automatically; choose an option explicitly.</p>
                         </div>
                         <div class="reference-row">
-                            <div class="reference-head"><h3>Saved edits</h3><span class="reference-kind">Canonical final</span></div>
-                            <p>A saved chunk becomes part of the exported final text. Quality results made stale by that edit are cleared and must be rerun. Export is disabled while an edit is unsaved.</p>
+                            <div class="reference-head"><h3 data-i18n="guide.saved_edits">Saved edits</h3><span class="reference-kind" data-i18n="guide.canonical_final">Canonical final</span></div>
+                            <p data-i18n="guide.a_saved_chunk_becomes_part_of">A saved chunk becomes part of the exported final text. Quality results made stale by that edit are cleared and must be rerun. Export is disabled while an edit is unsaved.</p>
                         </div>
                         <div class="reference-row">
-                            <div class="reference-head"><h3>Archive</h3><span class="reference-kind">Local SQLite</span></div>
-                            <p><strong>Open</strong> restores panels, review state, and saved checks. <strong>Continue</strong> resumes refinement on a finished draft. <strong>Resume</strong> continues an interrupted Stage 1 from the last finished chunk (closing the browser no longer kills a running job). <strong>Delete</strong> permanently removes the saved job and its chunks.</p>
+                            <div class="reference-head"><h3 data-i18n="home.archive">Archive</h3><span class="reference-kind" data-i18n="guide.local_sqlite">Local SQLite</span></div>
+                            <p data-i18n-rich="guide.open_restores_panels_review_state_and"><strong data-i18n-slot="1">Open</strong> restores panels, review state, and saved checks. <strong data-i18n-slot="2">Continue</strong> resumes refinement on a finished draft. <strong data-i18n-slot="3">Resume</strong> continues an interrupted Stage 1 from the last finished chunk (closing the browser no longer kills a running job). <strong data-i18n-slot="4">Delete</strong> permanently removes the saved job and its chunks.</p>
                         </div>
                     </section>
                 </div>
 
                 <div class="guide-stack">
-                    <section class="card" aria-label="Quality checks">
+                    <section class="card" aria-label="Quality checks" data-i18n-aria-label="guide.quality_checks">
                         <div class="reference-group">
-                            <div class="section-title">Translation — after Start</div>
+                            <div class="section-title" data-i18n="guide.translation_after_start">Translation — after Start</div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>Backtranslation chrF</h3><span class="reference-kind">Diagnostic</span></div>
-                                <p>Round-trips five draft chunks back to the source language. <span class="bad">Below 40 is flagged.</span> This is not a translation-quality score and should not be compared across runs unless the reverse model is fixed.</p>
+                                <div class="reference-head"><h3 data-i18n="home.backtranslation_chrf">Backtranslation chrF</h3><span class="reference-kind" data-i18n="guide.diagnostic">Diagnostic</span></div>
+                                <p data-i18n-rich="guide.round_trips_five_draft_chunks_back">Round-trips five draft chunks back to the source language. <span class="bad" data-i18n-slot="1">Below 40 is flagged.</span> This is not a translation-quality score and should not be compared across runs unless the reverse model is fixed.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>LLM judge</h3><span class="reference-kind">Judge model</span></div>
-                                <p>Rates five risk-selected draft chunks for adequacy and fluency. <span class="bad">Either average below 3/5 is flagged.</span> Use a Judge different from Translation.</p>
+                                <div class="reference-head"><h3 data-i18n="home.llm_judge">LLM judge</h3><span class="reference-kind" data-i18n="guide.judge_model">Judge model</span></div>
+                                <p data-i18n-rich="guide.rates_five_risk_selected_draft_chunks">Rates five risk-selected draft chunks for adequacy and fluency. <span class="bad" data-i18n-slot="1">Either average below 3/5 is flagged.</span> Use a Judge different from Translation.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>COMET-Kiwi</h3><span class="reference-kind">Gated model</span></div>
-                                <p>Reference-free neural estimate for the draft. <span class="bad">Below 60 is flagged.</span> The gated Hugging Face checkpoint requires access plus <code>huggingface-cli login</code> or <code>HF_TOKEN</code>.</p>
+                                <div class="reference-head"><h3>COMET-Kiwi</h3><span class="reference-kind" data-i18n="guide.gated_model">Gated model</span></div>
+                                <p data-i18n-rich="guide.reference_free_neural_estimate_for_the">Reference-free neural estimate for the draft. <span class="bad" data-i18n-slot="1">Below 60 is flagged.</span> The gated Hugging Face checkpoint requires access plus <code data-i18n-slot="2">huggingface-cli login</code> or <code data-i18n-slot="3">HF_TOKEN</code>.</p>
                             </div>
                         </div>
 
                         <div class="reference-group">
-                            <div class="section-title">Refinement — whole-document checks</div>
+                            <div class="section-title" data-i18n="guide.refinement_whole_document_checks">Refinement — whole-document checks</div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>Named-entity consistency</h3><span class="reference-kind">No model</span></div>
-                                <p>Finds source chunks where an agreed glossary rendering is missing from the final. Inflected forms count. An empty glossary cannot pass this check; it provides no terms to test.</p>
+                                <div class="reference-head"><h3 data-i18n="home.named_entity_consistency">Named-entity consistency</h3><span class="reference-kind" data-i18n="guide.no_model">No model</span></div>
+                                <p data-i18n="guide.finds_source_chunks_where_an_agreed">Finds source chunks where an agreed glossary rendering is missing from the final. Inflected forms count. An empty glossary cannot pass this check; it provides no terms to test.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>Numbers and dates</h3><span class="reference-kind">No model</span></div>
-                                <p>Flags digit-written source values missing or changed in the final and lists extra target values. Spelled-out numbers are not covered.</p>
+                                <div class="reference-head"><h3 data-i18n="home.numbers_and_dates">Numbers and dates</h3><span class="reference-kind" data-i18n="guide.no_model">No model</span></div>
+                                <p data-i18n="guide.flags_digit_written_source_values_missing">Flags digit-written source values missing or changed in the final and lists extra target values. Spelled-out numbers are not covered.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>Chunk coverage</h3><span class="reference-kind">No model</span></div>
-                                <p>Checks that every source chunk has a final chunk in the same position. <span class="bad">A count mismatch or blank final chunk is blocking.</span></p>
+                                <div class="reference-head"><h3 data-i18n="home.chunk_coverage">Chunk coverage</h3><span class="reference-kind" data-i18n="guide.no_model">No model</span></div>
+                                <p data-i18n-rich="guide.checks_that_every_source_chunk_has">Checks that every source chunk has a final chunk in the same position. <span class="bad" data-i18n-slot="1">A count mismatch or blank final chunk is blocking.</span></p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>Untranslated words</h3><span class="reference-kind">No model</span></div>
-                                <p>Lists words still written in the source script. Inspect each hit: it may be a deliberate brand or an untranslated name. Shared-alphabet language pairs do not provide a reliable signal.</p>
+                                <div class="reference-head"><h3 data-i18n="home.untranslated_words">Untranslated words</h3><span class="reference-kind" data-i18n="guide.no_model">No model</span></div>
+                                <p data-i18n="guide.lists_words_still_written_in_the">Lists words still written in the source script. Inspect each hit: it may be a deliberate brand or an untranslated name. Shared-alphabet language pairs do not provide a reliable signal.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>Terminology delta</h3><span class="reference-kind">No model</span></div>
-                                <p>Compares <code>exact</code> glossary violations in draft and final. <span class="good">Fewer violations is an improvement.</span> Remaining or newly introduced violations are flagged.</p>
+                                <div class="reference-head"><h3 data-i18n="home.terminology_delta">Terminology delta</h3><span class="reference-kind" data-i18n="guide.no_model">No model</span></div>
+                                <p data-i18n-rich="guide.compares_glossary_violations_in_draft_and">Compares <code data-i18n-slot="1">exact</code> glossary violations in draft and final. <span class="good" data-i18n-slot="2">Fewer violations is an improvement.</span> Remaining or newly introduced violations are flagged.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>Length ratio</h3><span class="reference-kind">No model</span></div>
-                                <p>Compares final length with source length. <span class="bad">Outside 0.55x–1.6x is flagged</span> as possible truncation or duplication. Interpret within the normal expansion of your language pair.</p>
+                                <div class="reference-head"><h3 data-i18n="home.length_ratio">Length ratio</h3><span class="reference-kind" data-i18n="guide.no_model">No model</span></div>
+                                <p data-i18n-rich="guide.compares_final_length_with_source_length">Compares final length with source length. <span class="bad" data-i18n-slot="1">Outside 0.55x–1.6x is flagged</span> as possible truncation or duplication. Interpret within the normal expansion of your language pair.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>Diff ratio</h3><span class="reference-kind">No model</span></div>
-                                <p>Measures draft/final similarity. <span class="bad">Below 0.75 is flagged</span> as a likely rewrite. Very high similarity is normal for guarded patching; above 0.995 means almost nothing changed.</p>
+                                <div class="reference-head"><h3 data-i18n="home.diff_ratio">Diff ratio</h3><span class="reference-kind" data-i18n="guide.no_model">No model</span></div>
+                                <p data-i18n-rich="guide.measures_draft_final_similarity_below_0">Measures draft/final similarity. <span class="bad" data-i18n-slot="1">Below 0.75 is flagged</span> as a likely rewrite. Very high similarity is normal for guarded patching; above 0.995 means almost nothing changed.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>Repetition ratio</h3><span class="reference-kind">No model</span></div>
-                                <p>Measures repeated four-word phrases in the final. <span class="bad">Above 15% is flagged.</span> Use it as a duplication detector, not a general quality score.</p>
+                                <div class="reference-head"><h3 data-i18n="home.repetition_ratio">Repetition ratio</h3><span class="reference-kind" data-i18n="guide.no_model">No model</span></div>
+                                <p data-i18n-rich="guide.measures_repeated_four_word_phrases_in">Measures repeated four-word phrases in the final. <span class="bad" data-i18n-slot="1">Above 15% is flagged.</span> Use it as a duplication detector, not a general quality score.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>LaBSE alignment</h3><span class="reference-kind">Local neural model</span></div>
-                                <p>Checks every aligned source/final chunk and flags semantic outliers relative to this document. A hit is a passage to inspect, not proof of mistranslation.</p>
+                                <div class="reference-head"><h3 data-i18n="home.labse_alignment">LaBSE alignment</h3><span class="reference-kind" data-i18n="guide.local_neural_model">Local neural model</span></div>
+                                <p data-i18n="guide.checks_every_aligned_source_final_chunk">Checks every aligned source/final chunk and flags semantic outliers relative to this document. A hit is a passage to inspect, not proof of mistranslation.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>Target-language segments</h3><span class="reference-kind">Local neural model</span></div>
-                                <p>Flags final chunks confidently classified as another language. Short or low-confidence passages are not treated as failures.</p>
+                                <div class="reference-head"><h3 data-i18n="home.target_language_segments">Target-language segments</h3><span class="reference-kind" data-i18n="guide.local_neural_model">Local neural model</span></div>
+                                <p data-i18n="guide.flags_final_chunks_confidently_classified_as">Flags final chunks confidently classified as another language. Short or low-confidence passages are not treated as failures.</p>
                             </div>
                         </div>
 
                         <div class="reference-group">
-                            <div class="section-title">Refinement — model checks</div>
+                            <div class="section-title" data-i18n="guide.refinement_model_checks">Refinement — model checks</div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>LLM judge — final</h3><span class="reference-kind">Judge model</span></div>
-                                <p>Uses the same five chunks and rubric as the draft judge. <span class="bad">Adequacy or fluency below 3/5 is flagged.</span> Treat differences under about 0.5 as noise.</p>
+                                <div class="reference-head"><h3 data-i18n="home.llm_judge_final">LLM judge — final</h3><span class="reference-kind" data-i18n="guide.judge_model">Judge model</span></div>
+                                <p data-i18n-rich="guide.uses_the_same_five_chunks_and">Uses the same five chunks and rubric as the draft judge. <span class="bad" data-i18n-slot="1">Adequacy or fluency below 3/5 is flagged.</span> Treat differences under about 0.5 as noise.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>LLM judge — draft vs final</h3><span class="reference-kind">Judge model</span></div>
-                                <p>Compares changed chunks against the source, scoring accuracy separately from readability. <span class="bad">Draft wins on accuracy are flagged.</span> The important split is a smoother final that preserves less meaning.</p>
+                                <div class="reference-head"><h3 data-i18n="home.llm_judge_draft_vs_final">LLM judge — draft vs final</h3><span class="reference-kind" data-i18n="guide.judge_model">Judge model</span></div>
+                                <p data-i18n-rich="guide.compares_changed_chunks_against_the_source">Compares changed chunks against the source, scoring accuracy separately from readability. <span class="bad" data-i18n-slot="1">Draft wins on accuracy are flagged.</span> The important split is a smoother final that preserves less meaning.</p>
                             </div>
                             <div class="reference-row">
-                                <div class="reference-head"><h3>COMET-Kiwi — final</h3><span class="reference-kind">Gated model</span></div>
-                                <p>Runs the same reference-free estimate on the shipped final. <span class="bad">Below 60 is flagged.</span> It works per chunk and cannot detect consistency failures across the book.</p>
+                                <div class="reference-head"><h3 data-i18n="home.comet_kiwi_final">COMET-Kiwi — final</h3><span class="reference-kind" data-i18n="guide.gated_model">Gated model</span></div>
+                                <p data-i18n-rich="guide.runs_the_same_reference_free_estimate">Runs the same reference-free estimate on the shipped final. <span class="bad" data-i18n-slot="1">Below 60 is flagged.</span> It works per chunk and cannot detect consistency failures across the book.</p>
                             </div>
                         </div>
                     </section>
 
                     <section class="card">
-                        <div class="section-title">Verdict</div>
-                        <h2>Read gates, not a composite score</h2>
-                        <p>Verdict keeps adequacy, fluency, COMET-Kiwi, terminology, and consistency separate. A single average would hide a final that reads better but preserves less meaning.</p>
+                        <div class="section-title" data-i18n="home.verdict">Verdict</div>
+                        <h2 data-i18n="guide.read_gates_not_a_composite_score">Read gates, not a composite score</h2>
+                        <p data-i18n="guide.verdict_keeps_adequacy_fluency_comet_kiwi">Verdict keeps adequacy, fluency, COMET-Kiwi, terminology, and consistency separate. A single average would hide a final that reads better but preserves less meaning.</p>
                         <div class="reference-row">
-                            <div class="reference-head"><h3>Blocking findings</h3><span class="reference-kind">Do not ship</span></div>
-                            <p>Adequacy regression of 0.3 or more, draft preferred on accuracy, missing agreed name renderings, or unsatisfied <code>exact</code> terms.</p>
+                            <div class="reference-head"><h3 data-i18n="guide.blocking_findings">Blocking findings</h3><span class="reference-kind" data-i18n="guide.do_not_ship">Do not ship</span></div>
+                            <p data-i18n-rich="guide.adequacy_regression_of_0_3_or">Adequacy regression of 0.3 or more, draft preferred on accuracy, missing agreed name renderings, or unsatisfied <code data-i18n-slot="1">exact</code> terms.</p>
                         </div>
                         <div class="reference-row">
-                            <div class="reference-head"><h3>Warnings</h3><span class="reference-kind">Inspect</span></div>
-                            <p>Source-script leakage, semantic outliers, unusual length, high repetition, or an inconclusive model score. Read the affected chunks in Review desk.</p>
+                            <div class="reference-head"><h3 data-i18n="guide.warnings">Warnings</h3><span class="reference-kind" data-i18n="guide.inspect">Inspect</span></div>
+                            <p data-i18n="guide.source_script_leakage_semantic_outliers_unusual">Source-script leakage, semantic outliers, unusual length, high repetition, or an inconclusive model score. Read the affected chunks in Review desk.</p>
                         </div>
                     </section>
                 </div>
             </div>
             <section class="card legal-card" id="about-legal-information" aria-labelledby="legal-title">
-                <div class="section-title">About &amp; Legal Information</div>
-                <h2 id="legal-title">TolmachEX v1.0.1 — AI Book Translator</h2>
-                <p>Copyright © 2026 Zeeksun — TolmachEX modifications and development.</p>
-                <p>Original project copyright © 2024–2026 Artem Kazakov Kozlov (KazKozDev).</p>
-                <p>TolmachEX is an independently maintained fork of Tolmach Book Translator, featuring extended API support, advanced glossary management, improved terminology consistency, and a portable Windows desktop interface.</p>
+                <div class="section-title" data-i18n="home.about_legal_information">About &amp; Legal Information</div>
+                <h2 id="legal-title" data-i18n="guide.tolmachex_v1_0_1_ai_book">TolmachEX v1.0.1 — AI Book Translator</h2>
+                <p data-i18n="guide.copyright_2026_zeeksun_tolmachex_modifications_and">Copyright © 2026 Zeeksun — TolmachEX modifications and development.</p>
+                <p data-i18n="guide.original_project_copyright_2024_2026_artem">Original project copyright © 2024–2026 Artem Kazakov Kozlov (KazKozDev).</p>
+                <p data-i18n="guide.tolmachex_is_an_independently_maintained_fork">TolmachEX is an independently maintained fork of Tolmach Book Translator, featuring extended API support, advanced glossary management, improved terminology consistency, and a portable Windows desktop interface.</p>
 
-                <h3>License</h3>
-                <p>TolmachEX is free and open-source software distributed under the GNU Affero General Public License version 3 only (AGPL-3.0-only).</p>
-                <p>The complete license text is included with the application and its source code. <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Read the AGPL-3.0-only license</a>.</p>
+                <h3 data-i18n="guide.license">License</h3>
+                <p data-i18n="guide.tolmachex_is_free_and_open_source">TolmachEX is free and open-source software distributed under the GNU Affero General Public License version 3 only (AGPL-3.0-only).</p>
+                <p data-i18n-rich="guide.the_complete_license_text_is_included">The complete license text is included with the application and its source code. <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n-slot="1">Read the AGPL-3.0-only license</a>.</p>
 
-                <h3>Copyright and responsible use</h3>
-                <p>TolmachEX claims no ownership of source materials or generated translations. Users are responsible for ensuring that they have the necessary rights to process, translate, modify, and distribute their content.</p>
-                <p>Users are responsible for complying with applicable copyright and intellectual property laws.</p>
+                <h3 data-i18n="guide.copyright_and_responsible_use">Copyright and responsible use</h3>
+                <p data-i18n="guide.tolmachex_claims_no_ownership_of_source">TolmachEX claims no ownership of source materials or generated translations. Users are responsible for ensuring that they have the necessary rights to process, translate, modify, and distribute their content.</p>
+                <p data-i18n="guide.users_are_responsible_for_complying_with">Users are responsible for complying with applicable copyright and intellectual property laws.</p>
 
-                <h3>Privacy and external services</h3>
-                <p>Processing takes place locally or through external AI providers, depending on the selected configuration.</p>
-                <p>When external providers are used, relevant source passages, glossary entries, translations, and contextual information may be transmitted to their services.</p>
-                <p>Users are responsible for complying with the applicable licenses, privacy policies, terms of service, and usage restrictions of third-party models, libraries, and API providers.</p>
-                <p>External API requests may incur charges according to the selected provider's pricing. This includes glossary preparation, translation, glossary verification, and automated review.</p>
+                <h3 data-i18n="guide.privacy_and_external_services">Privacy and external services</h3>
+                <p data-i18n="guide.processing_takes_place_locally_or_through">Processing takes place locally or through external AI providers, depending on the selected configuration.</p>
+                <p data-i18n="guide.when_external_providers_are_used_relevant">When external providers are used, relevant source passages, glossary entries, translations, and contextual information may be transmitted to their services.</p>
+                <p data-i18n="guide.users_are_responsible_for_complying_with_2">Users are responsible for complying with the applicable licenses, privacy policies, terms of service, and usage restrictions of third-party models, libraries, and API providers.</p>
+                <p data-i18n="guide.external_api_requests_may_incur_charges">External API requests may incur charges according to the selected provider's pricing. This includes glossary preparation, translation, glossary verification, and automated review.</p>
 
-                <h3>Translation quality and liability</h3>
-                <p>AI-generated translations may contain inaccuracies, omissions, inconsistencies, or fabricated content. Human proofreading is strongly recommended before publication or distribution.</p>
-                <p>TolmachEX is provided without warranty, as permitted by the applicable license and law. The developers and contributors disclaim liability to the extent permitted by law.</p>
-                <p>TolmachEX is an independent project and is not affiliated with or endorsed by third-party AI providers. All trademarks belong to their respective owners.</p>
+                <h3 data-i18n="guide.translation_quality_and_liability">Translation quality and liability</h3>
+                <p data-i18n="guide.ai_generated_translations_may_contain_inaccuracies">AI-generated translations may contain inaccuracies, omissions, inconsistencies, or fabricated content. Human proofreading is strongly recommended before publication or distribution.</p>
+                <p data-i18n="guide.tolmachex_is_provided_without_warranty_as">TolmachEX is provided without warranty, as permitted by the applicable license and law. The developers and contributors disclaim liability to the extent permitted by law.</p>
+                <p data-i18n="guide.tolmachex_is_an_independent_project_and">TolmachEX is an independent project and is not affiliated with or endorsed by third-party AI providers. All trademarks belong to their respective owners.</p>
 
-                <h3>Source code and acknowledgments</h3>
-                <p>TolmachEX — developed and maintained by Zeeksun: <a href="https://github.com/Zeeksun/TolmachEX-API-Translate" target="_blank" rel="noopener noreferrer">TolmachEX repository</a>.</p>
-                <p>Original Tolmach Book Translator — created by Artem Kazakov Kozlov (KazKozDev): <a href="https://github.com/KazKozDev/book-translator" target="_blank" rel="noopener noreferrer">original project repository</a>.</p>
+                <h3 data-i18n="guide.source_code_and_acknowledgments">Source code and acknowledgments</h3>
+                <p data-i18n-rich="guide.tolmachex_developed_and_maintained_by_zeeksun">TolmachEX — developed and maintained by Zeeksun: <a href="https://github.com/Zeeksun/TolmachEX-API-Translate" target="_blank" rel="noopener noreferrer" data-i18n-slot="1">TolmachEX repository</a>.</p>
+                <p data-i18n-rich="guide.original_tolmach_book_translator_created_by">Original Tolmach Book Translator — created by Artem Kazakov Kozlov (KazKozDev): <a href="https://github.com/KazKozDev/book-translator" target="_blank" rel="noopener noreferrer" data-i18n-slot="1">original project repository</a>.</p>
             </section>
         </main>
     </div>

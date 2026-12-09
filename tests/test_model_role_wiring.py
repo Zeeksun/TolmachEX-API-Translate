@@ -259,7 +259,7 @@ def test_an_enabled_continue_always_has_a_job_to_refine():
     # dialogs swallows every alert after it, and CONTINUE then reads as dead.
     assert 'function reportRefusedRefinement(message' in main_page
     assert main_page.count('reportRefusedRefinement(') >= 3
-    assert "document.getElementById('deckStatus').textContent = deckText;" in main_page
+    assert "i18n.write(document.getElementById('deckStatus'), i18n.ui(deckText));" in main_page
 
 
 def test_each_pipeline_role_uses_its_own_requested_model(tmp_path, monkeypatch):
@@ -409,8 +409,9 @@ def test_the_settings_page_offers_one_choice_for_glossary_preparation():
         encoding='utf-8')
 
     assert 'Glossary preparation' in settings_page
-    assert '<option value="ollama">Local Ollama</option>' in settings_page
-    assert '<option value="custom_api">Custom API</option>' in settings_page
+    glossary_backend = settings_page.split('<select id="glossaryBackend">', 1)[1].split('</select>', 1)[0]
+    assert '<option value="ollama"' in glossary_backend and '>Local Ollama</option>' in glossary_backend
+    assert '<option value="custom_api"' in glossary_backend and '>Custom API</option>' in glossary_backend
     assert 'Same settings as Translation' not in settings_page
     assert 'getTranslationApiSettingsForStart()' not in settings_page
     assert 'glossaryApiIndependentMigrationV1' in settings_page

@@ -11,6 +11,7 @@ import traceback
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from localization import language, translate
 from paths import configure, import_legacy, instance_lock, read_json, write_json
 
 
@@ -20,11 +21,20 @@ APP_ICON = HERE / 'src' / 'static' / 'assets' / 'tolmachex.ico'
 if not APP_ICON.is_file():
     APP_ICON = ROOT / 'src' / 'static' / 'assets' / 'tolmachex.ico'
 APP_USER_MODEL_ID = 'Zeeksun.TolmachEX'
-TITLE = 'TOLMACHEX · BOOK TRANSLATOR · V1.0.1'
+VERSION = '1.0.1'
+LANG_IDS = {'en': 0x0409, 'ru': 0x0419, 'es': 0x0C0A, 'fr': 0x040C, 'zh-CN': 0x0804, 'ar': 0x0401}
 
 
-def message(text, flags=0x40):
-    return ctypes.windll.user32.MessageBoxW(None, text, TITLE, flags | 0x10000)
+def caption(root):
+    return f"TolmachEX · {translate(root, 'brand.descriptor')} · V{VERSION}"
+
+
+def message(root, key, flags=0x40, **values):
+    code = language(root)
+    alignment = 0x180000 if code == 'ar' else 0
+    return ctypes.windll.user32.MessageBoxExW(
+        None, translate(root, key, **values), caption(root), flags | 0x10000 | alignment, LANG_IDS[code],
+    )
 
 
 def error_log(root):
@@ -46,8 +56,7 @@ def require_webview_runtime(webview):
     get_version.restype = ctypes.c_long
     try:
         if get_version(None, ctypes.byref(version)) != 0 or not version.value:
-            raise RuntimeError('Требуется Microsoft Edge WebView2 Runtime. '
-                               'Ссылка на установку есть в PORTABLE.md.')
+            raise RuntimeError('desktop.webview_required')
     finally:
         if version:
             free = ctypes.windll.ole32.CoTaskMemFree
@@ -61,7 +70,7 @@ def install_webview_hooks(winforms, service, state_file):
     from System import Action
 
     if not winforms.is_chromium or winforms.renderer != 'edgechromium':
-        raise RuntimeError('Требуется Microsoft Edge WebView2 Runtime. Установите его с сайта Microsoft.')
+        raise RuntimeError('desktop.webview_required')
 
     class TolmachWebView(winforms.Chromium.EdgeChrome):
         # PyWebView 6.1 dispatches request_sent asynchronously. Attach the
@@ -88,12 +97,17 @@ def install_webview_hooks(winforms, service, state_file):
         def on_webview_ready(self, sender, args):
             if not args.IsSuccess:
                 logging.error('WebView2 initialization: %s', args.InitializationException)
-                message('Не удалось открыть окно WebView2. Проверьте WebView2 Runtime и logs\\desktop.log.', 0x10)
+                message(service.root, 'desktop.webview_open_failed', 0x10)
                 self.form.BeginInvoke(Action(self.form.Close))
                 return
             super().on_webview_ready(sender, args)
             sender.CoreWebView2.Settings.IsPasswordAutosaveEnabled = False
             sender.CoreWebView2.Settings.IsGeneralAutofillEnabled = False
+            sender.CoreWebView2.DocumentTitleChanged += self.on_document_title_changed
+
+        def on_document_title_changed(self, sender, args):
+            if same_origin(str(sender.Source)) and sender.DocumentTitle:
+                self.form.Text = sender.DocumentTitle
 
         def on_download_starting(self, sender, args):
             # Keep the native Save As dialog. Its initial folder belongs to the
@@ -106,6 +120,7 @@ def install_webview_hooks(winforms, service, state_file):
                 dialog.InitialDirectory = str(folder)
                 dialog.RestoreDirectory = True
                 dialog.FileName = os.path.basename(args.ResultFilePath)
+                dialog.Title = translate(service.root, 'desktop.save_as')
                 dialog.OverwritePrompt = True
                 if dialog.ShowDialog(self.form) == forms.DialogResult.OK:
                     args.ResultFilePath = dialog.FileName
@@ -177,7 +192,7 @@ def run_window(root):
                                width=max(760, min(saved['width'], area.Width)),
                                height=max(520, min(saved['height'], area.Height)))
                 break
-    window = webview.create_window(TITLE, service.origin, min_size=(760, 520), **options)
+    window = webview.create_window(caption(root), service.origin, min_size=(760, 520), **options)
     allow_close = threading.Event()
     waiting = False
 
@@ -192,13 +207,11 @@ def run_window(root):
         if waiting and not allow_close.is_set():
             return False
         if not allow_close.is_set() and (service.busy() or service.components.installing):
-            if message('Сейчас выполняется задача. Завершить её на ближайшей безопасной точке '
-                       'и закрыть TolmachEX? Сохранённые части перевода можно будет продолжить.',
-                       0x24) != 6:
+            if message(root, 'desktop.close_active_task', 0x24) != 6:
                 return False
             service.begin_shutdown()
             waiting = True
-            window.native.Text = 'TolmachEX — завершение задач…'
+            window.native.Text = translate(root, 'desktop.finishing_tasks')
             threading.Thread(target=drain, daemon=True).start()
             return False
         service.begin_shutdown()
@@ -226,7 +239,7 @@ def main():
             error_log(root)
             if len(sys.argv) == 3 and sys.argv[1] == '--import-legacy':
                 import_legacy(Path(sys.argv[2]), root)
-                message('Данные скопированы. Запустите TolmachEX.exe.')
+                message(root, 'desktop.legacy_imported')
             else:
                 run_window(root)
             try:
@@ -241,9 +254,10 @@ def main():
                 traceback.print_exc(file=log)
         except OSError:
             pass
-        text = ('Папка приложения недоступна для записи. Выберите другую папку.'
-                if isinstance(exc, PermissionError) else str(exc))
-        message('Не удалось запустить TolmachEX.\n\n' + text + '\n\nЖурнал — logs\\desktop.log.', 0x10)
+        details = 'desktop.folder_not_writable' if isinstance(exc, PermissionError) else str(exc)
+        if details.startswith('desktop.'):
+            details = translate(root, details)
+        message(root, 'desktop.start_failed', 0x10, details=details)
 
 
 if __name__ == '__main__':

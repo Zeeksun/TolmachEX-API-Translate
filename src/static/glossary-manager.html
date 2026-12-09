@@ -2,9 +2,11 @@
 <html lang="en">
 <head>
     <script src="/portable.js"></script>
+    <script src="/i18n.js"></script>
+    <link rel="stylesheet" href="/i18n.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Glossary Manager — TolmachEX</title>
+    <title data-i18n="glossary.glossary_manager_tolmachex">Glossary Manager — TolmachEX</title>
     <link rel="icon" href="/static/assets/tolmachex.ico" type="image/x-icon">
     <link rel="stylesheet" href="/glossary-manager.css">
     <script>
@@ -20,22 +22,22 @@
     <div class="container">
         <header class="app-topbar">
             <div class="brand"><a class="brand-name" href="/"></a><span class="brand-descriptor"></span></div>
-            <nav class="local-status" aria-label="Primary navigation">
-                <a class="repo-link" href="/">Home</a><span class="sep">•</span>
-                <a class="repo-link" href="/guide.html">Guide</a><span class="sep">•</span>
-                <a class="repo-link" href="/settings.html">Settings</a><span class="sep">•</span>
-                <span class="current-nav" aria-current="page">Glossary Manager</span><span class="sep">•</span>
-                <a class="repo-link" href="/logs.html" title="Live log">Log</a>
-                <button id="theme" class="theme-toggle" type="button" aria-label="Switch theme" title="Switch theme"></button>
+            <nav class="local-status" aria-label="Primary navigation" data-i18n-aria-label="nav.primary">
+                <a class="repo-link" href="/" data-i18n="nav.home">Home</a><span class="sep">•</span>
+                <a class="repo-link" href="/guide.html" data-i18n="nav.guide">Guide</a><span class="sep">•</span>
+                <a class="repo-link" href="/settings.html" data-i18n="nav.settings">Settings</a><span class="sep">•</span>
+                <span class="current-nav" aria-current="page" data-i18n="nav.glossary_manager">Glossary Manager</span><span class="sep">•</span>
+                <a class="repo-link" href="/logs.html" title="Live log" data-i18n-title="nav.live_log" data-i18n="nav.log">Log</a>
+                <button id="theme" class="theme-toggle" type="button" aria-label="Switch theme" title="Switch theme" data-i18n-title="nav.theme" data-i18n-aria-label="nav.theme"></button>
             </nav>
         </header>
-        <h1>Glossary Manager</h1>
+        <h1 data-i18n="nav.glossary_manager">Glossary Manager</h1>
         <p id="status" role="status" class="status"></p>
         <main id="workspace">
             <aside class="card" aria-labelledby="library-title">
                 <div class="toolbar between">
-                    <h2 id="library-title">Shared glossaries</h2>
-                    <button id="create" class="primary" type="button">New glossary</button>
+                    <h2 id="library-title" data-i18n="glossary.shared_glossaries">Shared glossaries</h2>
+                    <button id="create" class="primary" type="button" data-i18n="glossary.new_glossary">New glossary</button>
                 </div>
                 <ul id="library"></ul>
             </aside>
@@ -43,48 +45,48 @@
                 <div class="toolbar between">
                     <div><h2 id="glossary-title"></h2><p id="glossary-pair" class="muted"></p></div>
                     <div class="toolbar">
-                        <button id="rename" type="button">Rename</button>
-                        <button id="copy" type="button">Copy</button>
-                        <button id="merge" type="button">Merge into this glossary</button>
-                        <button id="delete" class="warning" type="button">Delete glossary</button>
+                        <button id="rename" type="button" data-i18n="glossary.rename">Rename</button>
+                        <button id="copy" type="button" data-i18n="home.copy">Copy</button>
+                        <button id="merge" type="button" data-i18n="glossary.merge_into_this_glossary">Merge into this glossary</button>
+                        <button id="delete" class="warning" type="button" data-i18n="glossary.delete_glossary">Delete glossary</button>
                     </div>
                 </div>
                 <div class="toolbar between section">
                     <div class="toolbar">
-                        <button id="add" type="button">Add term</button>
-                        <button id="remove-selected" class="warning" type="button">Delete selected</button>
+                        <button id="add" type="button" data-i18n="glossary.add_term">Add term</button>
+                        <button id="remove-selected" class="warning" type="button" data-i18n="glossary.delete_selected">Delete selected</button>
                     </div>
                     <div class="toolbar">
-                        <button id="import" type="button">Import file</button>
+                        <button id="import" type="button" data-i18n="glossary.import_file">Import file</button>
                         <input id="file" type="file" accept=".txt,.tsv,.csv" hidden>
-                        <select id="format" aria-label="Export format">
+                        <select id="format" aria-label="Export format" data-i18n-aria-label="glossary.export_format">
                             <option value="txt">Tolmach TXT</option>
                             <option value="tsv">TSV</option>
                             <option value="csv">CSV</option>
                         </select>
-                        <button id="export" type="button">Export saved</button>
+                        <button id="export" type="button" data-i18n="glossary.export_saved">Export saved</button>
                     </div>
                 </div>
                 <div class="toolbar filters">
-                    <input id="search" type="search" placeholder="Search source, translation, or note" aria-label="Search source, translation, or note">
-                    <select id="mode-filter" aria-label="Filter by mode"><option value="">All modes</option></select>
-                    <select id="issue-filter" aria-label="Filter by issue">
-                        <option value="">All terms</option>
-                        <option value="matches">Duplicates and conflicts</option>
-                        <option value="invalid">Invalid terms</option>
+                    <input id="search" type="search" placeholder="Search source, translation, or note" aria-label="Search source, translation, or note" data-i18n-aria-label="glossary.search_source_translation_or_note" data-i18n-placeholder="glossary.search_source_translation_or_note" dir="auto">
+                    <select id="mode-filter" aria-label="Filter by mode" data-i18n-aria-label="glossary.filter_by_mode"><option value="" data-i18n="glossary.all_modes">All modes</option></select>
+                    <select id="issue-filter" aria-label="Filter by issue" data-i18n-aria-label="glossary.filter_by_issue">
+                        <option value="" data-i18n="glossary.all_terms">All terms</option>
+                        <option value="matches" data-i18n="glossary.duplicates_and_conflicts">Duplicates and conflicts</option>
+                        <option value="invalid" data-i18n="glossary.invalid_terms">Invalid terms</option>
                     </select>
-                    <select id="sort" aria-label="Sort terms">
-                        <option value="source">Source A–Z</option><option value="-source">Source Z–A</option>
-                        <option value="target">Translation A–Z</option><option value="-target">Translation Z–A</option>
+                    <select id="sort" aria-label="Sort terms" data-i18n-aria-label="glossary.sort_terms">
+                        <option value="source" data-i18n="glossary.source_a_z">Source A–Z</option><option value="-source" data-i18n="glossary.source_z_a">Source Z–A</option>
+                        <option value="target" data-i18n="glossary.translation_a_z">Translation A–Z</option><option value="-target" data-i18n="glossary.translation_z_a">Translation Z–A</option>
                     </select>
                 </div>
                 <div class="table-wrap">
                     <table>
                         <thead><tr>
-                            <th scope="col" class="selection"><input id="select-page" type="checkbox" aria-label="Select all terms on this page"></th>
-                            <th scope="col">Source</th><th scope="col">Translation</th>
-                            <th scope="col" class="mode">Mode</th><th scope="col">Note</th>
-                            <th scope="col" class="row-actions">Actions</th>
+                            <th scope="col" class="selection"><input id="select-page" type="checkbox" aria-label="Select all terms on this page" data-i18n-aria-label="glossary.select_all_terms_on_this_page"></th>
+                            <th scope="col" data-i18n="home.source">Source</th><th scope="col" data-i18n="home.translation">Translation</th>
+                            <th scope="col" class="mode" data-i18n="glossary.mode">Mode</th><th scope="col" data-i18n="glossary.note">Note</th>
+                            <th scope="col" class="row-actions" data-i18n="glossary.actions">Actions</th>
                         </tr></thead>
                         <tbody id="terms"></tbody>
                     </table>
@@ -92,46 +94,46 @@
                 <div class="toolbar between paging">
                     <p id="counts" class="muted" aria-live="polite"></p>
                     <div class="toolbar">
-                        <button id="previous" type="button">Previous</button><span id="page"></span>
-                        <button id="next" type="button">Next</button>
+                        <button id="previous" type="button" data-i18n="glossary.previous">Previous</button><span id="page"></span>
+                        <button id="next" type="button" data-i18n="glossary.next">Next</button>
                     </div>
                 </div>
                 <div class="toolbar section">
-                    <button id="save" class="primary" type="button">Save changes</button>
-                    <button id="discard" type="button">Discard changes</button>
-                    <button id="reload" type="button">Reload saved glossary</button>
+                    <button id="save" class="primary" type="button" data-i18n="glossary.save_changes">Save changes</button>
+                    <button id="discard" type="button" data-i18n="glossary.discard_changes">Discard changes</button>
+                    <button id="reload" type="button" data-i18n="glossary.reload_saved_glossary">Reload saved glossary</button>
                     <span id="draft-status" class="muted" role="status"></span>
                 </div>
             </section>
-            <section id="welcome" class="card muted">Open a shared glossary or create one to edit its terms.</section>
+            <section id="welcome" class="card muted" data-i18n="glossary.open_a_shared_glossary_or_create">Open a shared glossary or create one to edit its terms.</section>
         </main>
     </div>
 
     <dialog id="name-dialog" aria-labelledby="name-title">
         <form id="name-form">
             <h2 id="name-title"></h2>
-            <label class="field">Name <input id="name" required maxlength="80"></label>
+            <label class="field"><span data-i18n="glossary.name">Name</span> <input id="name" required maxlength="80" dir="auto"></label>
             <div id="language-fields" class="toolbar">
-                <label class="field">Source language <select id="source-language"></select></label>
-                <label class="field">Target language <select id="target-language"></select></label>
+                <label class="field"><span data-i18n="home.source_language">Source language</span> <select id="source-language"></select></label>
+                <label class="field"><span data-i18n="home.target_language">Target language</span> <select id="target-language"></select></label>
             </div>
             <p class="dialog-error warning" role="alert"></p>
             <div class="toolbar section">
-                <button id="name-submit" class="primary" type="submit">Save</button>
-                <button data-close type="button">Cancel</button>
+                <button id="name-submit" class="primary" type="submit" data-i18n="glossary.save">Save</button>
+                <button data-close type="button" data-i18n="home.cancel">Cancel</button>
             </div>
         </form>
     </dialog>
 
     <dialog id="merge-dialog" aria-labelledby="merge-title">
         <form id="merge-form">
-            <h2 id="merge-title">Choose glossaries to merge</h2>
-            <p class="muted">Select glossaries with the same language pair. The source glossaries are kept.</p>
-            <fieldset id="merge-sources"><legend>Source glossaries</legend></fieldset>
+            <h2 id="merge-title" data-i18n="glossary.choose_glossaries_to_merge">Choose glossaries to merge</h2>
+            <p class="muted" data-i18n="glossary.select_glossaries_with_the_same_language">Select glossaries with the same language pair. The source glossaries are kept.</p>
+            <fieldset id="merge-sources"><legend data-i18n="glossary.source_glossaries">Source glossaries</legend></fieldset>
             <p class="dialog-error warning" role="alert"></p>
             <div class="toolbar section">
-                <button id="merge-submit" class="primary" type="submit">Preview merge</button>
-                <button data-close type="button">Cancel</button>
+                <button id="merge-submit" class="primary" type="submit" data-i18n="glossary.preview_merge">Preview merge</button>
+                <button data-close type="button" data-i18n="home.cancel">Cancel</button>
             </div>
         </form>
     </dialog>
@@ -140,27 +142,27 @@
         <h2 id="preview-title"></h2>
         <p id="preview-counts" class="muted"></p>
         <div class="toolbar filters">
-            <label>Matching terms
+            <label><span data-i18n="glossary.matching_terms">Matching terms</span>
                 <select id="strategy">
-                    <option value="manual">Choose each entry</option>
-                    <option value="keep">Keep first (prefer current glossary)</option>
-                    <option value="replace">Use last incoming entry</option>
+                    <option value="manual" data-i18n="glossary.choose_each_entry">Choose each entry</option>
+                    <option value="keep" data-i18n="glossary.keep_first_prefer_current_glossary">Keep first (prefer current glossary)</option>
+                    <option value="replace" data-i18n="glossary.use_last_incoming_entry">Use last incoming entry</option>
                 </select>
             </label>
-            <select id="preview-filter" aria-label="Filter preview">
-                <option value="">All entries</option><option value="matches">Matches only</option>
-                <option value="invalid">Invalid only</option>
+            <select id="preview-filter" aria-label="Filter preview" data-i18n-aria-label="glossary.filter_preview">
+                <option value="" data-i18n="glossary.all_entries">All entries</option><option value="matches" data-i18n="glossary.matches_only">Matches only</option>
+                <option value="invalid" data-i18n="glossary.invalid_only">Invalid only</option>
             </select>
         </div>
         <ol id="preview-entries"></ol>
         <div class="toolbar paging">
-            <button id="preview-previous" type="button">Previous</button><span id="preview-page"></span>
-            <button id="preview-next" type="button">Next</button>
+            <button id="preview-previous" type="button" data-i18n="glossary.previous">Previous</button><span id="preview-page"></span>
+            <button id="preview-next" type="button" data-i18n="glossary.next">Next</button>
         </div>
-        <label id="skip-label"><input id="skip-invalid" type="checkbox"> Skip the invalid incoming entries</label>
+        <label id="skip-label"><input id="skip-invalid" type="checkbox"> <span data-i18n="glossary.skip_the_invalid_incoming_entries">Skip the invalid incoming entries</span></label>
         <div class="toolbar section">
-            <button id="apply-preview" class="primary" type="button">Apply to draft</button>
-            <button data-close type="button">Cancel</button>
+            <button id="apply-preview" class="primary" type="button" data-i18n="glossary.apply_to_draft">Apply to draft</button>
+            <button data-close type="button" data-i18n="home.cancel">Cancel</button>
         </div>
     </dialog>
 </body>

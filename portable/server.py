@@ -12,11 +12,12 @@ from flask import Blueprint, abort, g, jsonify, request, send_file
 from werkzeug.serving import WSGIRequestHandler, make_server
 
 from components import Components, EVALUATION_GROUPS, GROUPS, InstallationError
+from localization import LANGUAGES
 from paths import read_json, write_json
 
 
 PREFERENCE_KEYS = {
-    'theme', 'activeTranslationId', 'workspaceSourceLanguage', 'workspaceTargetLanguage',
+    'theme', 'interfaceLanguage', 'activeTranslationId', 'workspaceSourceLanguage', 'workspaceTargetLanguage',
     'workspaceGenre', 'refinementMode', 'translationModel', 'entityModel', 'judgeModel',
     'refinementModel', 'verifierModel', 'glossaryModel', 'generalInstructModel', 'translationBackend',
     'glossaryBackend', 'glossaryApiIndependentMigrationV1', 'frontierProvider',
@@ -34,6 +35,8 @@ def allowed_preference(key, value):
         return False
     if value is not None and (not isinstance(value, str) or len(value) > 400_000):
         return False
+    if key == 'interfaceLanguage':
+        return value is None or value in LANGUAGES
     if value and key.lower().endswith('baseurl'):
         from urllib.parse import urlsplit
 

@@ -9,7 +9,8 @@ function portableStorageRequest(path, payload) {
     xhr.open(payload === undefined ? 'GET' : 'POST', portableApi + path, false);
     if (payload !== undefined) xhr.setRequestHeader('Content-Type', 'application/json');
     xhr.send(payload === undefined ? null : JSON.stringify(payload));
-    if (xhr.status !== 200) throw new Error('TolmachEX could not access its local storage.');
+    if (xhr.status !== 200) throw new Error(
+        window.i18n?.t('error.preferences') || 'TolmachEX could not access its local storage.');
     return JSON.parse(xhr.responseText);
 }
 
@@ -41,7 +42,7 @@ function applyTolmachEXBranding() {
         const name = brand.querySelector('.brand-name') || brand.querySelector('a');
         if (name) {
             name.textContent = 'TolmachEX';
-            name.setAttribute('aria-label', 'TolmachEX Home');
+            name.dataset.i18nAriaLabel = 'brand.home';
         }
         let descriptor = brand.querySelector('.brand-descriptor');
         if (!descriptor) {
@@ -49,7 +50,7 @@ function applyTolmachEXBranding() {
             descriptor.className = 'brand-descriptor';
             brand.append(descriptor);
         }
-        descriptor.textContent = 'Book Translator';
+        descriptor.dataset.i18n = 'brand.descriptor';
         let version = brand.querySelector('.brand-version');
         if (!version) {
             version = document.createElement('span');
@@ -57,19 +58,17 @@ function applyTolmachEXBranding() {
             brand.append(version);
         }
         version.textContent = `V${TOLMACHEX_VERSION}`;
+        version.dir = 'ltr';
     });
-    if (document.title) {
-        const pageTitle = document.title.replace(/Tolmach(?:EX)?/g, 'TolmachEX').replace(/\s*[·|—]\s*V?\d+(?:\.\d+)*$/, '');
-        document.title = `${pageTitle} · V${TOLMACHEX_VERSION}`;
-    }
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyTolmachEXBranding, {once:true});
 else applyTolmachEXBranding();
 
-const preferenceKeys = /^(?:theme|(?:workspaceSourceLanguage|workspaceTargetLanguage|workspaceGenre)|refinementMode|(?:translation|entity|judge|refinement|verifier|glossary|generalInstruct)Model|(?:translation|glossary)Backend|glossaryApiIndependentMigrationV1|frontier(?:Provider|BaseUrl|ApiFormat)|(?:translation|glossary)Api(?:BaseUrl|Format|Model|ReasoningEffort)|(?:frontierModel|sharedGlossary|sharedGlossaryMarks):[A-Za-z0-9:_-]{1,160})$/;
+const preferenceKeys = /^(?:theme|interfaceLanguage|(?:workspaceSourceLanguage|workspaceTargetLanguage|workspaceGenre)|refinementMode|(?:translation|entity|judge|refinement|verifier|glossary|generalInstruct)Model|(?:translation|glossary)Backend|glossaryApiIndependentMigrationV1|frontier(?:Provider|BaseUrl|ApiFormat)|(?:translation|glossary)Api(?:BaseUrl|Format|Model|ReasoningEffort)|(?:frontierModel|sharedGlossary|sharedGlossaryMarks):[A-Za-z0-9:_-]{1,160})$/;
 
 function importablePreference(key, value) {
     if (!preferenceKeys.test(key) || typeof value !== 'string' || value.length > 400000) return false;
+    if (key === 'interfaceLanguage') return i18n.supports(value);
     if (value && key.endsWith('BaseUrl')) {
         try {
             const url = new URL(value);
@@ -118,9 +117,11 @@ async function componentRequest(path = '', data) {
 
 function confirmInstallation(entry) {
     const stack = Math.round(entry.runtimeDownloadBytes / 1000000);
-    const runtime = stack ? `\nShared libraries: about ${stack} MB before cached files are counted.` : '';
-    const weights = entry.id !== 'neural-runtime' ? '\nModel download size depends on the cached weights.' : '';
-    return confirm(`Install ${entry.name}?\n\n${entry.description}${runtime}${weights}\n\nAn internet connection is required to download any missing files.`);
+    const runtime = stack ? i18n.message('portable.shared_libraries_size', {size: stack}) : '';
+    const weights = entry.id !== 'neural-runtime' ? i18n.message('portable.model_download_size') : '';
+    return confirm(i18n.t("portable.install_an_internet_connection_is_required", {
+        name: i18n.ui(entry.name), description: i18n.ui(entry.description), runtime, weights,
+    }));
 }
 
 async function installComponent(entry) {
@@ -131,18 +132,19 @@ async function installComponent(entry) {
             const form = document.createElement('form');
             form.method = 'dialog';
             const label = document.createElement('label');
-            label.textContent = 'Hugging Face read token (optional when HF_TOKEN is set)';
+            const labelText = document.createElement('span');
+            i18n.bind(labelText, 'portable.hugging_face_read_token_optional_when');
             const input = document.createElement('input');
             input.type = 'password';
             input.autocomplete = 'off';
             input.maxLength = 1024;
-            label.append(' ', input);
+            label.append(labelText, ' ', input);
             const start = document.createElement('button');
             start.value = 'install';
-            start.textContent = 'Install';
+            i18n.write(start, i18n.message("portable.install"));
             const cancel = document.createElement('button');
             cancel.value = 'cancel';
-            cancel.textContent = 'Cancel';
+            i18n.write(cancel, i18n.message("home.cancel"));
             form.append(label, ' ', start, ' ', cancel);
             dialog.append(form);
             dialog.addEventListener('close', () => {
@@ -170,23 +172,23 @@ async function ensurePortableComponent(id, status) {
         const label = document.createElement('span');
         const cancel = document.createElement('button');
         cancel.type = 'button';
-        cancel.textContent = 'Cancel installation';
+        i18n.write(cancel, i18n.message("portable.cancel_installation"));
         cancel.className = 'btn-small';
         cancel.addEventListener('click', async () => {
             cancel.disabled = true;
             try { await componentRequest(`/${id}/cancel`, {}); }
-            catch (error) { label.textContent = error.message; }
+            catch (error) { i18n.write(label, i18n.ui(error.message)); }
         });
         status.replaceChildren(label, ' ', cancel);
         while (entry.status === 'Installing') {
-            label.textContent = entry.phase || 'Installing…';
+            i18n.write(label, i18n.ui(entry.phase) || i18n.message("portable.installing"));
             await new Promise(resolve => setTimeout(resolve, 750));
             entry = (await componentRequest()).find(item => item.id === id);
         }
-        status.textContent = entry.phase || (entry.status === 'Installed' ? 'Installed.' : 'Installation cancelled.');
+        i18n.write(status, i18n.ui(entry.phase) || (entry.status === 'Installed' ? i18n.message("portable.installed") : i18n.message("portable.installation_cancelled")));
         return entry.status === 'Installed';
     } catch (error) {
-        status.textContent = error.message;
+        i18n.write(status, i18n.ui(error.message));
         return false;
     }
 }
@@ -212,14 +214,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     const row = document.createElement('div');
                     row.className = 'neural-row';
                     const name = document.createElement('strong');
-                    name.textContent = entry.name;
+                    i18n.write(name, i18n.ui(entry.name));
                     const details = document.createElement('p');
                     details.className = 'neural-role';
-                    const size = entry.bytes ? ` · ${(entry.bytes / 1048576).toFixed(0)} MiB` : '';
-                    details.textContent = `${entry.description} ${entry.status}${size}`;
+                    const size = entry.bytes ? i18n.message('portable.component_size', {size: (entry.bytes / 1048576).toFixed(0)}) : '';
+                    i18n.bind(details, 'portable.component_summary', {
+                        description: i18n.ui(entry.description), status: i18n.ui(entry.status), size,
+                    });
                     const phase = document.createElement('p');
                     phase.className = 'hint';
-                    phase.textContent = entry.pendingRemoval ? 'Restart TolmachEX to finish removal.' : entry.phase || '';
+                    i18n.write(phase, entry.pendingRemoval ? i18n.message("portable.restart_tolmachex_to_finish_removal") : i18n.ui(entry.phase) || '');
                     phase.hidden = !phase.textContent;
                     const actions = document.createElement('div');
                     actions.className = 'component-actions';
@@ -227,11 +231,11 @@ document.addEventListener('DOMContentLoaded', () => {
                         const button = document.createElement('button');
                         button.type = 'button';
                         button.className = 'save-action';
-                        button.textContent = label;
+                        i18n.write(button, label);
                         button.disabled = disabled;
                         button.onclick = async () => {
                             if (action === 'install' && !confirmInstallation(entry)) return;
-                            if (action === 'remove' && !confirm(`Remove ${entry.name}?`)) return;
+                            if (action === 'remove' && !confirm(i18n.t("portable.remove", {name: i18n.ui(entry.name)}))) return;
                             button.disabled = true;
                             try {
                                 if (action === 'install') await installComponent(entry);
@@ -240,22 +244,22 @@ document.addEventListener('DOMContentLoaded', () => {
                                 await render();
                                 if (button.isConnected) button.disabled = false;
                             } catch (error) {
-                                message.textContent = error.message;
+                                i18n.write(message, i18n.ui(error.message));
                                 button.disabled = false;
                             }
                         };
                         actions.append(button);
                     }
-                    if (entry.status === 'Installing') addAction('Cancel', 'cancel');
+                    if (entry.status === 'Installing') addAction(i18n.message("home.cancel"), 'cancel');
                     else if (!entry.pendingRemoval) {
-                        if (entry.status !== 'Installed') addAction(entry.status === 'Error' ? 'Retry' : 'Install', 'install', entry.installBusy);
-                        if (entry.status === 'Installed' || entry.bytes) addAction('Remove', 'remove', entry.installBusy);
+                        if (entry.status !== 'Installed') addAction(entry.status === 'Error' ? i18n.message("portable.retry") : i18n.message("portable.install"), 'install', entry.installBusy);
+                        if (entry.status === 'Installed' || entry.bytes) addAction(i18n.message("portable.remove_2"), 'remove', entry.installBusy);
                     }
                     row.append(name, details, phase, actions);
                     return row;
                 }));
             } catch (error) {
-                message.textContent = error.message;
+                i18n.write(message, i18n.ui(error.message));
             } finally {
                 updating = false;
             }
@@ -284,17 +288,17 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const file = importInput.files[0];
             if (!file) return;
-            if (file.size > 4_000_000) throw new Error('Settings file is too large.');
+            if (file.size > 4_000_000) throw new Error(i18n.t("portable.settings_file_is_too_large"));
             const data = JSON.parse(await file.text());
             const allowed = Object.fromEntries(Object.entries(data)
                 .filter(([key, value]) => importablePreference(key, value)));
-            if (!Object.keys(allowed).length) throw new Error('No supported settings in this file.');
-            if (!confirm('Apply these settings and replace existing values for the same fields?')) return;
+            if (!Object.keys(allowed).length) throw new Error(i18n.t("portable.no_supported_settings_in_this_file"));
+            if (!confirm(i18n.t("portable.apply_these_settings_and_replace_existing"))) return;
             if (portableMode) portablePreferences = portableStorageRequest('/preferences', allowed);
             else for (const [key, value] of Object.entries(allowed)) tolmachPrefs.setItem(key, value);
             location.reload();
         } catch (error) {
-            message.textContent = error.message;
+            i18n.write(message, i18n.ui(error.message));
         } finally {
             importInput.value = '';
         }

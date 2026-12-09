@@ -120,11 +120,13 @@ def prepared_runtime():
 def copy_sources(app):
     def exclude(folder, names):
         types = {'.py', '.md', '.html', '.css', '.js', '.svg', '.png', '.ico'}
+        if Path(folder) == REPO / 'src' / 'static' / 'locales':
+            types.add('.json')
         return [name for name in names if name.startswith(('.', '__pycache__')) or
                 ((Path(folder) / name).is_file() and Path(name).suffix not in types)]
 
     shutil.copytree(REPO / 'src', app / 'src', ignore=exclude)
-    for name in ('desktop.py', 'server.py', 'paths.py', 'components.py', 'verify_component.py',
+    for name in ('desktop.py', 'server.py', 'paths.py', 'components.py', 'verify_component.py', 'localization.py',
                  'requirements-neural.txt'):
         shutil.copy2(PORTABLE / name, app / name)
 
@@ -169,7 +171,7 @@ def build(*, make_zip=False):
         copy_sources(runtime / 'app')
         launcher = stage / 'TolmachEX.exe'
         subprocess.run([str(compiler), '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
-                        '/reference:System.Windows.Forms.dll',
+                        '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll',
                         '/win32icon:' + str(REPO / 'src' / 'static' / 'assets' / 'tolmachex.ico'),
                         '/out:' + str(launcher),
                         str(PORTABLE / 'Launcher.cs')], check=True)
