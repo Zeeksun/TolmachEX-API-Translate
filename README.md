@@ -1,6 +1,10 @@
 <h1 align="center">TolmachEX · Book Translator · V1.0</h1>
 
 <p align="center">
+  <img src="src/static/assets/tolmachex-icon.png" alt="TolmachEX emblem" width="96">
+</p>
+
+<p align="center">
   <b>Translate a whole novel on your own computer.</b><br>
   An independently maintained Windows desktop fork of Tolmach Book Translator.<br>
   Consistent names. Verified edits. Your text stays under your control.
@@ -18,6 +22,8 @@
 </p>
 
 ## Windows 11 Portable
+
+[Download the latest stable Windows x64 Portable release](https://github.com/Zeeksun/TolmachEX-API-Translate/releases/latest). The release page also provides the SHA-256 checksum for the ZIP.
 
 TolmachEX opens in its own desktop window and stores its database, settings, logs, components, and models inside its application folder. It does not open an external browser. Extract the Portable ZIP to a writable folder and run `TolmachEX.exe`. See [Portable setup, migration and updates](portable/PORTABLE.md).
 

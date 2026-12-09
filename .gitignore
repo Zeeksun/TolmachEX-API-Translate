@@ -64,7 +64,8 @@ local-api-keys.*
 /config/
 /cache/
 /temp/
-/TolmachEX.exe
+/*.exe
+/*.zip
 /.tolmachex.lock
 *.whl
 *.epub
