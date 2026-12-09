@@ -63,7 +63,7 @@ After the build, a window shows the full path to `TolmachEX.exe`. Each build has
 
 ## Publish a stable GitHub Release
 
-1. Set the release version in `src/static/version.js` before building. Build the tested stable source with `Build-portable.bat --zip`. For application version `1.1`, the build creates `TolmachEX-v1.1.0-Windows-x64-Portable.zip` and its `.zip.sha256` file.
+1. Set the release version in `src/static/version.js` before building. Build the tested stable source with `Build-portable.bat --zip`. For application version `1.1.1`, the build creates `TolmachEX-v1.1.1-Windows-x64-Portable.zip` and its `.zip.sha256` file. The launcher and updater executables carry the same product and file version metadata.
 2. In [the official GitHub repository](https://github.com/Zeeksun/TolmachEX-API-Translate/releases), create a release with a matching three-part `vX.Y.Z` tag on the stable commit. Attach the generated ZIP and checksum with their original filenames and add the release notes.
 3. Before publishing, verify that GitHub lists the ZIP asset with a `sha256:` digest matching the generated checksum, then publish it as a stable release. The updater reads the digest from the public GitHub API. The checksum file is available for manual downloads. Drafts and prereleases are excluded from the in-app check.
 4. Test with a disposable copy of a previous updater-enabled build and a separate set of test data. That copy must retain the root launcher and the current archive layout. Startup migrations must be transactional and limited to the backed-up `translations.db`, `cache.db` and Portable settings files. Changes that migrate additional storage need a compatible backup and recovery path before distribution through this updater.

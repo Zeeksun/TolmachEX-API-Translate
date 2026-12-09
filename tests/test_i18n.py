@@ -16,6 +16,10 @@ LANGUAGES = {
     'ar': {'zero', 'one', 'two', 'few', 'many', 'other'},
 }
 TOKEN = re.compile(r'\{(/?\d+|[A-Za-z_]\w*)\}')
+RUNTIME_UI_ARGS = {
+    'home.upload_the_source_text_with_1': {'upload', 'prepare'},
+    'home.review_the_list_before_you_start': {'start'},
+}
 PROTECTED = re.compile(
     r'\b(?:TolmachEX(?:\.exe)?|KazKozDev|Zeeksun|Artem Kazakov Kozlov|WebView2|AGPL-3\.0-only|'
     r'OpenAI|Ollama|TranslateGemma|LaBSE|COMET-Kiwi|BGE-M3|GLiNER|Hugging Face|GPT-6 Luna|LOG_LEVEL=DEBUG|'
@@ -34,6 +38,19 @@ def catalog(code):
                       object_pairs_hook=unique_keys)
 
 
+def render(code, key, args=None):
+    message = catalog(code)[key]
+    args = args or {}
+
+    def replace(match):
+        value = args[match.group(1)]
+        if isinstance(value, dict):
+            return render(code, value['key'], value.get('args'))
+        return str(value)
+
+    return re.sub(r'\{([A-Za-z_]\w*)\}', replace, message)
+
+
 def slots_and_variables(text):
     tokens = TOKEN.findall(text)
     slots = set(tokens) & {str(i) for i in range(1, 100)}
@@ -46,6 +63,35 @@ def slots_and_variables(text):
             assert stack and stack.pop() == token[1:], text
     assert not stack, text
     return sorted(tokens)
+
+
+def test_current_job_instructions_reuse_localized_button_labels():
+    page = (STATIC / 'index.html').read_text(encoding='utf-8')
+
+    def args_for(key):
+        tag = re.search(r'<p\b[^>]*data-i18n="' + re.escape(key) + r'"[^>]*>', page).group()
+        encoded = re.search(r"data-i18n-args='([^']+)'", tag).group(1)
+        return json.loads(encoded)
+
+    upload_args = args_for('home.upload_the_source_text_with_1')
+    start_args = args_for('home.review_the_list_before_you_start')
+    assert upload_args == {
+        'upload': {'key': 'home.1_upload', 'args': {}},
+        'prepare': {'key': 'home.prepare', 'args': {}},
+    }
+    assert start_args == {'start': {'key': 'home.2_start', 'args': {}}}
+    assert "JSON.parse(prepareStatus.dataset.i18nArgs || '{}')" in page
+
+    for code in LANGUAGES:
+        upload = render(code, 'home.upload_the_source_text_with_1', upload_args)
+        review = render(code, 'home.review_the_list_before_you_start', start_args)
+        labels = catalog(code)
+        assert labels['home.1_upload'] in upload
+        assert labels['home.prepare'] in upload
+        assert labels['home.2_start'] in review
+        if code != 'en':
+            assert 'UPLOAD' not in upload and 'PREPARE' not in upload
+            assert 'START' not in review
 
 
 @pytest.mark.parametrize('code', LANGUAGES)
@@ -65,7 +111,11 @@ def test_catalog_keys_and_parameters(code):
         for text in variants:
             assert isinstance(text, str) and text.strip() and '\ufffd' not in text, key
             assert not re.search(r'\?{2,}|(?<=\w)\?(?=\w)', text), key
-            assert slots_and_variables(text) == slots_and_variables(source), key
+            source_tokens = set(slots_and_variables(source))
+            translated_tokens = set(slots_and_variables(text))
+            assert source_tokens <= translated_tokens, key
+            runtime_args = RUNTIME_UI_ARGS.get(key, set()) if code != 'en' else set()
+            assert translated_tokens - source_tokens == runtime_args, key
             assert all(name in text for name in PROTECTED.findall(source)), key
 
 

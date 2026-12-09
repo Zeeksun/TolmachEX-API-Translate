@@ -159,9 +159,26 @@ def compile_native(stage, compiler):
              '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll',
              '/win32icon:' + str(REPO / 'src' / 'static' / 'assets' / 'tolmachex.ico')]
     shared = [str(PORTABLE / name) for name in ('Launcher.cs', 'UpdatePaths.cs')]
-    subprocess.run([*flags, '/out:' + str(stage / 'TolmachEX.exe'), *shared], check=True)
-    subprocess.run([*flags, '/main:UpdateWorker', '/out:' + str(stage / 'runtime' / 'TolmachEX.Update.exe'),
-                    *shared, str(PORTABLE / 'UpdateWorker.cs'), str(PORTABLE / 'TrialProcess.cs')], check=True)
+    components = APP_VERSION.split('.')
+    file_version = '.'.join([*components, *(['0'] * (4 - len(components)))])
+    metadata = (
+        'using System.Reflection;\n'
+        f'[assembly: AssemblyVersion("{file_version}")]\n'
+        f'[assembly: AssemblyFileVersion("{file_version}")]\n'
+        f'[assembly: AssemblyInformationalVersion("{APP_VERSION}")]\n'
+        '[assembly: AssemblyTitle("TolmachEX")]\n'
+        '[assembly: AssemblyProduct("TolmachEX")]\n'
+        '[assembly: AssemblyCompany("Zeeksun")]\n'
+    )
+    with tempfile.TemporaryDirectory(prefix='tolmachex-version-') as temporary:
+        assembly_info = Path(temporary) / 'AssemblyInfo.cs'
+        assembly_info.write_text(metadata, encoding='ascii')
+        subprocess.run([*flags, '/out:' + str(stage / 'TolmachEX.exe'), *shared,
+                        str(assembly_info)], check=True)
+        subprocess.run([*flags, '/main:UpdateWorker',
+                        '/out:' + str(stage / 'runtime' / 'TolmachEX.Update.exe'),
+                        *shared, str(PORTABLE / 'UpdateWorker.cs'),
+                        str(PORTABLE / 'TrialProcess.cs'), str(assembly_info)], check=True)
 
 
 def build(*, make_zip=False):

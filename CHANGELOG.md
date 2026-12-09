@@ -2,6 +2,11 @@
 
 Notable changes to Tolmach are documented here.
 
+## [1.1.1] — 2026-12-10
+
+- Fixed the Current Job sidebar instructions in Russian, Spanish, French, Chinese, and Arabic so **UPLOAD**, **PREPARE**, and **START** match the translated interface buttons. The Arabic upload instruction now uses the correct button label.
+- Reused the existing button localization keys in the instructions, keeping their names synchronized when the interface language changes. The English instructions remain unchanged.
+
 ## [1.1] — 2026-12-10
 
 - Added complete interface localization in the six official United Nations languages: English, Arabic, Chinese, French, Russian, and Spanish. The Arabic interface supports right-to-left layout throughout the application.

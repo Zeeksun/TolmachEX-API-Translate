@@ -1,4 +1,4 @@
-<h1 align="center">TolmachEX · Book Translator · V1.1</h1>
+<h1 align="center">TolmachEX · Book Translator · V1.1.1</h1>
 
 <p align="center">
   <img src="src/static/assets/tolmachex-icon.png" alt="TolmachEX emblem" width="96">
