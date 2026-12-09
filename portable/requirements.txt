@@ -1,0 +1,4 @@
+-r ../requirements-core.txt
+pywebview==6.1
+pip==26.2.2
+numpy==1.26.4

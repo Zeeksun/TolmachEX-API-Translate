@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <script src="/portable.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Tolmach — Book Translator</title>
@@ -760,7 +761,7 @@
         // Applied before the body paints, so there's no flash of the wrong theme.
         (function () {
             try {
-                const saved = localStorage.getItem('theme');
+                const saved = tolmachPrefs.getItem('theme');
                 const isDark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
                 document.documentElement.classList.toggle('theme-dark', isDark);
             } catch (e) {}
@@ -1397,7 +1398,7 @@
 
         function rememberActiveTranslation(id) {
             currentTranslationId = id;
-            try { localStorage.setItem(ACTIVE_TRANSLATION_KEY, String(id)); } catch (e) {}
+            try { tolmachPrefs.setItem(ACTIVE_TRANSLATION_KEY, String(id)); } catch (e) {}
         }
 
         function clearActiveJob() {
@@ -1450,7 +1451,7 @@
             const refineBtn = document.getElementById('refineHeaderBtn');
             if (refineBtn) refineBtn.disabled = true;
             setTestButtonsEnabled('1', false);
-            try { localStorage.removeItem(ACTIVE_TRANSLATION_KEY); } catch (e) {}
+            try { tolmachPrefs.removeItem(ACTIVE_TRANSLATION_KEY); } catch (e) {}
         }
 
         // Held for as long as this tab reads a job's SSE, across every await in
@@ -1499,7 +1500,7 @@
         async function restoreActiveTranslation(expectedId) {
             if (!Number.isInteger(expectedId) || expectedId < 1) return;
             let current;
-            try { current = Number(localStorage.getItem(ACTIVE_TRANSLATION_KEY)); } catch (e) { return; }
+            try { current = Number(tolmachPrefs.getItem(ACTIVE_TRANSLATION_KEY)); } catch (e) { return; }
             // New / Start / file pick already moved on — do not clobber them.
             if (current !== expectedId) return;
             await loadTranslationIntoWorkspace(expectedId, { scroll: false, silent: true });
@@ -1520,12 +1521,12 @@
         function rememberWorkspaceField(id) {
             const field = document.getElementById(id);
             if (!field || !WORKSPACE_KEYS[id]) return;
-            try { localStorage.setItem(WORKSPACE_KEYS[id], field.value); } catch (e) {}
+            try { tolmachPrefs.setItem(WORKSPACE_KEYS[id], field.value); } catch (e) {}
         }
 
         function forgetWorkspaceFields() {
             for (const key of Object.values(WORKSPACE_KEYS)) {
-                try { localStorage.removeItem(key); } catch (e) {}
+                try { tolmachPrefs.removeItem(key); } catch (e) {}
             }
         }
 
@@ -1534,7 +1535,7 @@
                 const field = document.getElementById(id);
                 if (!field) continue;
                 let saved = null;
-                try { saved = localStorage.getItem(key); } catch (e) { return; }
+                try { saved = tolmachPrefs.getItem(key); } catch (e) { return; }
                 if (saved === null) continue;
                 // A stored language or genre that this build no longer offers
                 // would set a select to a value with no option behind it.
@@ -1742,15 +1743,18 @@
             }
         }
 
-        const rememberDocument = file => withDocumentStore('readwrite', store => store.put(file, DOCUMENT_KEY));
-        const forgetDocument = () => withDocumentStore('readwrite', store => store.delete(DOCUMENT_KEY));
-        const recallDocument = () => withDocumentStore('readonly', store => store.get(DOCUMENT_KEY));
+        const rememberDocument = file => portableMode
+            ? storePortableDocument(file) : withDocumentStore('readwrite', store => store.put(file, DOCUMENT_KEY));
+        const forgetDocument = () => portableMode
+            ? storePortableDocument(null) : withDocumentStore('readwrite', store => store.delete(DOCUMENT_KEY));
+        const recallDocument = () => portableMode
+            ? loadPortableDocument() : withDocumentStore('readonly', store => store.get(DOCUMENT_KEY));
 
         async function restoreSelectedDocument() {
             // A translation restored from history owns the panels and detaches
             // itself from any selected file, so it is left to do that alone.
             let activeTranslation = null;
-            try { activeTranslation = localStorage.getItem(ACTIVE_TRANSLATION_KEY); } catch (e) {}
+            try { activeTranslation = tolmachPrefs.getItem(ACTIVE_TRANSLATION_KEY); } catch (e) {}
             if (activeTranslation) return;
 
             const file = await recallDocument();
@@ -1776,7 +1780,7 @@
         function toggleTheme() {
             const next = isDarkThemeActive() ? 'light' : 'dark';
             document.documentElement.classList.toggle('theme-dark', next === 'dark');
-            try { localStorage.setItem('theme', next); } catch (e) {}
+            try { tolmachPrefs.setItem('theme', next); } catch (e) {}
             applyThemeButton();
         }
 
@@ -1854,10 +1858,10 @@
             if (!key) return;
             try {
                 if (!sharedAppliedSources.size && preparedSharedRevision === null) {
-                    localStorage.removeItem(key);
+                    tolmachPrefs.removeItem(key);
                     return;
                 }
-                localStorage.setItem(key, JSON.stringify({
+                tolmachPrefs.setItem(key, JSON.stringify({
                     name: sharedGlossaryName(),
                     revision: preparedSharedRevision,
                     applied: Array.from(sharedAppliedSources),
@@ -1868,7 +1872,7 @@
         function loadSharedMarks() {
             const key = sharedMarksStorageKey();
             let saved = {};
-            try { saved = JSON.parse((key && localStorage.getItem(key)) || '{}') || {}; } catch (e) {}
+            try { saved = JSON.parse((key && tolmachPrefs.getItem(key)) || '{}') || {}; } catch (e) {}
             const strings = value => new Set(
                 (Array.isArray(value) ? value : []).filter(item => typeof item === 'string')
             );
@@ -1890,7 +1894,7 @@
         // one pair is meaningless for another.
         function restoreSharedGlossaryChoice() {
             let saved = '';
-            try { saved = localStorage.getItem(sharedGlossaryStorageKey()) || ''; } catch (e) {}
+            try { saved = tolmachPrefs.getItem(sharedGlossaryStorageKey()) || ''; } catch (e) {}
             document.getElementById('sharedGlossaryName').value = saved;
             sharedAppliedSources = new Set();
             preparedSharedRevision = null;
@@ -2199,20 +2203,20 @@
         }
 
         function getFrontierProvider() {
-            let provider = localStorage.getItem('frontierProvider') || 'openai';
+            let provider = tolmachPrefs.getItem('frontierProvider') || 'openai';
             if (provider === 'basisweb') {
                 provider = 'custom';
-                localStorage.setItem('frontierProvider', provider);
-                if (!sessionStorage.getItem('frontierApiKey:custom')) {
-                    const legacyKey = sessionStorage.getItem('frontierApiKey:basisweb');
-                    if (legacyKey) sessionStorage.setItem('frontierApiKey:custom', legacyKey);
+                tolmachPrefs.setItem('frontierProvider', provider);
+                if (!tolmachSession.getItem('frontierApiKey:custom')) {
+                    const legacyKey = tolmachSession.getItem('frontierApiKey:basisweb');
+                    if (legacyKey) tolmachSession.setItem('frontierApiKey:custom', legacyKey);
                 }
-                if (!localStorage.getItem('frontierModel:custom')) {
-                    const legacyModel = localStorage.getItem('frontierModel:basisweb');
-                    if (legacyModel) localStorage.setItem('frontierModel:custom', legacyModel);
+                if (!tolmachPrefs.getItem('frontierModel:custom')) {
+                    const legacyModel = tolmachPrefs.getItem('frontierModel:basisweb');
+                    if (legacyModel) tolmachPrefs.setItem('frontierModel:custom', legacyModel);
                 }
-                localStorage.setItem('frontierBaseUrl', 'https://gapi.basisweb.ru/v1');
-                localStorage.setItem('frontierApiFormat', 'responses');
+                tolmachPrefs.setItem('frontierBaseUrl', 'https://gapi.basisweb.ru/v1');
+                tolmachPrefs.setItem('frontierApiFormat', 'responses');
             }
             return provider;
         }
@@ -2220,8 +2224,8 @@
         async function verifyGlossaryAutomatically() {
             const button = document.getElementById('verifyGlossaryFrontierBtn');
             const provider = getFrontierProvider();
-            const apiKey = sessionStorage.getItem(`frontierApiKey:${provider}`) || '';
-            const model = localStorage.getItem(`frontierModel:${provider}`) || '';
+            const apiKey = tolmachSession.getItem(`frontierApiKey:${provider}`) || '';
+            const model = tolmachPrefs.getItem(`frontierModel:${provider}`) || '';
             const originalLabel = button.textContent;
             button.disabled = true;
             button.textContent = 'Checking…';
@@ -2234,8 +2238,8 @@
                         provider,
                         apiKey,
                         model,
-                        baseUrl: localStorage.getItem('frontierBaseUrl') || '',
-                        apiFormat: localStorage.getItem('frontierApiFormat') || 'responses',
+                        baseUrl: tolmachPrefs.getItem('frontierBaseUrl') || '',
+                        apiFormat: tolmachPrefs.getItem('frontierApiFormat') || 'responses',
                         glossary: document.getElementById('glossary').value,
                         sourceLanguage: document.getElementById('sourceLanguage').value,
                         targetLanguage: document.getElementById('targetLanguage').value,
@@ -3138,10 +3142,10 @@
             const provider = getFrontierProvider();
             return {
                 provider,
-                apiKey: sessionStorage.getItem(`frontierApiKey:${provider}`) || '',
-                model: localStorage.getItem(`frontierModel:${provider}`) || '',
-                baseUrl: localStorage.getItem('frontierBaseUrl') || '',
-                apiFormat: localStorage.getItem('frontierApiFormat') || 'responses',
+                apiKey: tolmachSession.getItem(`frontierApiKey:${provider}`) || '',
+                model: tolmachPrefs.getItem(`frontierModel:${provider}`) || '',
+                baseUrl: tolmachPrefs.getItem('frontierBaseUrl') || '',
+                apiFormat: tolmachPrefs.getItem('frontierApiFormat') || 'responses',
             };
         }
 
@@ -3466,18 +3470,18 @@
             formData.append('file', file);
             formData.append('sourceLanguage', document.getElementById('sourceLanguage').value);
             formData.append('targetLanguage', document.getElementById('targetLanguage').value);
-            let glossaryBackend = localStorage.getItem('glossaryBackend') || 'ollama';
+            let glossaryBackend = tolmachPrefs.getItem('glossaryBackend') || 'ollama';
             const migrationKey = 'glossaryApiIndependentMigrationV1';
-            if (!localStorage.getItem(migrationKey) && ['translation', 'openai_compatible'].includes(glossaryBackend)) {
-                localStorage.setItem('glossaryApiBaseUrl', localStorage.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1');
-                localStorage.setItem('glossaryApiFormat', localStorage.getItem('translationApiFormat') || 'chat_completions');
-                localStorage.setItem('glossaryApiModel', localStorage.getItem('translationApiModel') || 'gpt-6-luna');
-                localStorage.setItem('glossaryApiReasoningEffort', localStorage.getItem('translationApiReasoningEffort') || 'none');
-                const oldKey = sessionStorage.getItem('translationApiKey');
-                if (oldKey) sessionStorage.setItem('glossaryApiKey', oldKey);
-                else sessionStorage.removeItem('glossaryApiKey');
-                localStorage.setItem('glossaryBackend', 'custom_api');
-                localStorage.setItem(migrationKey, 'done');
+            if (!tolmachPrefs.getItem(migrationKey) && ['translation', 'openai_compatible'].includes(glossaryBackend)) {
+                tolmachPrefs.setItem('glossaryApiBaseUrl', tolmachPrefs.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1');
+                tolmachPrefs.setItem('glossaryApiFormat', tolmachPrefs.getItem('translationApiFormat') || 'chat_completions');
+                tolmachPrefs.setItem('glossaryApiModel', tolmachPrefs.getItem('translationApiModel') || 'gpt-6-luna');
+                tolmachPrefs.setItem('glossaryApiReasoningEffort', tolmachPrefs.getItem('translationApiReasoningEffort') || 'none');
+                const oldKey = tolmachSession.getItem('translationApiKey');
+                if (oldKey) tolmachSession.setItem('glossaryApiKey', oldKey);
+                else tolmachSession.removeItem('glossaryApiKey');
+                tolmachPrefs.setItem('glossaryBackend', 'custom_api');
+                tolmachPrefs.setItem(migrationKey, 'done');
                 glossaryBackend = 'custom_api';
             }
             formData.append('glossaryBackend', glossaryBackend);
@@ -3501,6 +3505,14 @@
             appendSharedGlossaryFields(formData);
 
             button.disabled = true;
+            if (portableMode && glossaryBackend === 'ollama') {
+                const originalSelection = selectedFile;
+                const ready = await ensurePortableComponent('local-glossary', status);
+                if (!ready || selectedFile !== originalSelection) {
+                    button.disabled = false;
+                    return;
+                }
+            }
             status.classList.remove('has-errors');
             status.textContent = 'Scanning recurring entities, clustering source variants, and proposing the translation contract — no translation yet…';
             const glossaryField = document.getElementById('glossary');
@@ -3698,7 +3710,7 @@
             // CONTINUE just as Stage 1 enables it.
             let pendingRestoreId = null;
             try {
-                const raw = Number(localStorage.getItem(ACTIVE_TRANSLATION_KEY));
+                const raw = Number(tolmachPrefs.getItem(ACTIVE_TRANSLATION_KEY));
                 if (Number.isInteger(raw) && raw >= 1) pendingRestoreId = raw;
             } catch (e) {}
             loadModels().then(() => restoreActiveTranslation(pendingRestoreId));
@@ -3711,7 +3723,7 @@
             // those should win over whatever the form was last left at.
             // This key was global in older builds.  Remove it once so an old
             // book's terms can never leak into a newly selected document.
-            try { localStorage.removeItem(LEGACY_WORKSPACE_GLOSSARY_KEY); } catch (e) {}
+            try { tolmachPrefs.removeItem(LEGACY_WORKSPACE_GLOSSARY_KEY); } catch (e) {}
             restoreWorkspaceFields();
             // After the languages are back: the remembered name is per pair,
             // and read any earlier it is looked up under the default pair.
@@ -3735,7 +3747,7 @@
 
         // Follow the OS theme live, but only while the user hasn't picked one explicitly.
         window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-            if (localStorage.getItem('theme')) return;
+            if (tolmachPrefs.getItem('theme')) return;
             document.documentElement.classList.toggle('theme-dark', e.matches);
             applyThemeButton();
         });
@@ -3821,7 +3833,7 @@
             document.getElementById('glossary').addEventListener('input', refreshSharedUpdateButton);
             refreshSharedUpdateButton();
             sharedGlossaryField.addEventListener('input', () => {
-                try { localStorage.setItem(sharedGlossaryStorageKey(), sharedGlossaryName()); } catch (e) {}
+                try { tolmachPrefs.setItem(sharedGlossaryStorageKey(), sharedGlossaryName()); } catch (e) {}
                 // What Prepare supplied came from the glossary named then.
                 sharedAppliedSources = new Set();
                 preparedSharedRevision = null;
@@ -3942,6 +3954,12 @@
             }
 
             try {
+                const translationId = currentTranslationId;
+                const component = {
+                    labse_alignment: 'labse', language_id: 'language-id',
+                    comet_kiwi: 'comet', comet_kiwi_final: 'comet',
+                }[testName];
+                if (!await ensurePortableComponent(component, note) || translationId !== currentTranslationId) return;
                 const modelBasedTests = new Set([
                     'backtranslation_chrf', 'llm_judge_stage1',
                     'llm_judge_stage2', 'llm_judge_final',
@@ -3950,7 +3968,7 @@
                     ? document.getElementById('judgeModel')
                     : null;
 
-                const response = await fetch(`${API_URL}/evaluate/${currentTranslationId}/${testName}`, {
+                const response = await fetch(`${API_URL}/evaluate/${translationId}/${testName}`, {
                     method: 'POST',
                     headers: judgeSelect ? { 'Content-Type': 'application/json' } : undefined,
                     body: judgeSelect ? JSON.stringify({ judge_model: judgeSelect.value }) : undefined,
@@ -4187,27 +4205,27 @@
         };
 
         function getTranslationApiSettingsForStart() {
-            let baseUrl = localStorage.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1';
-            let apiFormat = localStorage.getItem('translationApiFormat');
+            let baseUrl = tolmachPrefs.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1';
+            let apiFormat = tolmachPrefs.getItem('translationApiFormat');
             if (baseUrl.replace(/\/+$/, '').endsWith('/responses')) {
                 baseUrl = baseUrl.replace(/\/+$/, '').slice(0, -'/responses'.length);
                 apiFormat = 'responses';
-                localStorage.setItem('translationApiBaseUrl', baseUrl);
-                localStorage.setItem('translationApiFormat', apiFormat);
+                tolmachPrefs.setItem('translationApiBaseUrl', baseUrl);
+                tolmachPrefs.setItem('translationApiFormat', apiFormat);
             }
             return {
-                backend: localStorage.getItem('translationBackend') || 'ollama',
+                backend: tolmachPrefs.getItem('translationBackend') || 'ollama',
                 baseUrl,
                 apiFormat: apiFormat || 'chat_completions',
-                model: localStorage.getItem('translationApiModel') || 'gpt-6-luna',
-                reasoningEffort: localStorage.getItem('translationApiReasoningEffort') || 'none',
-                apiKey: sessionStorage.getItem('translationApiKey') || '',
+                model: tolmachPrefs.getItem('translationApiModel') || 'gpt-6-luna',
+                reasoningEffort: tolmachPrefs.getItem('translationApiReasoningEffort') || 'none',
+                apiKey: tolmachSession.getItem('translationApiKey') || '',
             };
         }
 
         function getGlossaryApiSettings() {
-            let baseUrl = localStorage.getItem('glossaryApiBaseUrl') || 'https://api.openai.com/v1';
-            let apiFormat = localStorage.getItem('glossaryApiFormat') || 'chat_completions';
+            let baseUrl = tolmachPrefs.getItem('glossaryApiBaseUrl') || 'https://api.openai.com/v1';
+            let apiFormat = tolmachPrefs.getItem('glossaryApiFormat') || 'chat_completions';
             if (baseUrl.replace(/\/+$/, '').endsWith('/responses')) {
                 baseUrl = baseUrl.replace(/\/+$/, '').slice(0, -'/responses'.length);
                 apiFormat = 'responses';
@@ -4215,9 +4233,9 @@
             return {
                 baseUrl,
                 apiFormat,
-                model: localStorage.getItem('glossaryApiModel') || 'gpt-6-luna',
-                reasoningEffort: localStorage.getItem('glossaryApiReasoningEffort') || 'none',
-                apiKey: sessionStorage.getItem('glossaryApiKey') || '',
+                model: tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna',
+                reasoningEffort: tolmachPrefs.getItem('glossaryApiReasoningEffort') || 'none',
+                apiKey: tolmachSession.getItem('glossaryApiKey') || '',
             };
         }
 
@@ -4239,7 +4257,7 @@
         function syncModelsFromSettings() {
             for (const [selectId, storageKey] of Object.entries(MODEL_PREFERENCE_KEYS)) {
                 const select = document.getElementById(selectId);
-                const saved = localStorage.getItem(storageKey);
+                const saved = tolmachPrefs.getItem(storageKey);
                 if (select && saved && [...select.options].some(option => option.value === saved)) {
                     select.value = saved;
                 }
@@ -4284,7 +4302,7 @@
                     `<option value="${model.name}">${modelLabel(model)}</option>`
                 ).join('');
                 modelSelect.innerHTML = optionsFor(models);
-                const savedTranslationModel = localStorage.getItem('translationModel');
+                const savedTranslationModel = tolmachPrefs.getItem('translationModel');
                 modelSelect.value = models.some(model => model.name === savedTranslationModel)
                     ? savedTranslationModel
                     : models.some(model => model.name === PREFERRED_MODEL)
@@ -4303,7 +4321,7 @@
                     return;
                 } else {
                     const valueFor = key => {
-                        const saved = localStorage.getItem(key);
+                        const saved = tolmachPrefs.getItem(key);
                         return instructModels.some(model => model.name === saved)
                             ? saved
                             : instructModels.some(model => model.name === modelSelect.value)
@@ -4316,7 +4334,7 @@
                     // The Stage 2 verifier must not be the model that wrote the
                     // edit, so an unset preference falls back to the judge
                     // rather than to the refinement model.
-                    const savedVerifier = localStorage.getItem('verifierModel');
+                    const savedVerifier = tolmachPrefs.getItem('verifierModel');
                     verifierSelect.value = instructModels.some(model => model.name === savedVerifier)
                         ? savedVerifier
                         : judgeSelect.value;
@@ -4729,7 +4747,7 @@
         // What Continue does with the draft; chosen in Settings.
         function savedRefinementMode() {
             let saved = null;
-            try { saved = localStorage.getItem('refinementMode'); } catch (e) {}
+            try { saved = tolmachPrefs.getItem('refinementMode'); } catch (e) {}
             return ['auto', 'manual', 'skip'].includes(saved) ? saved : 'auto';
         }
 

@@ -414,10 +414,10 @@ def test_the_settings_page_offers_one_choice_for_glossary_preparation():
     assert 'Same settings as Translation' not in settings_page
     assert 'getTranslationApiSettingsForStart()' not in settings_page
     assert 'glossaryApiIndependentMigrationV1' in settings_page
-    assert "sessionStorage.setItem('glossaryApiKey', oldKey)" in settings_page
+    assert "tolmachSession.setItem('glossaryApiKey', oldKey)" in settings_page
     assert 'id="entityModel"' not in settings_page
     # The main page must not send a stale saved preference for the role it no
     # longer offers, or the two passes would silently split again.
     assert 'entityModel' not in main_page
     assert "getGlossaryApiSettings() : getTranslationApiSettingsForStart()" not in main_page
-    assert "localStorage.getItem('glossaryApiBaseUrl') || localStorage.getItem('translationApiBaseUrl')" not in main_page
+    assert "tolmachPrefs.getItem('glossaryApiBaseUrl') || tolmachPrefs.getItem('translationApiBaseUrl')" not in main_page

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <script src="/portable.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Glossary Manager — Tolmach</title>
@@ -8,7 +9,7 @@
     <link rel="stylesheet" href="/glossary-manager.css">
     <script>
         try {
-            const theme = localStorage.getItem('theme');
+            const theme = tolmachPrefs.getItem('theme');
             document.documentElement.classList.toggle('theme-dark', theme ? theme === 'dark'
                 : matchMedia('(prefers-color-scheme: dark)').matches);
         } catch (error) {}

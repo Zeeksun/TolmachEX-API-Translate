@@ -56,7 +56,9 @@ PROVIDERS: Dict[str, Dict[str, str]] = {
 }
 
 FRONTIER_READ_TIMEOUT = 600
-LOCAL_ENV_FILE = Path(__file__).resolve().parents[1] / '.env.local'
+LOCAL_ENV_FILE = Path(os.environ.get(
+    'TOLMACH_PORTABLE_CONFIG', Path(__file__).resolve().parents[1],
+)) / '.env.local'
 LOCAL_ENV_NAMES = {
     'OPENAI_API_KEY',
     'CUSTOM_API_KEY',

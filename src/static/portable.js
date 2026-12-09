@@ -1,0 +1,270 @@
+// The browser edition keeps its original storage. The Windows window uses
+// files for durable settings and a process-only store for provider keys.
+const portableMode = Boolean(window.chrome?.webview);
+const portableApi = '/api/portable';
+
+function portableStorageRequest(path, payload) {
+    const xhr = new XMLHttpRequest();
+    xhr.open(payload === undefined ? 'GET' : 'POST', portableApi + path, false);
+    if (payload !== undefined) xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.send(payload === undefined ? null : JSON.stringify(payload));
+    if (xhr.status !== 200) throw new Error('TolmachEX could not access its local storage.');
+    return JSON.parse(xhr.responseText);
+}
+
+let portablePreferences = portableMode ? portableStorageRequest('/preferences') : null;
+const tolmachPrefs = portableMode ? {
+    getItem: key => Object.hasOwn(portablePreferences, key) ? portablePreferences[key] : null,
+    setItem: (key, value) => {
+        const text = String(value);
+        if (portablePreferences[key] !== text) {
+            portablePreferences = portableStorageRequest('/preferences', {[key]: text});
+        }
+    },
+    removeItem: key => {
+        if (Object.hasOwn(portablePreferences, key)) {
+            portablePreferences = portableStorageRequest('/preferences', {[key]: null});
+        }
+    },
+} : window.localStorage;
+
+const tolmachSession = portableMode ? {
+    getItem: key => portableStorageRequest('/session', {key}),
+    setItem: (key, value) => portableStorageRequest('/session', {key, value: String(value)}),
+    removeItem: key => portableStorageRequest('/session', {key, value: null}),
+} : window.sessionStorage;
+
+const preferenceKeys = /^(?:theme|(?:workspaceSourceLanguage|workspaceTargetLanguage|workspaceGenre)|refinementMode|(?:translation|entity|judge|refinement|verifier|glossary|generalInstruct)Model|(?:translation|glossary)Backend|glossaryApiIndependentMigrationV1|frontier(?:Provider|BaseUrl|ApiFormat)|(?:translation|glossary)Api(?:BaseUrl|Format|Model|ReasoningEffort)|(?:frontierModel|sharedGlossary|sharedGlossaryMarks):[A-Za-z0-9:_-]{1,160})$/;
+
+function importablePreference(key, value) {
+    if (!preferenceKeys.test(key) || typeof value !== 'string' || value.length > 400000) return false;
+    if (value && key.endsWith('BaseUrl')) {
+        try {
+            const url = new URL(value);
+            return ['https:', 'http:'].includes(url.protocol)
+                && !url.username && !url.password && !url.search && !url.hash;
+        } catch { return false; }
+    }
+    return true;
+}
+
+let portableDocumentWrites = Promise.resolve();
+function storePortableDocument(file) {
+    portableDocumentWrites = portableDocumentWrites.catch(() => {}).then(async () => {
+        const body = file ? new FormData() : undefined;
+        if (file) body.append('file', file);
+        const response = await fetch(portableApi + '/document', {
+            method: file ? 'PUT' : 'DELETE', body,
+        });
+        if (!response.ok) throw new Error('Could not save the selected document in the workspace.');
+    });
+    return portableDocumentWrites.catch(error => console.warn(error.message));
+}
+
+async function loadPortableDocument() {
+    try {
+        await portableDocumentWrites;
+        const response = await fetch(portableApi + '/document');
+        if (response.ok) {
+            const name = decodeURIComponent(response.headers.get('X-Document-Name'));
+            return new File([await response.blob()], name);
+        }
+    } catch (error) {
+        console.warn('Could not restore the selected document:', error);
+    }
+    return null;
+}
+
+async function componentRequest(path = '', data) {
+    const response = await fetch(portableApi + '/components' + path, data === undefined ? {} : {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Component operation failed.');
+    return payload;
+}
+
+function confirmInstallation(entry) {
+    const stack = Math.round(entry.runtimeDownloadBytes / 1000000);
+    const runtime = stack ? `\nShared libraries: about ${stack} MB before cached files are counted.` : '';
+    const weights = entry.id !== 'neural-runtime' ? '\nModel download size depends on the cached weights.' : '';
+    return confirm(`Install ${entry.name}?\n\n${entry.description}${runtime}${weights}\n\nAn internet connection is required to download any missing files.`);
+}
+
+async function installComponent(entry) {
+    let hfToken;
+    if (entry.id === 'comet') {
+        hfToken = await new Promise(resolve => {
+            const dialog = document.createElement('dialog');
+            const form = document.createElement('form');
+            form.method = 'dialog';
+            const label = document.createElement('label');
+            label.textContent = 'Hugging Face read token (optional when HF_TOKEN is set)';
+            const input = document.createElement('input');
+            input.type = 'password';
+            input.autocomplete = 'off';
+            input.maxLength = 1024;
+            label.append(' ', input);
+            const start = document.createElement('button');
+            start.value = 'install';
+            start.textContent = 'Install';
+            const cancel = document.createElement('button');
+            cancel.value = 'cancel';
+            cancel.textContent = 'Cancel';
+            form.append(label, ' ', start, ' ', cancel);
+            dialog.append(form);
+            dialog.addEventListener('close', () => {
+                resolve(dialog.returnValue === 'install' ? input.value.trim() : null);
+                dialog.remove();
+            }, {once: true});
+            document.body.append(dialog);
+            dialog.showModal();
+        });
+        if (hfToken === null) return null;
+    }
+    return componentRequest(`/${entry.id}/install`, {hfToken});
+}
+
+async function ensurePortableComponent(id, status) {
+    if (!portableMode || !id) return true;
+    try {
+        let entry = (await componentRequest()).find(item => item.id === id);
+        if (entry.status === 'Installed') return true;
+        if (entry.status !== 'Installing') {
+            if (!confirmInstallation(entry)) return false;
+            entry = await installComponent(entry);
+            if (!entry) return false;
+        }
+        const label = document.createElement('span');
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = 'Cancel installation';
+        cancel.className = 'btn-small';
+        cancel.addEventListener('click', async () => {
+            cancel.disabled = true;
+            try { await componentRequest(`/${id}/cancel`, {}); }
+            catch (error) { label.textContent = error.message; }
+        });
+        status.replaceChildren(label, ' ', cancel);
+        while (entry.status === 'Installing') {
+            label.textContent = entry.phase || 'Installing…';
+            await new Promise(resolve => setTimeout(resolve, 750));
+            entry = (await componentRequest()).find(item => item.id === id);
+        }
+        status.textContent = entry.phase || (entry.status === 'Installed' ? 'Installed.' : 'Installation cancelled.');
+        return entry.status === 'Installed';
+    } catch (error) {
+        status.textContent = error.message;
+        return false;
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const management = document.getElementById('manageComponents');
+    if (management && portableMode) {
+        management.hidden = false;
+        document.getElementById('sourceNeuralComponents').hidden = true;
+        const list = document.getElementById('componentList');
+        const message = document.getElementById('componentMessage');
+        let previous = '';
+        let updating = false;
+        async function render() {
+            if (updating) return;
+            updating = true;
+            try {
+                const entries = await componentRequest();
+                const next = JSON.stringify(entries);
+                if (previous === next) return;
+                previous = next;
+                list.replaceChildren(...entries.map(entry => {
+                    const row = document.createElement('div');
+                    row.className = 'neural-row';
+                    const name = document.createElement('strong');
+                    name.textContent = entry.name;
+                    const details = document.createElement('p');
+                    details.className = 'neural-role';
+                    const size = entry.bytes ? ` · ${(entry.bytes / 1048576).toFixed(0)} MiB` : '';
+                    details.textContent = `${entry.description} ${entry.status}${size}`;
+                    const phase = document.createElement('p');
+                    phase.className = 'hint';
+                    phase.textContent = entry.pendingRemoval ? 'Restart TolmachEX to finish removal.' : entry.phase || '';
+                    phase.hidden = !phase.textContent;
+                    const actions = document.createElement('div');
+                    actions.className = 'component-actions';
+                    function addAction(label, action, disabled = false) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = 'save-action';
+                        button.textContent = label;
+                        button.disabled = disabled;
+                        button.onclick = async () => {
+                            if (action === 'install' && !confirmInstallation(entry)) return;
+                            if (action === 'remove' && !confirm(`Remove ${entry.name}?`)) return;
+                            button.disabled = true;
+                            try {
+                                if (action === 'install') await installComponent(entry);
+                                else await componentRequest(`/${entry.id}/${action}`, {confirmed: true});
+                                message.textContent = '';
+                                await render();
+                                if (button.isConnected) button.disabled = false;
+                            } catch (error) {
+                                message.textContent = error.message;
+                                button.disabled = false;
+                            }
+                        };
+                        actions.append(button);
+                    }
+                    if (entry.status === 'Installing') addAction('Cancel', 'cancel');
+                    else if (!entry.pendingRemoval) {
+                        if (entry.status !== 'Installed') addAction(entry.status === 'Error' ? 'Retry' : 'Install', 'install', entry.installBusy);
+                        if (entry.status === 'Installed' || entry.bytes) addAction('Remove', 'remove', entry.installBusy);
+                    }
+                    row.append(name, details, phase, actions);
+                    return row;
+                }));
+            } catch (error) {
+                message.textContent = error.message;
+            } finally {
+                updating = false;
+            }
+        }
+        render();
+        setInterval(render, 1500);
+    }
+
+    const exportButton = document.getElementById('exportPortableSettings');
+    if (!exportButton) return;
+    const importInput = document.getElementById('importPortableSettings');
+    const message = document.getElementById('portableSettingsMessage');
+    exportButton.onclick = () => {
+        const entries = Object.entries(portableMode ? portablePreferences : localStorage)
+            .filter(([key, value]) => importablePreference(key, value));
+        const file = new Blob([JSON.stringify(Object.fromEntries(entries), null, 2)], {type: 'application/json'});
+        const url = URL.createObjectURL(file);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'tolmachex-settings.json';
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+    };
+    document.getElementById('pickPortableSettings').onclick = () => importInput.click();
+    importInput.onchange = async () => {
+        try {
+            const file = importInput.files[0];
+            if (!file) return;
+            if (file.size > 4_000_000) throw new Error('Settings file is too large.');
+            const data = JSON.parse(await file.text());
+            const allowed = Object.fromEntries(Object.entries(data)
+                .filter(([key, value]) => importablePreference(key, value)));
+            if (!Object.keys(allowed).length) throw new Error('No supported settings in this file.');
+            if (!confirm('Apply these settings and replace existing values for the same fields?')) return;
+            if (portableMode) portablePreferences = portableStorageRequest('/preferences', allowed);
+            else for (const [key, value] of Object.entries(allowed)) tolmachPrefs.setItem(key, value);
+            location.reload();
+        } catch (error) {
+            message.textContent = error.message;
+        } finally {
+            importInput.value = '';
+        }
+    };
+});

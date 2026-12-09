@@ -445,7 +445,7 @@ function describeTheme() {
 
 $('theme').onclick = () => {
     const dark = document.documentElement.classList.toggle('theme-dark');
-    try { localStorage.setItem('theme', dark ? 'dark' : 'light'); } catch (error) {}
+    try { tolmachPrefs.setItem('theme', dark ? 'dark' : 'light'); } catch (error) {}
     describeTheme();
 };
 describeTheme();

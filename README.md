@@ -17,6 +17,10 @@
   </video>
 </p>
 
+## Windows 11 Portable
+
+The Windows x64 Portable distribution opens in a native window using WebView2. Build it with `python portable/build.py` or extract the built ZIP and open `TolmachEX.exe`. See [Portable setup, migration and updates](portable/PORTABLE.md).
+
 ## Get started in one command
 
 ```bash

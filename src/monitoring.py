@@ -183,6 +183,7 @@ class AppMonitor:
                 text=True,
                 timeout=3,
                 check=False,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
             )
         except (FileNotFoundError, subprocess.TimeoutExpired):
             return {'status': 'Unavailable', 'model': 'Ollama not reachable'}

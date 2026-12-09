@@ -225,7 +225,7 @@ def test_client_drops_legacy_global_glossary_storage():
     ).read_text(encoding='utf-8')
 
     assert "glossary: 'workspaceGlossary'" not in index_html
-    assert "localStorage.removeItem(LEGACY_WORKSPACE_GLOSSARY_KEY)" in index_html
+    assert "tolmachPrefs.removeItem(LEGACY_WORKSPACE_GLOSSARY_KEY)" in index_html
     assert "crypto.subtle.digest('SHA-256'" in index_html
     assert 'workspace-glossary/' in index_html
 

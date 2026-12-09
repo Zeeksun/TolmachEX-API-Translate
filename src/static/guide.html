@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <script src="/portable.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Guide — Tolmach</title>
@@ -122,7 +123,7 @@
     <script>
         (function () {
             try {
-                const saved = localStorage.getItem('theme');
+                const saved = tolmachPrefs.getItem('theme');
                 const isDark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
                 document.documentElement.classList.toggle('theme-dark', isDark);
             } catch (e) {}
@@ -366,11 +367,11 @@
         document.getElementById('themeToggle').addEventListener('click', () => {
             const next = isDarkThemeActive() ? 'light' : 'dark';
             document.documentElement.classList.toggle('theme-dark', next === 'dark');
-            try { localStorage.setItem('theme', next); } catch (e) {}
+            try { tolmachPrefs.setItem('theme', next); } catch (e) {}
             applyThemeButton();
         });
         window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', event => {
-            if (localStorage.getItem('theme')) return;
+            if (tolmachPrefs.getItem('theme')) return;
             document.documentElement.classList.toggle('theme-dark', event.matches);
             applyThemeButton();
         });

@@ -1,30 +1,10 @@
-# What the app needs to run, and nothing else. The launcher installs this file
-# on every start, so a package that is not required to translate a book belongs
-# elsewhere: test and lint tooling in requirements-dev.txt.
-#
-# The quality models used to live in separate optional files. They no longer do:
-# a test that reports "dependency not installed" instead of a number is a test
-# nobody runs, and torch — the one genuinely heavy thing — is pulled in by
-# sentence-transformers regardless. Model weights are still fetched on first
-# use, not at install time.
-Flask==3.1.3
-requests==2.33.0
-psutil==5.9.6
-EbookLib==0.19
-beautifulsoup4==4.12.3
-# Text extraction from uploaded PDFs. Pure Python, no system dependency: the
-# launcher installs this file unattended, so a package needing poppler or a
-# compiler is not an option here. Read-only — nothing exports PDF.
-pypdf==6.19.0
-# Word .docx uploads. Pure Python; chapters come from Heading 1 when present.
-python-docx==1.1.2
-# chrF, for the backtranslation diagnostic.
-sacrebleu==2.4.3
+# The source launcher keeps all features available. Windows Portable
+# uses requirements-core.txt and installs the neural stack on demand.
+-r requirements-core.txt
 # Local multilingual named-entity extraction used by Stage 0 Prepare.
 gliner==0.2.28
 # Prepare also clusters recurring source variants before target renderings are proposed.
 sentence-transformers==5.7.0
-rapidfuzz==3.9.7
 # COMET-Kiwi, the reference-free quality estimate on the Tests panel. Torch is
 # already here through sentence-transformers, so this adds lightning and a few
 # small packages, not a second deep-learning stack; the multi-GB checkpoint is

@@ -23,6 +23,7 @@ def test_builder_source_is_english_and_reusable(monkeypatch):
     monkeypatch.setattr(build_glossary, 'extract', lambda *args, **kwargs: raw_records)
     monkeypatch.setattr(build_glossary, 'embed', lambda *args, **kwargs: None)
     monkeypatch.setattr(build_glossary, 'candidate_pairs', lambda *args, **kwargs: ([], []))
+    monkeypatch.setattr(build_glossary, 'select_device', lambda: 'cpu')
 
     glossary, review_queue = build_glossary.build_document_glossary('Mr. Fenwick arrived three times.')
 

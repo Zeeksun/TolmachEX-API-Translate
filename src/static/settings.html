@@ -1,12 +1,14 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <script src="/portable.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Settings — Tolmach</title>
     <link rel="icon" href="/static/assets/tolmach-favicon.svg" type="image/svg+xml">
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
+        .component-actions { display:flex; flex-wrap:wrap; gap:18px; margin-top:5px; }
         :root { --canvas:#f7f8f9; --paper:#fff; --ink:#111827; --muted:#6b7280; --faint:#9ca3af; --line:#e5e7eb; --soft:#f0f1f3; --accent:#5b7c99; --accent-dark:#46647c; --warning:#a16207; }
         :root.theme-dark { --canvas:#17181c; --paper:#1f2126; --ink:#e8e9ec; --muted:#9195a1; --faint:#6b6f7b; --line:#2c2e35; --soft:#26282e; --accent:#86a4bd; --accent-dark:#a2bdd1; --warning:#facc15; }
         body { min-height:100vh; background:var(--canvas); color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; -webkit-font-smoothing:antialiased; }
@@ -34,7 +36,7 @@
         @media (max-width:640px) { .app-topbar { align-items:flex-start; flex-direction:column; gap:12px; }.local-status { flex-wrap:wrap; }.card { padding:20px; } }
     </style>
     <script>
-        (function () { try { const saved = localStorage.getItem('theme'); document.documentElement.classList.toggle('theme-dark', saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) {} })();
+        (function () { try { const saved = tolmachPrefs.getItem('theme'); document.documentElement.classList.toggle('theme-dark', saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) {} })();
     </script>
 </head>
 <body>
@@ -50,7 +52,7 @@
             <div class="page-head">
                 <div class="eyebrow">Settings</div>
                 <h1>Choose a model for each role</h1>
-                <p>Tolmach separates glossary preparation, translation, editing, verification, and quality checks into distinct LLM roles. Configure them on the left; the built-in neural components on the right.</p>
+                <p>Choose models for glossary preparation, translation, editing, and verification. The right panel shows the neural components used by local glossary preparation and quality checks.</p>
             </div>
             <div class="settings-columns">
             <section class="card">
@@ -95,8 +97,14 @@
                 <div class="actions"><button type="button" class="save-action" id="saveSettings" disabled>Save setup</button><span class="saved" id="saveStatus" aria-live="polite"></span></div>
             </section>
             <div class="settings-stack">
-            <section class="card">
-                <p>Built-in components selected by Tolmach, not Ollama roles you choose. GLiNER and BGE-M3 run during Prepare only with Local Ollama Glossary preparation; External API Glossary preparation skips both. LaBSE, XLM-R language detection, and COMET-Kiwi run only when you start their individual Quality Check tests.</p>
+            <section class="card" id="manageComponents" hidden>
+                <h2>Manage Components</h2>
+                <p>Install local models for glossary preparation and quality checks.</p>
+                <div class="neural-list" id="componentList"></div>
+                <p id="componentMessage" role="status"></p>
+            </section>
+            <section class="card" id="sourceNeuralComponents">
+                <p>GLiNER and BGE-M3 run during Prepare with Local Ollama Glossary preparation. LaBSE, XLM-R language detection, and COMET-Kiwi run when you start their individual Quality Check tests.</p>
                 <div class="neural-list">
                     <div class="neural-row"><div><div class="neural-name">GLiNER multilingual NER</div><p class="neural-role">Runs during Prepare only with Local Ollama Glossary preparation. It scans the source for candidate people, places, organisations, objects, and titles; External API mode performs extraction remotely instead. Its weights download and cache on first use. <a href="https://huggingface.co/urchade/gliner_multi-v2.1" target="_blank" rel="noopener">Model page on Hugging Face</a>.</p></div><span class="neural-kind">Entity recognition</span></div>
                     <div class="neural-row"><div><div class="neural-name">BGE-M3</div><p class="neural-role">Runs after entity collection during Prepare only with Local Ollama Glossary preparation. It compares candidate wording and context; External API mode uses the remote model instead. Its weights download and cache on first use. <a href="https://huggingface.co/BAAI/bge-m3" target="_blank" rel="noopener">Model page on Hugging Face</a>.</p></div><span class="neural-kind">Embedding</span></div>
@@ -142,6 +150,12 @@
                 <p>You are also responsible for reviewing and complying with the licenses, terms of service, and usage restrictions of all models and third-party dependencies (including commercial APIs), as well as any limitations on the use of generated output. Tolmach does not verify or guarantee compliance with any third-party terms.</p>
                 <p>Machine translation may contain errors, omissions, or fabricated content — proofreading before publication is strongly recommended. Text is processed locally by default; if you configure remote models, your source text may be sent to those providers under their own terms.</p>
                 <p>Tolmach is provided “as is”, without warranties of any kind. The author (KazKozDev) and contributors accept no liability for any use of the software or its output. Tolmach is not affiliated with or endorsed by the providers of any third-party models; all trademarks belong to their respective owners.</p>
+                <div class="component-actions">
+                    <button class="save-action" type="button" id="exportPortableSettings">Export settings</button>
+                    <button class="save-action" type="button" id="pickPortableSettings">Import settings</button>
+                    <input type="file" id="importPortableSettings" accept=".json,application/json" hidden>
+                </div>
+                <p id="portableSettingsMessage" role="status"></p>
                 <p>Source code: <a href="https://github.com/KazKozDev/book-translator" target="_blank" rel="noopener noreferrer">https://github.com/KazKozDev/book-translator</a></p>
             </div>
         </footer>
@@ -169,8 +183,8 @@
         const refinementModel = document.getElementById('refinementModel');
         const verifierModel = document.getElementById('verifierModel');
         const refinementMode = document.getElementById('refinementMode');
-        try { const savedMode = localStorage.getItem('refinementMode'); if ([...refinementMode.options].some(option => option.value === savedMode)) refinementMode.value = savedMode; } catch (e) {}
-        refinementMode.addEventListener('change', () => { try { localStorage.setItem('refinementMode', refinementMode.value); } catch (e) {} });
+        try { const savedMode = tolmachPrefs.getItem('refinementMode'); if ([...refinementMode.options].some(option => option.value === savedMode)) refinementMode.value = savedMode; } catch (e) {}
+        refinementMode.addEventListener('change', () => { try { tolmachPrefs.setItem('refinementMode', refinementMode.value); } catch (e) {} });
         const generalInstructModel = document.getElementById('generalInstructModel');
         const judgeModel = document.getElementById('judgeModel');
         const hint = document.getElementById('translationHint');
@@ -202,41 +216,41 @@
             externalGlossarySettings.hidden = glossaryBackend.value !== 'custom_api';
         }
         function loadTranslationApiSettings() {
-            translationBackend.value = localStorage.getItem('translationBackend') || 'ollama';
-            const storedGlossaryBackend = localStorage.getItem('glossaryBackend') || 'ollama';
+            translationBackend.value = tolmachPrefs.getItem('translationBackend') || 'ollama';
+            const storedGlossaryBackend = tolmachPrefs.getItem('glossaryBackend') || 'ollama';
             const migrationKey = 'glossaryApiIndependentMigrationV1';
-            if (!localStorage.getItem(migrationKey) && ['translation', 'openai_compatible'].includes(storedGlossaryBackend)) {
-                localStorage.setItem('glossaryApiBaseUrl', localStorage.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1');
-                localStorage.setItem('glossaryApiFormat', localStorage.getItem('translationApiFormat') || 'chat_completions');
-                localStorage.setItem('glossaryApiModel', localStorage.getItem('translationApiModel') || 'gpt-6-luna');
-                localStorage.setItem('glossaryApiReasoningEffort', localStorage.getItem('translationApiReasoningEffort') || 'none');
-                const oldKey = sessionStorage.getItem('translationApiKey');
-                if (oldKey) sessionStorage.setItem('glossaryApiKey', oldKey);
-                else sessionStorage.removeItem('glossaryApiKey');
-                localStorage.setItem('glossaryBackend', 'custom_api');
+            if (!tolmachPrefs.getItem(migrationKey) && ['translation', 'openai_compatible'].includes(storedGlossaryBackend)) {
+                tolmachPrefs.setItem('glossaryApiBaseUrl', tolmachPrefs.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1');
+                tolmachPrefs.setItem('glossaryApiFormat', tolmachPrefs.getItem('translationApiFormat') || 'chat_completions');
+                tolmachPrefs.setItem('glossaryApiModel', tolmachPrefs.getItem('translationApiModel') || 'gpt-6-luna');
+                tolmachPrefs.setItem('glossaryApiReasoningEffort', tolmachPrefs.getItem('translationApiReasoningEffort') || 'none');
+                const oldKey = tolmachSession.getItem('translationApiKey');
+                if (oldKey) tolmachSession.setItem('glossaryApiKey', oldKey);
+                else tolmachSession.removeItem('glossaryApiKey');
+                tolmachPrefs.setItem('glossaryBackend', 'custom_api');
             }
-            if (!localStorage.getItem(migrationKey)) localStorage.setItem(migrationKey, 'done');
-            glossaryBackend.value = localStorage.getItem('glossaryBackend') === 'custom_api' ? 'custom_api' : 'ollama';
-            let savedBase = localStorage.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1';
-            let savedFormat = localStorage.getItem('translationApiFormat');
+            if (!tolmachPrefs.getItem(migrationKey)) tolmachPrefs.setItem(migrationKey, 'done');
+            glossaryBackend.value = tolmachPrefs.getItem('glossaryBackend') === 'custom_api' ? 'custom_api' : 'ollama';
+            let savedBase = tolmachPrefs.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1';
+            let savedFormat = tolmachPrefs.getItem('translationApiFormat');
             if (savedBase.startsWith('https://gapi.basisweb.ru/v1/responses')) {
                 savedBase = 'https://gapi.basisweb.ru/v1'; savedFormat = 'responses';
-                localStorage.setItem('translationApiBaseUrl', savedBase);
-                localStorage.setItem('translationApiFormat', savedFormat);
+                tolmachPrefs.setItem('translationApiBaseUrl', savedBase);
+                tolmachPrefs.setItem('translationApiFormat', savedFormat);
             }
             translationApiBaseUrl.value = savedBase;
             translationApiFormat.value = savedFormat || 'chat_completions';
-            translationApiModel.value = localStorage.getItem('translationApiModel') || 'gpt-6-luna';
-            translationApiReasoningEffort.value = localStorage.getItem('translationApiReasoningEffort') || 'none';
-            translationApiKey.value = sessionStorage.getItem('translationApiKey') || '';
-            let glossaryBase = localStorage.getItem('glossaryApiBaseUrl') || 'https://api.openai.com/v1';
-            let glossaryFormat = localStorage.getItem('glossaryApiFormat') || 'chat_completions';
+            translationApiModel.value = tolmachPrefs.getItem('translationApiModel') || 'gpt-6-luna';
+            translationApiReasoningEffort.value = tolmachPrefs.getItem('translationApiReasoningEffort') || 'none';
+            translationApiKey.value = tolmachSession.getItem('translationApiKey') || '';
+            let glossaryBase = tolmachPrefs.getItem('glossaryApiBaseUrl') || 'https://api.openai.com/v1';
+            let glossaryFormat = tolmachPrefs.getItem('glossaryApiFormat') || 'chat_completions';
             if (glossaryBase.replace(/\/+$/, '').endsWith('/responses')) { glossaryBase = glossaryBase.replace(/\/+$/, '').slice(0, -'/responses'.length); glossaryFormat = 'responses'; }
             glossaryApiBaseUrl.value = glossaryBase;
             glossaryApiFormat.value = glossaryFormat;
-            glossaryApiModel.value = localStorage.getItem('glossaryApiModel') || 'gpt-6-luna';
-            glossaryApiReasoningEffort.value = localStorage.getItem('glossaryApiReasoningEffort') || 'none';
-            glossaryApiKey.value = sessionStorage.getItem('glossaryApiKey') || '';
+            glossaryApiModel.value = tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna';
+            glossaryApiReasoningEffort.value = tolmachPrefs.getItem('glossaryApiReasoningEffort') || 'none';
+            glossaryApiKey.value = tolmachSession.getItem('glossaryApiKey') || '';
             updateTranslationBackendUI();
         }
         // Refinement and Verifier landing on the same model is the exact
@@ -262,16 +276,16 @@
                 [refinementModel, verifierModel, generalInstructModel, judgeModel].forEach(select => {
                     select.innerHTML = instructModels.length ? optionsFor(instructModels) : '<option value="">No suitable instruct model installed</option>';
                 });
-                const savedTranslation = localStorage.getItem('translationModel');
+                const savedTranslation = tolmachPrefs.getItem('translationModel');
                 translationModel.value = models.some(m => m.name === savedTranslation) ? savedTranslation : models.some(m => m.name === PREFERRED_MODEL) ? PREFERRED_MODEL : models[0].name;
-                const valueFor = key => { const saved = localStorage.getItem(key); return instructModels.some(m => m.name === saved) ? saved : instructModels.some(m => m.name === translationModel.value) ? translationModel.value : instructModels[0]?.name || ''; };
+                const valueFor = key => { const saved = tolmachPrefs.getItem(key); return instructModels.some(m => m.name === saved) ? saved : instructModels.some(m => m.name === translationModel.value) ? translationModel.value : instructModels[0]?.name || ''; };
                 refinementModel.value = valueFor('refinementModel');
                 generalInstructModel.value = valueFor('generalInstructModel');
                 judgeModel.value = valueFor('judgeModel');
                 // No saved preference falls back to the Judge choice — already
                 // the role meant to grade something it did not write — rather
                 // than to the refinement model, which is the broken case.
-                const savedVerifier = localStorage.getItem('verifierModel');
+                const savedVerifier = tolmachPrefs.getItem('verifierModel');
                 verifierModel.value = instructModels.some(m => m.name === savedVerifier) ? savedVerifier : judgeModel.value;
                 translationModel.disabled = false;
                 [refinementModel, verifierModel, generalInstructModel, judgeModel].forEach(select => select.disabled = !instructModels.length);
@@ -282,26 +296,26 @@
         }
         save.addEventListener('click', () => {
             for (const select of [translationModel, refinementModel, verifierModel, generalInstructModel, judgeModel]) {
-                if (!select.disabled && select.value) localStorage.setItem(select.id, select.value);
+                if (!select.disabled && select.value) tolmachPrefs.setItem(select.id, select.value);
             }
-            localStorage.setItem('translationBackend', translationBackend.value);
-            localStorage.setItem('glossaryBackend', glossaryBackend.value);
-            localStorage.setItem('translationApiBaseUrl', translationApiBaseUrl.value.trim());
-            localStorage.setItem('translationApiFormat', translationApiFormat.value);
-            localStorage.setItem('translationApiModel', translationApiModel.value.trim());
-            localStorage.setItem('translationApiReasoningEffort', translationApiReasoningEffort.value);
-            localStorage.setItem('glossaryApiBaseUrl', glossaryApiBaseUrl.value.trim());
-            localStorage.setItem('glossaryApiFormat', glossaryApiFormat.value);
-            localStorage.setItem('glossaryApiModel', glossaryApiModel.value.trim());
-            localStorage.setItem('glossaryApiReasoningEffort', glossaryApiReasoningEffort.value);
-            if (glossaryApiKey.value.trim()) sessionStorage.setItem('glossaryApiKey', glossaryApiKey.value.trim());
-            else sessionStorage.removeItem('glossaryApiKey');
+            tolmachPrefs.setItem('translationBackend', translationBackend.value);
+            tolmachPrefs.setItem('glossaryBackend', glossaryBackend.value);
+            tolmachPrefs.setItem('translationApiBaseUrl', translationApiBaseUrl.value.trim());
+            tolmachPrefs.setItem('translationApiFormat', translationApiFormat.value);
+            tolmachPrefs.setItem('translationApiModel', translationApiModel.value.trim());
+            tolmachPrefs.setItem('translationApiReasoningEffort', translationApiReasoningEffort.value);
+            tolmachPrefs.setItem('glossaryApiBaseUrl', glossaryApiBaseUrl.value.trim());
+            tolmachPrefs.setItem('glossaryApiFormat', glossaryApiFormat.value);
+            tolmachPrefs.setItem('glossaryApiModel', glossaryApiModel.value.trim());
+            tolmachPrefs.setItem('glossaryApiReasoningEffort', glossaryApiReasoningEffort.value);
+            if (glossaryApiKey.value.trim()) tolmachSession.setItem('glossaryApiKey', glossaryApiKey.value.trim());
+            else tolmachSession.removeItem('glossaryApiKey');
             if (translationApiKey.value.trim()) {
-                sessionStorage.setItem('translationApiKey', translationApiKey.value.trim());
+                tolmachSession.setItem('translationApiKey', translationApiKey.value.trim());
             } else {
-                sessionStorage.removeItem('translationApiKey');
+                tolmachSession.removeItem('translationApiKey');
             }
-            localStorage.removeItem('entityModel');
+            tolmachPrefs.removeItem('entityModel');
             status.textContent = 'Saved. Return to the app when ready.';
         });
         const frontierKeyName = provider => `frontierApiKey:${provider}`;
@@ -313,16 +327,16 @@
                 frontierKeyAvailability.textContent = '';
                 return;
             }
-            frontierModel.value = localStorage.getItem(frontierModelName(provider.id)) || provider.model;
+            frontierModel.value = tolmachPrefs.getItem(frontierModelName(provider.id)) || provider.model;
             frontierCustomSettings.hidden = provider.id !== 'custom';
             if (provider.id === 'custom') {
-                frontierBaseUrl.value = localStorage.getItem('frontierBaseUrl') || 'https://gapi.basisweb.ru/v1';
-                frontierApiFormat.value = localStorage.getItem('frontierApiFormat') || 'responses';
+                frontierBaseUrl.value = tolmachPrefs.getItem('frontierBaseUrl') || 'https://gapi.basisweb.ru/v1';
+                frontierApiFormat.value = tolmachPrefs.getItem('frontierApiFormat') || 'responses';
             }
             frontierKeyAvailability.textContent = provider.environment_key_available
                 ? 'A server environment key is available for this provider.'
                 : '';
-            frontierApiKey.value = sessionStorage.getItem(frontierKeyName(provider.id)) || '';
+            frontierApiKey.value = tolmachSession.getItem(frontierKeyName(provider.id)) || '';
             previousFrontierProvider = provider.id;
             frontierSaveStatus.textContent = '';
         }
@@ -336,20 +350,20 @@
                 frontierProvider.innerHTML = frontierProviders
                     .map(provider => `<option value="${provider.id}">${provider.label}</option>`)
                     .join('');
-                let savedProvider = localStorage.getItem('frontierProvider');
+                let savedProvider = tolmachPrefs.getItem('frontierProvider');
                 if (savedProvider === 'basisweb') {
                     savedProvider = 'custom';
-                    localStorage.setItem('frontierProvider', 'custom');
+                    tolmachPrefs.setItem('frontierProvider', 'custom');
                     for (const suffix of ['ApiKey', 'Model']) {
                         const oldKey = `frontier${suffix}:basisweb`;
                         const newKey = `frontier${suffix}:custom`;
-                        if (!localStorage.getItem(newKey) && !sessionStorage.getItem(newKey)) {
-                            const prior = suffix === 'ApiKey' ? sessionStorage.getItem(oldKey) : localStorage.getItem(oldKey);
-                            if (prior) (suffix === 'ApiKey' ? sessionStorage : localStorage).setItem(newKey, prior);
+                        if (!tolmachPrefs.getItem(newKey) && !tolmachSession.getItem(newKey)) {
+                            const prior = suffix === 'ApiKey' ? tolmachSession.getItem(oldKey) : tolmachPrefs.getItem(oldKey);
+                            if (prior) (suffix === 'ApiKey' ? tolmachSession : tolmachPrefs).setItem(newKey, prior);
                         }
                     }
-                    localStorage.setItem('frontierBaseUrl', 'https://gapi.basisweb.ru/v1');
-                    localStorage.setItem('frontierApiFormat', 'responses');
+                    tolmachPrefs.setItem('frontierBaseUrl', 'https://gapi.basisweb.ru/v1');
+                    tolmachPrefs.setItem('frontierApiFormat', 'responses');
                 }
                 frontierProvider.value = frontierProviders.some(item => item.id === savedProvider)
                     ? savedProvider
@@ -365,13 +379,13 @@
         }
         frontierProvider.addEventListener('change', () => {
             if (previousFrontierProvider && frontierModel.value.trim()) {
-                localStorage.setItem(
+                tolmachPrefs.setItem(
                     frontierModelName(previousFrontierProvider),
                     frontierModel.value.trim(),
                 );
             }
             if (previousFrontierProvider && frontierApiKey.value.trim()) {
-                sessionStorage.setItem(
+                tolmachSession.setItem(
                     frontierKeyName(previousFrontierProvider),
                     frontierApiKey.value.trim(),
                 );
@@ -380,16 +394,16 @@
         });
         saveFrontier.addEventListener('click', () => {
             const provider = frontierProvider.value;
-            localStorage.setItem('frontierProvider', provider);
-            localStorage.setItem(frontierModelName(provider), frontierModel.value.trim());
+            tolmachPrefs.setItem('frontierProvider', provider);
+            tolmachPrefs.setItem(frontierModelName(provider), frontierModel.value.trim());
             if (provider === 'custom') {
-                localStorage.setItem('frontierBaseUrl', frontierBaseUrl.value.trim());
-                localStorage.setItem('frontierApiFormat', frontierApiFormat.value);
+                tolmachPrefs.setItem('frontierBaseUrl', frontierBaseUrl.value.trim());
+                tolmachPrefs.setItem('frontierApiFormat', frontierApiFormat.value);
             }
             if (frontierApiKey.value.trim()) {
-                sessionStorage.setItem(frontierKeyName(provider), frontierApiKey.value.trim());
+                tolmachSession.setItem(frontierKeyName(provider), frontierApiKey.value.trim());
             } else {
-                sessionStorage.removeItem(frontierKeyName(provider));
+                tolmachSession.removeItem(frontierKeyName(provider));
             }
             frontierSaveStatus.textContent = 'Saved for this browser session.';
         });
@@ -400,7 +414,7 @@
         refinementModel.addEventListener('change', updateVerifierHint);
         const themeToggle = document.getElementById('themeToggle');
         function describeThemeToggle() { themeToggle.title = document.documentElement.classList.contains('theme-dark') ? 'Switch to light mode' : 'Switch to dark mode'; themeToggle.setAttribute('aria-label', themeToggle.title); }
-        themeToggle.addEventListener('click', () => { const dark = !document.documentElement.classList.contains('theme-dark'); document.documentElement.classList.toggle('theme-dark', dark); localStorage.setItem('theme', dark ? 'dark' : 'light'); describeThemeToggle(); });
+        themeToggle.addEventListener('click', () => { const dark = !document.documentElement.classList.contains('theme-dark'); document.documentElement.classList.toggle('theme-dark', dark); tolmachPrefs.setItem('theme', dark ? 'dark' : 'light'); describeThemeToggle(); });
         describeThemeToggle();
         loadTranslationApiSettings();
         loadModels();

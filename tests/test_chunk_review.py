@@ -132,7 +132,7 @@ def test_frontier_review_routes_send_one_chunk_or_all_open_cases(
             ),
         )
 
-    def scripted_decision(provider, cases, api_key, model):
+    def scripted_decision(provider, cases, api_key, model, *, submitted_base_url, api_format):
         calls.append((provider, cases, api_key, model))
         decisions = [{
             'chunk_index': case['chunk_index'],

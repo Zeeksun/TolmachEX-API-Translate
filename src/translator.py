@@ -77,11 +77,12 @@ def is_translategemma(model_name: Optional[str]) -> bool:
 # was started from, not to the code. The front end is the exception: it ships
 # beside this module in src/, so it is found from __file__ and not from
 # wherever the process happens to be standing.
-UPLOAD_FOLDER = 'uploads'
-TRANSLATIONS_FOLDER = 'translations'
+_portable_data = os.environ.get('TOLMACH_PORTABLE_DATA')
+UPLOAD_FOLDER = os.path.join(_portable_data, 'uploads') if _portable_data else 'uploads'
+TRANSLATIONS_FOLDER = os.path.join(_portable_data, 'translations') if _portable_data else 'translations'
 STATIC_FOLDER = str(Path(__file__).resolve().parent / 'static')
-DB_PATH = 'translations.db'
-CACHE_DB_PATH = 'cache.db'
+DB_PATH = os.path.join(_portable_data, 'translations.db') if _portable_data else 'translations.db'
+CACHE_DB_PATH = os.path.join(_portable_data, 'cache.db') if _portable_data else 'cache.db'
 
 # Logging and process metrics live in monitoring.py, and so do the two live
 # instances — quality_tests.py needs the same logger, and a second module
@@ -181,6 +182,7 @@ def _emit_progress(translation_id: int, event: Any) -> None:
 # GPU go idle until the user resumes, without persisting any new state.
 RUN_PAUSE_EVENTS: Dict[str, threading.Event] = {}
 RUN_PAUSE_LOCK = threading.Lock()
+SHUTDOWN_REQUESTED = threading.Event()
 
 
 def register_pause_event(run_id) -> threading.Event:
@@ -235,6 +237,9 @@ def run_pause_checkpoint(run_id) -> None:
         event = RUN_PAUSE_EVENTS.get(str(run_id))
     if event is not None:
         event.wait()
+    if SHUTDOWN_REQUESTED.is_set():
+        # Both stages already handle GeneratorExit as a resumable interruption.
+        raise GeneratorExit
 
 
 def _clear_progress_queue(translation_id: int) -> None:
@@ -279,6 +284,8 @@ def _start_detached_job(translation_id: int, updates: Iterator[Dict]) -> None:
                 'translation_id': translation_id,
             })
         finally:
+            with RUN_PAUSE_LOCK:
+                RUN_PAUSE_EVENTS.pop(str(translation_id), None)
             _emit_progress(translation_id, _PROGRESS_SENTINEL)
 
     threading.Thread(
@@ -4120,6 +4127,8 @@ def refuse_requests_from_elsewhere():
 # Health checking middleware
 @app.before_request
 def check_ollama():
+    if request.blueprint == 'portable':
+        return None
     # Managing locally saved tasks must remain possible even when Ollama is
     # stopped, so a user can clear old or failed translations.
     exempt_endpoints = {
@@ -4151,6 +4160,13 @@ def check_ollama():
     if request.endpoint == 'translate' and request.form.get('translationBackend') == 'openai_compatible':
         return None
     if request.endpoint not in exempt_endpoints:
+        if _portable_data and request.endpoint in {
+            'get_models', 'get_metrics', 'export_epub', 'evaluate',
+        }:
+            if request.endpoint != 'evaluate' or request.view_args.get('test_name') not in {
+                'backtranslation_chrf', 'llm_judge_stage1', 'llm_judge_stage2', 'llm_judge_final',
+            }:
+                return None
         return _ollama_unavailable_response()
 
 
