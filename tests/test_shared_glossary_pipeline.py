@@ -301,6 +301,33 @@ def test_partial_manual_save_and_start_without_saving_or_selecting(pipeline):
     assert saved_terms(database, job_without_save) == historical_terms
 
 
+def test_sync_book_glossary_uses_latest_shared_terms_without_writing_shared_glossary(pipeline):
+    client, database, transport = pipeline
+    seed(database,
+         GlossaryTerm('Straße', 'Старый вариант'),
+         GlossaryTerm('Oak', 'Старый дуб'))
+    draft = ('# book notes\r\n'
+             'STRASSE => Книжный вариант | inflectable {Ручное примечание}\r\n'
+             'Oak => Дуб | preferred {Сохранить примечание}\r\n'
+             'Elm => Вяз | exact\r\n')
+    seed(database,
+         GlossaryTerm('Straße', 'Каноническая улица', 'exact', 'Каноническое примечание'),
+         GlossaryTerm('Oak', 'Дуб', 'preferred', 'Сохранить примечание'))
+    before = shared_snapshot(database)
+
+    response = client.post('/api/glossary-manager/sync-book', json={**MANAGER, 'glossary': draft})
+
+    assert response.status_code == 200, response.get_json()
+    result = response.get_json()
+    assert result['glossary'] == ('# book notes\r\n'
+                                  'STRASSE => Каноническая улица | exact {Каноническое примечание}\r\n'
+                                  'Oak => Дуб | preferred {Сохранить примечание}\r\n'
+                                  'Elm => Вяз | exact\r\n')
+    assert (result['synced'], result['matching'], result['new']) == (1, 1, 1)
+    assert shared_snapshot(database) == before
+    assert not transport.prompts
+
+
 @pytest.mark.parametrize('backend', ['ollama', 'responses', 'chat_completions'])
 def test_payload_uses_selected_pair_unicode_modes_and_only_relevant_terms(pipeline, monkeypatch, backend):
     client, database, transport = pipeline

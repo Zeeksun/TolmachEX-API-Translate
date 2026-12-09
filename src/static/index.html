@@ -869,6 +869,7 @@
                             <button type="button" class="glossary-prompt-action" id="copyGlossaryPromptBtn" hidden>Copy frontier prompt</button>
                             <button type="button" class="glossary-prompt-action" id="verifyGlossaryFrontierBtn" hidden>Verify automatically ($)</button>
                             <button type="button" class="glossary-prompt-action" id="updateSharedGlossaryBtn" hidden>Update Shared Glossary</button>
+                            <button type="button" class="glossary-prompt-action" id="syncSharedGlossaryBtn" hidden>Sync with Shared Glossary</button>
                         </div>
                         <details class="shared-entries" id="sharedEntries" hidden>
                             <summary id="sharedEntriesSummary"></summary>
@@ -2077,12 +2078,14 @@
             const copyPromptBtn = document.getElementById('copyGlossaryPromptBtn');
             const verifyFrontierBtn = document.getElementById('verifyGlossaryFrontierBtn');
             const updateSharedBtn = document.getElementById('updateSharedGlossaryBtn');
+            const syncSharedBtn = document.getElementById('syncSharedGlossaryBtn');
             if (!text.trim()) {
                 statusText.textContent = '';
                 statusEl.classList.remove('has-errors');
                 copyPromptBtn.hidden = true;
                 verifyFrontierBtn.hidden = true;
                 updateSharedBtn.hidden = true;
+                syncSharedBtn.hidden = true;
                 return;
             }
             const { valid, invalid, firstError } = validateGlossaryText(text);
@@ -2100,6 +2103,7 @@
             copyPromptBtn.hidden = !hasEntries;
             verifyFrontierBtn.hidden = !hasEntries;
             updateSharedBtn.hidden = !hasEntries || !sharedGlossaryName();
+            syncSharedBtn.hidden = !hasEntries || !sharedGlossaryName();
         }
 
         let copyToastTimer = null;
@@ -2307,6 +2311,47 @@
             }
         }
 
+        async function syncBookGlossaryWithShared() {
+            const button = document.getElementById('syncSharedGlossaryBtn');
+            const scope = sharedGlossaryScope();
+            const glossary = document.getElementById('glossary').value;
+            if (!scope.name) {
+                showCopyToast('Enter a shared glossary name first.');
+                document.getElementById('sharedGlossaryName').focus();
+                return;
+            }
+            if (!glossary.trim()) return;
+            const revision = glossaryInputRevision;
+            button.disabled = true;
+            button.textContent = 'Syncing…';
+            try {
+                const response = await fetch(`${API_URL}/api/glossary-manager/sync-book`, {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({...scope, glossary}),
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'Could not sync with the shared glossary.');
+                if (revision !== glossaryInputRevision || !sharedUpdateMatchesDraft(scope, glossary)) {
+                    showCopyToast('The draft or selected glossary changed. Run sync again.');
+                    return;
+                }
+                if (data.synced > 0) {
+                    document.getElementById('glossary').value = data.glossary;
+                    glossaryInputRevision += 1;
+                    clearFrontierReview();
+                    cancelSharedGlossaryUpdate();
+                    updateGlossaryStatus();
+                    queueWorkspaceGlossarySave();
+                }
+                showCopyToast(`Glossary synced: ${data.synced} synchronized · ${data.matching} already matching · ${data.new} new.`);
+            } catch (error) {
+                showCopyToast(error.message);
+            } finally {
+                button.disabled = false;
+                button.textContent = 'Sync with Shared Glossary';
+            }
+        }
+
         function renderSharedGlossaryUpdate() {
             const pending = pendingSharedGlossaryUpdate;
             if (!pending) return;
@@ -2366,6 +2411,10 @@
             }
             const selected = pending.changes.filter(change => change.checked && change.kind !== 'same');
             if (!selected.length) return;
+            const conflicts = selected.filter(change => change.kind === 'changed').length;
+            if (conflicts && !window.confirm(
+                `Update ${conflicts} existing canonical term${conflicts === 1 ? '' : 's'} in ${pending.scope.name}? This will change the Shared Glossary.`
+            )) return;
             const button = document.getElementById('saveSharedGlossaryChanges');
             button.disabled = true;
             button.textContent = 'Saving…';
@@ -3783,6 +3832,7 @@
             sharedGlossaryField.addEventListener('focus', refreshSharedGlossaryNames);
             document.getElementById('prepareBtn').addEventListener('click', handlePrepare);
             document.getElementById('updateSharedGlossaryBtn').addEventListener('click', previewSharedGlossaryUpdate);
+            document.getElementById('syncSharedGlossaryBtn').addEventListener('click', syncBookGlossaryWithShared);
             document.getElementById('saveSharedGlossaryChanges').addEventListener('click', saveSharedGlossaryUpdate);
             document.getElementById('cancelSharedGlossaryChanges').addEventListener('click', cancelSharedGlossaryUpdate);
             document.getElementById('copyGlossaryPromptBtn').addEventListener(

@@ -195,6 +195,45 @@ def run(conn, action, body):
         ]}
 
     scope = request_scope(body, new=action == 'create')
+    if action == 'sync-book':
+        content = body.get('glossary')
+        rows = preview_import(content, 'txt')
+        for row in rows:
+            if row['issue']:
+                raise ManagerError(f"Line {row['line']}: {row['issue']}")
+        conn.execute('BEGIN')
+        saved = glossary_details(conn, scope)
+        shared_terms = shared_glossary.load(conn, scope)
+        synced = matching = new = 0
+        output = []
+        for raw in content.removeprefix('\ufeff').splitlines(keepends=True):
+            ending = '\r\n' if raw.endswith('\r\n') else raw[-1:] if raw.endswith(('\n', '\r')) else ''
+            line = raw[:-len(ending)] if ending else raw
+            terms = TerminologyManager.from_text(line).terms
+            if not terms:
+                output.append(raw)
+                continue
+            term = terms[0]
+            effective, inherited = shared_glossary.resolve_for_book([term], shared_terms)
+            if not inherited:
+                new += 1
+                output.append(raw)
+                continue
+            canonical = effective.terms[0]
+            if canonical == term:
+                matching += 1
+                output.append(raw)
+                continue
+            synced += 1
+            leading = line[:len(line) - len(line.lstrip())]
+            trailing = line[len(line.rstrip()):]
+            output.append(leading + TerminologyManager.format_line(
+                canonical.source, canonical.target, canonical.mode, canonical.note
+            ) + trailing + ending)
+        return {
+            'glossary': ''.join(output), 'revision': saved['revision'],
+            'synced': synced, 'matching': matching, 'new': new,
+        }
     if action == 'preview-book-update':
         rows = preview_import(body.get('glossary'), 'txt')
         for row in rows:
