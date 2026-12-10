@@ -6,7 +6,7 @@ TolmachEX is an independently maintained fork of Tolmach Book Translator by Arte
 
 1. Run **TolmachEX.exe** from the extracted application folder. If you have the distribution ZIP, extract it fully to a writable folder first.
 2. If Windows reports that WebView2 Runtime is missing, install it from the [Microsoft download page](https://developer.microsoft.com/microsoft-edge/webview2/).
-3. Configure models and APIs in **Settings**. API keys remain available until the application closes. To use local language models, install and run Ollama separately; Ollama manages its data under its own rules.
+3. Configure models and APIs in **Settings**, then select **Save settings**. Keys last for the current session by default. Select **Remember API key** for each key you want to keep across launches. To use local language models, install and run Ollama separately. Ollama manages its own data.
 
 The embedded Python runtime runs without a system Python installation. Ollama is optional for **Custom API** glossary preparation and translation. Choose **Skip refinement** to finalize a draft without a local model.
 
@@ -33,7 +33,7 @@ To move the application, close it and copy the entire TolmachEX folder to the ne
 
 TolmachEX checks the official GitHub Releases once per launch, in the background. When a compatible stable release is available, select **Update to v…** beside the language selector. Read the release notes and choose **Download and install**. You can cancel while TolmachEX prepares the update. Finish active work before confirming the restart.
 
-The updater replaces `runtime` and the distributed files listed below. Books, translations, glossaries, settings, models, and logs stay in the application folder. API keys entered in Settings are kept for one session and must be entered again after restart.
+The updater replaces `runtime` and the distributed files listed below. Books, translations, glossaries, settings, models, and logs stay in the application folder. The updater and rollback leave `config/workflow-settings.sqlite3` in place. It stores workflow preferences and DPAPI-encrypted credentials in separate tables. Windows ties decryption to the account that saved the key, typically on the same PC. If Windows cannot decrypt a key after a move, enter it again in Settings. Leave this database and its SQLite sidecar files out of shared copies and diagnostic archives.
 
 The installer stores its journal, staging area and backups in `temp`. Before starting the new version, it saves the SQLite databases and their sidecar files, along with Portable preferences and window settings. It removes the backup after the new window loads and the databases can be read. If startup fails, it restores the previous program and the saved database and settings files. If the updater is interrupted, open `TolmachEX.exe` again from the same folder to resume recovery. The updater writes recovery details to `logs/update.log`.
 
@@ -49,7 +49,7 @@ The installer stores its journal, staging area and backups in `temp`. Before sta
 
 1. In the previous version, open **Settings → Export settings** and save the JSON file. For an older copy, open the updated source interface at the same address and port to read settings from the same browser profile.
 2. Stop the old server and extract Portable to a new folder. Before its first launch, run **Import Legacy Data.exe** and select the old application folder containing `translations.db`. The importer creates consistent SQLite copies and transfers ordinary files from the books, glossaries, translations, models, and logs folders. The source folder remains available.
-3. Run Portable, open **Settings → Import settings**, select the JSON file, and confirm the import. Re-enter API keys. If a book was selected in the browser version, select its source file again. Glossaries and saved jobs load from the imported database.
+3. Run Portable, open **Settings → Import settings**, select the JSON file, and select **Save settings**. Enter API keys separately. If a book was selected in the browser version, select its source file again. Glossaries and saved jobs load from the imported database.
 
 If the old version has a Hugging Face cache outside its project folder, you can copy its `models--…` folders from `hub` into Portable's `models/hub`. The installer checks for local weights first. Preserve the files targeted by links inside the cache. The old virtual environment contains paths tied to its installation and is replaced by Portable's embedded environment.
 

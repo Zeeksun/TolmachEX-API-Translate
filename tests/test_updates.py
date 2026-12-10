@@ -320,7 +320,8 @@ def test_native_replacement_and_recovery_with_user_data(tmp_path, executables, o
     (stage / 'THIRD-PARTY-NOTICES.txt').write_text('new')
     (root / 'fixture-mode').write_text(outcome)
     persistent = [
-        'config/preferences.json', 'config/window.json', 'data/translations.db', 'data/translations.db-wal',
+        'config/preferences.json', 'config/window.json',
+        'data/translations.db', 'data/translations.db-wal',
         'data/cache.db', 'data/glossaries/book.json', 'data/glossaries/shared.json', 'data/workspace/book.txt',
         'data/translations/draft.txt', 'data/uploads/source.txt', 'components/neural/.verified.json',
         'models/weights.bin', 'logs/app.log', 'cache/other.bin', 'my own file.txt',
@@ -329,6 +330,14 @@ def test_native_replacement_and_recovery_with_user_data(tmp_path, executables, o
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(relative.encode())
+    from portable.settings_store import SettingsStore
+
+    vault = SettingsStore(root / 'config')
+    base = 'https://api.openai.com/v1'
+    vault.apply({'refinementMode': 'skip'}, {'translation': {
+        'action': 'replace', 'binding': base, 'remember': True, 'value': 'fixture-updater-key',
+    }}, {})
+    encrypted_settings = vault.path.read_bytes()
     shutil.copyfile(executables / 'runtime' / 'TolmachEX.Update.exe', worker)
     (transaction / 'apply').touch()
     handle = (root / 'LICENSE').open('rb') if outcome == 'locked' else None
@@ -366,4 +375,6 @@ def test_native_replacement_and_recovery_with_user_data(tmp_path, executables, o
     assert not transaction.exists()
     for relative in persistent:
         assert (root / relative).read_bytes() == relative.encode()
+    assert vault.path.read_bytes() == encrypted_settings
+    assert SettingsStore(root / 'config').key_for('translation', base, 'chat_completions') == 'fixture-updater-key'
     assert not (root / 'data' / 'cache.db-journal').exists()

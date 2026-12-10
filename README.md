@@ -43,7 +43,7 @@ python launch.py
 
 The launcher creates its virtual environment, starts the local server, and opens the interface in a browser. On Windows, use `py -3 launch.py`. To configure only external APIs without the Ollama setup check, run `python launch.py --external-api` (`py -3 launch.py --external-api` on Windows). In **Settings**, choose Custom API independently for **Translation**, **Glossary Preparation**, or both. Enter the API Base URL, model ID, API key, and API format. TolmachEX appends `/responses` or `/chat/completions` based on that format. Remote providers receive the configured source text. Choose **Skip refinement** to keep the draft as final without calling an Ollama refinement model.
 
-For automatic glossary verification and Review Desk, select **Custom** in the frontier provider settings and enter its Base URL, format, model, and API key. Glossary verification requires a Responses API endpoint that actually supports web search; Chat Completions cannot perform this check. Review all sends up to five chunks at a time. Overlapping fixes are left for manual review while compatible fixes are saved.
+For automatic glossary verification and Review Desk, select **Custom** in the frontier provider settings and enter its Base URL, format, and model. Enter a key in each field for the features you use, then select **Save settings** to apply your changes across Settings. Glossary verification requires a Responses API endpoint with web search. Review all sends up to five chunks at a time. Overlapping fixes are left for manual review while compatible fixes are saved.
 
 ## Chat translators break books
 
@@ -176,7 +176,7 @@ Settings groups the existing options by task:
 - **Glossary Verification & Review Desk** — provider for optional automatic glossary checks and review decisions.
 - **Manage Components** — status and actions for optional local libraries and models.
 
-API keys entered in Settings are kept for the current app session and are not written to the translation database or logs. Portable preferences can be exported and imported from the bottom of Settings; re-enter API keys after importing.
+API keys last for the current session by default. In TolmachEX Portable for Windows, choose **Remember API key** independently for each key, then select **Save settings**. Windows DPAPI encrypts keys for your Windows account and TolmachEX stores the encrypted records in its own `config` folder. Each key is tied to its feature, provider, and API Base URL. Clear the checkbox to keep a key only until the app closes, or use **Remove key** to remove it on save. External frontier providers can also use their existing environment keys. Settings exports, translation databases, and logs exclude API credentials. Import a settings file from the bottom of Settings, then select **Save settings** to apply it.
 
 <details>
 <summary><b>Under the hood</b></summary>

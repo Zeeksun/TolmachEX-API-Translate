@@ -16,6 +16,8 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 from components import Components, EVALUATION_GROUPS, GROUPS, InstallationError
 from localization import LANGUAGES
 from paths import read_json, write_json
+from settings_schema import normalized_workflow, validate_changes
+from settings_store import SettingsError, SettingsStore
 from updates import UpdateError
 
 
@@ -30,7 +32,6 @@ PREFERENCE_PATTERN = re.compile(
     r'(?:translation|glossary)Api(?:BaseUrl|Format|Model|ReasoningEffort)'
     r'|(?:frontierModel|sharedGlossary|sharedGlossaryMarks):[A-Za-z0-9:_-]{1,160}'
 )
-SESSION_KEY = re.compile(r'(?:translationApiKey|glossaryApiKey|frontierApiKey:[A-Za-z0-9_-]+)')
 
 
 def allowed_preference(key, value):
@@ -70,14 +71,16 @@ class DesktopServer:
         self.active_requests = 0
         self.preferences_file = root / 'config' / 'preferences.json'
         self.preferences = read_json(self.preferences_file, {})
-        self.session = {}
+        if not isinstance(self.preferences, dict):
+            self.preferences = {}
+        self.settings_store = SettingsStore(root / 'config')
         self.components = Components(root, self.busy, trial=bool(updates and updates.trial))
         self.app.before_request_funcs.setdefault(None, []).insert(0, self.before_request)
         self.app.after_request(self.after_request)
         self.app.teardown_request(self.teardown_request)
         api = Blueprint('portable', __name__, url_prefix='/api/portable')
         api.add_url_rule('/preferences', view_func=self.prefs, methods=['GET', 'POST'])
-        api.add_url_rule('/session', view_func=self.session_value, methods=['POST'])
+        api.add_url_rule('/settings', view_func=self.settings, methods=['GET', 'POST'])
         api.add_url_rule('/document', view_func=self.document, methods=['GET', 'PUT', 'DELETE'])
         api.add_url_rule('/components', view_func=self.component_list)
         api.add_url_rule('/components/<group>/<action>', view_func=self.component_action, methods=['POST'])
@@ -115,6 +118,7 @@ class DesktopServer:
             if mutating and not update_control and request.endpoint != 'portable.component_action':
                 self.active_requests += 1
                 g.portable_request = True
+        g.portable_api_key = self.api_key
 
     def after_request(self, response):
         response.headers['Cache-Control'] = 'no-store'
@@ -202,33 +206,47 @@ class DesktopServer:
                 payload = request.get_json()
                 if not isinstance(payload, dict) or len(payload) > 1500:
                     abort(400)
-                changes = self.preferences.copy()
-                for key, value in payload.items():
-                    if not allowed_preference(key, value):
-                        continue
-                    if value is None:
-                        changes.pop(key, None)
-                    else:
-                        changes[key] = value
-                write_json(self.preferences_file, changes)
-                self.preferences = changes
-            return jsonify(self.preferences)
-
-    def session_value(self):
-        payload = request.get_json()
-        key = payload.get('key')
-        if not isinstance(key, str) or not SESSION_KEY.fullmatch(key):
-            abort(400)
-        with self.lock:
-            if 'value' in payload:
-                value = payload['value']
-                if value is None:
-                    self.session.pop(key, None)
-                elif isinstance(value, str) and len(value) <= 4096:
-                    self.session[key] = value
+                accepted = {key: value for key, value in payload.items() if allowed_preference(key, value)}
+                if self.settings_store.preferences.keys() & accepted.keys():
+                    self.settings_store.apply(accepted, {}, {})
                 else:
+                    changes = self.preferences | accepted
+                    changes = {key: value for key, value in changes.items() if value is not None}
+                    write_json(self.preferences_file, changes)
+                    self.preferences = changes
+            return jsonify(self.effective_preferences())
+
+    def effective_preferences(self):
+        merged = normalized_workflow(self.preferences) | self.settings_store.preferences
+        return {key: value for key, value in merged.items() if value is not None}
+
+    def api_key(self, role, base_url, api_format):
+        with self.lock:
+            return self.settings_store.key_for(role, base_url, api_format)
+
+    def settings(self):
+        with self.lock:
+            if request.method == 'POST':
+                payload = request.get_json(silent=True)
+                if not isinstance(payload, dict):
                     abort(400)
-            return jsonify(self.session.get(key))
+                changes, keys = payload.get('preferences'), payload.get('keys')
+                if (not isinstance(changes, dict) or len(changes) > 1500
+                        or not isinstance(keys, dict) or len(keys) > 10):
+                    abort(400)
+                raw = self.preferences | self.settings_store.preferences
+                preferences = self.effective_preferences()
+                if (invalid := validate_changes(changes, preferences)) is not None:
+                    return jsonify(error='invalid_setting', field=invalid), 400
+                migration = {key: value for key, value in preferences.items() if raw.get(key) != value}
+                try:
+                    self.settings_store.apply(migration | changes, keys, preferences | changes)
+                except SettingsError as error:
+                    return jsonify(error=str(error), field=error.field), 400
+                except (OSError, sqlite3.Error):
+                    return jsonify(error='storage_failed'), 500
+            return jsonify(preferences=self.effective_preferences(), keys=self.settings_store.metadata(),
+                           storageFailed=self.settings_store.read_failed)
 
     def document(self):
         # A single workspace book survives an arbitrary change of loopback port.

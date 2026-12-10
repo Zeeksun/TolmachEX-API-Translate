@@ -1,5 +1,5 @@
 // The browser edition keeps its original storage. The Windows window uses
-// files for durable settings and a process-only store for provider keys.
+// the loopback server for durable settings and protected credentials.
 const portableMode = Boolean(window.chrome?.webview);
 const portableApi = '/api/portable';
 
@@ -14,6 +14,46 @@ function portableStorageRequest(path, payload) {
 }
 
 let portablePreferences = portableMode ? portableStorageRequest('/preferences') : null;
+const workflowStorageKey = 'tolmachex.workflowSettings';
+const credentialStorageKey = 'tolmachex.sessionCredentials';
+const defaultApiBase = 'https://api.openai.com/v1';
+const customFrontierBase = 'https://gapi.basisweb.ru/v1';
+
+function normalizedLegacyPreferences(prefs) {
+    prefs = {...prefs};
+    if (['translation', 'openai_compatible'].includes(prefs.glossaryBackend)) {
+        prefs.glossaryBackend = 'custom_api';
+        for (const [suffix, fallback] of Object.entries({BaseUrl: defaultApiBase,
+            Format: 'chat_completions', Model: 'gpt-6-luna', ReasoningEffort: 'none'})) {
+            prefs[`glossaryApi${suffix}`] ??= prefs[`translationApi${suffix}`] || fallback;
+        }
+    }
+    if (prefs.frontierProvider === 'basisweb') {
+        prefs.frontierProvider = 'custom';
+        prefs.frontierBaseUrl = customFrontierBase;
+        prefs.frontierApiFormat = 'responses';
+        if (prefs['frontierModel:basisweb']) prefs['frontierModel:custom'] ??= prefs['frontierModel:basisweb'];
+    }
+    for (const role of ['translation', 'glossary']) {
+        const base = (prefs[`${role}ApiBaseUrl`] || '').replace(/\/+$/, '');
+        if (base.endsWith('/responses')) {
+            prefs[`${role}ApiBaseUrl`] = base.slice(0, -'/responses'.length);
+            prefs[`${role}ApiFormat`] = 'responses';
+        }
+    }
+    return prefs;
+}
+
+function browserWorkflow() {
+    return JSON.parse(localStorage.getItem(workflowStorageKey) || '{}');
+}
+
+function normalizedBrowserPreferences() {
+    const prefs = {...normalizedLegacyPreferences(localStorage), ...browserWorkflow()};
+    delete prefs[workflowStorageKey];
+    return prefs;
+}
+
 const tolmachPrefs = portableMode ? {
     getItem: key => Object.hasOwn(portablePreferences, key) ? portablePreferences[key] : null,
     setItem: (key, value) => {
@@ -27,13 +67,104 @@ const tolmachPrefs = portableMode ? {
             portablePreferences = portableStorageRequest('/preferences', {[key]: null});
         }
     },
-} : window.localStorage;
+} : {
+    getItem: key => {
+        const workflow = browserWorkflow();
+        if (Object.hasOwn(workflow, key)) return workflow[key];
+        if (!/^(?:translation|glossary|frontier|refinement|verifier|judge|generalInstruct)/.test(key)) {
+            return localStorage.getItem(key);
+        }
+        const prefs = normalizedLegacyPreferences(localStorage);
+        return Object.hasOwn(prefs, key) ? prefs[key] : null;
+    },
+    setItem: (key, value) => {
+        const workflow = browserWorkflow();
+        if (Object.hasOwn(workflow, key)) {
+            workflow[key] = String(value);
+            localStorage.setItem(workflowStorageKey, JSON.stringify(workflow));
+        } else localStorage.setItem(key, value);
+    },
+    removeItem: key => {
+        const workflow = browserWorkflow();
+        if (Object.hasOwn(workflow, key)) {
+            workflow[key] = null;
+            localStorage.setItem(workflowStorageKey, JSON.stringify(workflow));
+        } else localStorage.removeItem(key);
+    },
+};
 
-const tolmachSession = portableMode ? {
-    getItem: key => portableStorageRequest('/session', {key}),
-    setItem: (key, value) => portableStorageRequest('/session', {key, value: String(value)}),
-    removeItem: key => portableStorageRequest('/session', {key, value: null}),
-} : window.sessionStorage;
+function apiCredentialBinding(role, base, format) {
+    if (role.includes(':') && !role.endsWith(':custom')) return role.split(':')[1];
+    const clean = (base || '').trim().replace(/\/+$/, '');
+    const match = clean.match(/^(https?):\/\/([^/?#]+)([^?#]*)$/i);
+    if (!match || /[\s\\]/.test(clean) || match[2].includes('@')) return '';
+    const suffix = format === 'responses' ? '/responses' : '/chat/completions';
+    const path = match[3].endsWith(suffix) ? match[3].slice(0, -suffix.length) : match[3];
+    return `${match[1].toLowerCase()}://${match[2]}${path}`.replace(/\/+$/, '');
+}
+
+function configuredApiBinding(role, prefs) {
+    const frontier = role.includes(':');
+    const base = prefs[frontier ? 'frontierBaseUrl' : `${role}ApiBaseUrl`];
+    const format = prefs[frontier ? 'frontierApiFormat' : `${role}ApiFormat`];
+    return apiCredentialBinding(role, base || (frontier ? customFrontierBase : defaultApiBase),
+        format || (frontier ? 'responses' : 'chat_completions'));
+}
+
+function browserCredentials() {
+    const keys = JSON.parse(sessionStorage.getItem(credentialStorageKey) || '{}');
+    const prefs = normalizedBrowserPreferences();
+    const old = localStorage.getItem('glossaryBackend');
+    const legacy = {
+        translation: sessionStorage.getItem('translationApiKey'),
+        glossary: sessionStorage.getItem('glossaryApiKey') ||
+            (['translation', 'openai_compatible'].includes(old) && sessionStorage.getItem('translationApiKey')),
+    };
+    for (const provider of ['openai', 'custom', 'anthropic', 'google']) {
+        const key = sessionStorage.getItem(`frontierApiKey:${provider}`) ||
+            (provider === 'custom' && localStorage.getItem('frontierProvider') === 'basisweb'
+                && sessionStorage.getItem('frontierApiKey:basisweb'));
+        legacy[`frontier:${provider}`] = key;
+        legacy[`review:${provider}`] = key;
+    }
+    for (const [role, key] of Object.entries(legacy)) {
+        if (key && !Object.hasOwn(keys, role)) keys[role] = {key, binding: configuredApiBinding(role, prefs)};
+    }
+    return keys;
+}
+
+function browserApiKey(role, base, format) {
+    if (portableMode) return '';
+    const entry = browserCredentials()[role];
+    const binding = apiCredentialBinding(role, base, format);
+    return binding && entry?.binding === binding ? entry.key : '';
+}
+
+async function saveBrowserSettings(preferences, changes) {
+    const response = await fetch('/validate-workflow-settings', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(preferences),
+    });
+    if (!response.ok) return response.json();
+    const previous = sessionStorage.getItem(credentialStorageKey);
+    const credentials = browserCredentials();
+    for (const [role, edit] of Object.entries(changes)) {
+        if (edit.action === 'replace') credentials[role] = {key: edit.value, binding: edit.binding};
+        if (edit.action === 'remove') credentials[role] = null;
+    }
+    const snapshot = browserWorkflow();
+    for (const [key, value] of Object.entries(normalizedBrowserPreferences())) {
+        if (!Object.hasOwn(snapshot, key) && localStorage.getItem(key) !== value) snapshot[key] = value;
+    }
+    sessionStorage.setItem(credentialStorageKey, JSON.stringify(credentials));
+    try {
+        localStorage.setItem(workflowStorageKey, JSON.stringify({...snapshot, ...preferences}));
+    } catch (error) {
+        if (previous === null) sessionStorage.removeItem(credentialStorageKey);
+        else sessionStorage.setItem(credentialStorageKey, previous);
+        throw error;
+    }
+    return {};
+}
 
 // Keep the fork's public identity and version consistent on every app page.
 function applyTolmachEXBranding() {
@@ -279,7 +410,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const importInput = document.getElementById('importPortableSettings');
     const message = document.getElementById('portableSettingsMessage');
     exportButton.onclick = () => {
-        const entries = Object.entries(portableMode ? portablePreferences : localStorage)
+        const entries = Object.entries(portableMode ? portablePreferences : normalizedBrowserPreferences())
             .filter(([key, value]) => importablePreference(key, value));
         const file = new Blob([JSON.stringify(Object.fromEntries(entries), null, 2)], {type: 'application/json'});
         const url = URL.createObjectURL(file);
@@ -299,10 +430,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const allowed = Object.fromEntries(Object.entries(data)
                 .filter(([key, value]) => importablePreference(key, value)));
             if (!Object.keys(allowed).length) throw new Error(i18n.t("portable.no_supported_settings_in_this_file"));
-            if (!confirm(i18n.t("portable.apply_these_settings_and_replace_existing"))) return;
-            if (portableMode) portablePreferences = portableStorageRequest('/preferences', allowed);
-            else for (const [key, value] of Object.entries(allowed)) tolmachPrefs.setItem(key, value);
-            location.reload();
+            if (!window.tolmachStageSettingsImport?.(normalizedLegacyPreferences(allowed))) {
+                throw new Error(i18n.t('settings.import_unavailable'));
+            }
+            i18n.bind(message, 'settings.import_staged');
         } catch (error) {
             i18n.write(message, i18n.ui(error.message));
         } finally {

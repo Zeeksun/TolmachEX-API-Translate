@@ -1,6 +1,7 @@
 """Windows entry point for the portable TolmachEX distribution."""
 
 import ctypes
+import json
 import logging
 import os
 import shutil
@@ -76,6 +77,9 @@ def install_webview_hooks(winforms, service, state_file):
         raise RuntimeError('desktop.webview_required')
 
     class TolmachWebView(winforms.Chromium.EdgeChrome):
+        settings_dirty = False
+        settings_close_approved = False
+
         # PyWebView 6.1 dispatches request_sent asynchronously. Attach the
         # in-memory credential synchronously before WebView2 sends the request.
         def on_web_resource_request(self, sender, args):
@@ -88,6 +92,35 @@ def install_webview_hooks(winforms, service, state_file):
                 args.Cancel = True
                 if args.IsUserInitiated and urlsplit(uri).scheme in ('https', 'http'):
                     webbrowser.open(uri)
+            elif self.settings_dirty:
+                current = urlsplit(str(sender.Source))
+                target = urlsplit(uri)
+                if current.path == '/settings.html' and (not target.fragment or
+                                                         current._replace(fragment='') != target._replace(fragment='')):
+                    args.Cancel = True
+                    sender.CoreWebView2.ExecuteScriptAsync(f'window.tolmachNavigateSettings?.({json.dumps(uri)})')
+
+        def on_script_notify(self, sender, args):
+            signal = str(args.get_WebMessageAsJson())
+            if signal not in ('"settings-dirty"', '"settings-clean"', '"settings-close"'):
+                return super().on_script_notify(sender, args)
+            source = str(args.Source)
+            if not same_origin(source) or urlsplit(source).path != '/settings.html':
+                return
+            if signal == '"settings-close"':
+                self.settings_close_approved = True
+                self.form.BeginInvoke(Action(self.form.Close))
+            else:
+                self.settings_dirty = signal == '"settings-dirty"'
+
+        def confirm_settings_close(self):
+            if self.settings_close_approved:
+                self.settings_close_approved = False
+                return True
+            if self.settings_dirty:
+                self.webview.CoreWebView2.ExecuteScriptAsync('window.tolmachCloseSettings?.()')
+                return False
+            return True
 
         def on_new_window_request(self, sender, args):
             args.Handled = True
@@ -210,6 +243,8 @@ def run_window(root):
     def closing():
         nonlocal waiting
         if waiting and not allow_close.is_set():
+            return False
+        if not allow_close.is_set() and not window.native.browser.confirm_settings_close():
             return False
         if not allow_close.is_set() and (service.busy() or service.components.installing):
             if message(root, 'desktop.close_active_task', 0x24) != 6:

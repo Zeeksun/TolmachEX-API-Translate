@@ -286,10 +286,11 @@ const i18n = (() => {
     }
 
     function sync(code) {
+        if (window.tolmachPreviewLocale) return;
         setLocale(languages.has(code) ? code : 'en', false).catch(console.warn);
     }
     window.addEventListener('storage', event => {
-        if (!portableMode && event.key === preference) sync(event.newValue);
+        if (!portableMode && [preference, workflowStorageKey].includes(event.key)) sync(tolmachPrefs.getItem(preference));
     });
     if (channel) channel.onmessage = event => sync(event.data);
 
@@ -323,7 +324,8 @@ const i18n = (() => {
                 control.open = false;
                 summary.focus();
                 try {
-                    await setLocale(code);
+                    if (window.tolmachPreviewLocale) await window.tolmachPreviewLocale(code);
+                    else await setLocale(code);
                 } catch (error) {
                     console.warn('Could not change interface language', error);
                     alert(t('nav.language_change_failed'));
@@ -367,6 +369,7 @@ const i18n = (() => {
     }, {once: true});
 
     return {get locale() { return locale; }, supports: code => languages.has(code),
-        t, bind, unbind, message, ui, join, resolve, write, html, markup, option, setLocale};
+        t, bind, unbind, message, ui, join, resolve, write, html, markup, option, setLocale,
+        publishLocale: code => channel?.postMessage(code)};
 })();
 window.i18n = i18n;

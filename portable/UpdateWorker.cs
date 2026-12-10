@@ -13,6 +13,8 @@ internal sealed class UpdateWorker
         "Import Legacy Data.exe", "PORTABLE.md", "LICENSE", "DISCLAIMER.md",
         "THIRD-PARTY-NOTICES.txt", "SOURCE.zip", "TolmachEX.exe"
     };
+    // Workflow settings and their encrypted credentials stay in config. The
+    // trial desktop opens that database read-only until the update commits.
     private static readonly string[] MigratableFiles = {
         @"config\preferences.json", @"config\window.json",
         @"data\translations.db", @"data\translations.db-wal", @"data\translations.db-shm",

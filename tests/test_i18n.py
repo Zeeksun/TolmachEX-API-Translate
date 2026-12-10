@@ -228,6 +228,159 @@ frame.src='/index.html';
         server.server_close()
 
 
+def test_settings_draft_controls_in_all_languages(tmp_path):
+    if os.name != 'nt':
+        pytest.skip('Portable interface is rendered with Edge on Windows')
+    edge = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft/Edge/Application/msedge.exe'
+    if not edge.is_file():
+        pytest.skip('Microsoft Edge is unavailable')
+
+    app = Flask(__name__)
+    result, saves = [], []
+    finished = threading.Event()
+    harness = r'''<!doctype html><meta charset="utf-8"><iframe width="860" height="600"></iframe><script>
+const frame = document.querySelector('iframe');
+frame.onload = async () => {
+    const w = frame.contentWindow;
+    const $ = id => w.document.getElementById(id);
+    const tick = () => new Promise(resolve => setTimeout(resolve, 25));
+    const until = async predicate => {
+        for (let i = 0; i < 80; i++) {
+            if (predicate()) return;
+            await tick();
+        }
+        throw Error('Timed out waiting for Settings');
+    };
+    const check = (condition, detail) => { if (!condition) throw Error(detail); };
+    const field = (id, value) => {
+        const element = $(id);
+        element.value = value;
+        element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', {bubbles:true}));
+    };
+    try {
+        await until(() => !$('frontierProvider').disabled && !$('judgeModel').disabled);
+        const save = $('saveSettings');
+        const discard = $('discardSettings');
+        const remember = $('translationApiKeyRemember');
+        check(save.disabled && discard.disabled && !remember.checked, 'Buttons and key default');
+        for (const code of ['en','ru','es','fr','zh-CN','ar']) {
+            field('translationBackend', 'openai_compatible');
+            field('refinementMode', 'skip');
+            remember.click();
+            await w.tolmachPreviewLocale(code);
+            check(remember.checked && $('refinementMode').value === 'skip', code + ' lost draft');
+            const catalog = await (await fetch('/locales/' + code + '.json')).json();
+            check(save.textContent === catalog['settings.save_settings'] && !save.disabled, code + ' save');
+            check(discard.textContent === catalog['settings.discard_changes'] && !discard.disabled, code + ' discard');
+            check(remember.labels[0].textContent === catalog['settings.remember_api_key'], code + ' remember');
+            check(w.document.dir === (code === 'ar' ? 'rtl' : 'ltr'), code + ' direction');
+            const key = $('translationApiKey');
+            const eye = key.nextElementSibling.getBoundingClientRect();
+            const input = key.getBoundingClientRect();
+            check(eye.left >= input.right - parseFloat(w.getComputedStyle(key).paddingRight), code + ' eye overlap');
+            w.scrollTo(0, 1000);
+            await tick();
+            check(save.getBoundingClientRect().top >= 0 && save.getBoundingClientRect().bottom < 140,
+                code + ' sticky controls');
+            discard.click();
+            await until(() => w.i18n.locale === 'en');
+            check(save.disabled && !remember.checked && $('refinementMode').value === 'auto', code + ' restore');
+        }
+        field('glossaryBackend', 'custom_api');
+        field('translationBackend', 'openai_compatible');
+        field('refinementMode', 'skip');
+        field('judgeModel', 'second:8b');
+        field('frontierModel', 'frontier-fixture');
+        field('translationApiKey', 'synthetic-in-ui');
+        remember.click();
+        const pending = w.tolmachCanLeaveSettings();
+        check($('leaveSettingsDialog').open, 'Leave prompt');
+        $('leaveSettingsDialog').querySelector('[value=stay]').click();
+        check(!await pending && remember.checked, 'Leave prompt lost draft');
+        save.click();
+        await until(() => $('settingsMessage').textContent.includes('storage'));
+        check(!$('settingsMessage').hidden && $('translationApiKey').value === 'synthetic-in-ui'
+            && remember.checked && !save.disabled, 'Failed save lost draft');
+        save.click();
+        await until(() => $('saveStatus').textContent === 'Settings saved');
+        check(save.disabled && discard.disabled && !$('translationApiKey').value, 'Saved state');
+        await fetch('/test-result', {method:'POST', body:'settings-passed'});
+    } catch (error) {
+        await fetch('/test-result', {method:'POST', body:error.stack || String(error)});
+    }
+};
+frame.src = '/settings.html';
+</script>'''
+
+    @app.get('/')
+    def harness_page():
+        return harness
+
+    @app.get('/settings.html')
+    def settings_page():
+        return (STATIC / 'settings.html').read_text(encoding='utf-8').replace(
+            '<head>', '<head><script>window.chrome.webview={postMessage(){}};</script>', 1,
+        )
+
+    @app.get('/api/portable/preferences')
+    def preferences():
+        return jsonify({})
+
+    @app.route('/api/portable/settings', methods=['GET', 'POST'])
+    def settings():
+        if request.method == 'POST':
+            saves.append(request.get_json())
+            if len(saves) == 1:
+                return jsonify(error='storage_failed'), 500
+            return jsonify(preferences=saves[-1]['preferences'], keys={})
+        return jsonify(preferences={}, keys={})
+
+    @app.get('/models')
+    def models():
+        return jsonify(models=[{'name': 'first:8b'}, {'name': 'second:8b'}])
+
+    @app.get('/frontier-providers')
+    def providers():
+        return jsonify(providers=[{'id': 'openai', 'label': 'OpenAI', 'model': 'sample'}])
+
+    @app.post('/test-result')
+    def report():
+        result.append(request.get_data(as_text=True))
+        finished.set()
+        return '', 204
+
+    @app.get('/<path:name>')
+    def asset(name):
+        if name == 'api/portable/components':
+            return jsonify([])
+        return send_from_directory(STATIC, name)
+
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        with subprocess.Popen([
+            str(edge), '--headless=new', '--disable-gpu', '--no-first-run', '--no-proxy-server',
+            '--disable-background-networking', '--disable-extensions', '--user-data-dir=' + str(tmp_path / 'edge'),
+            f'http://127.0.0.1:{server.server_port}/',
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as browser:
+            try:
+                assert finished.wait(25), 'Edge did not report the Settings UI result'
+                assert result == ['settings-passed']
+            finally:
+                browser.terminate()
+                browser.wait(timeout=10)
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+    assert len(saves) == 2 and saves[0] == saves[1]
+    assert saves[1]['preferences'] == {'translationBackend': 'openai_compatible', 'glossaryBackend': 'custom_api',
+                                      'refinementMode': 'skip', 'judgeModel': 'second:8b',
+                                      'frontierModel:openai': 'frontier-fixture'}
+    assert saves[1]['keys']['translation']['remember'] is True
+
+
 @pytest.mark.parametrize('code', LANGUAGES)
 def test_catalog_keys_and_parameters(code):
     english, translated = catalog('en'), catalog(code)

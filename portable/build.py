@@ -129,7 +129,7 @@ def copy_sources(app):
                 ((Path(folder) / name).is_file() and Path(name).suffix not in types)]
 
     shutil.copytree(REPO / 'src', app / 'src', ignore=exclude)
-    for name in ('desktop.py', 'server.py', 'paths.py', 'components.py', 'verify_component.py', 'localization.py',
+    for name in ('desktop.py', 'server.py', 'settings_store.py', 'paths.py', 'components.py', 'verify_component.py', 'localization.py',
                  'updates.py',
                  'requirements-neural.txt'):
         shutil.copy2(PORTABLE / name, app / name)

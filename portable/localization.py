@@ -1,5 +1,7 @@
 """Use the same bundled catalogs as the web UI in native Windows dialogs."""
 
+import sqlite3
+from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,6 +15,15 @@ if not CATALOGS.is_dir():
 
 
 def language(root):
+    workflow = root / 'config' / 'workflow-settings.sqlite3'
+    if workflow.is_file():
+        try:
+            with closing(sqlite3.connect(workflow.as_uri() + '?mode=ro', uri=True)) as db:
+                entry = db.execute("SELECT value FROM preferences WHERE name = 'interfaceLanguage'").fetchone()
+                if entry and entry[0] in LANGUAGES:
+                    return entry[0]
+        except sqlite3.Error:
+            pass
     settings = read_json(root / 'config' / 'preferences.json', {})
     value = settings.get('interfaceLanguage') if isinstance(settings, dict) else None
     return value if isinstance(value, str) and value in LANGUAGES else 'en'

@@ -2206,29 +2206,11 @@
         }
 
         function getFrontierProvider() {
-            let provider = tolmachPrefs.getItem('frontierProvider') || 'openai';
-            if (provider === 'basisweb') {
-                provider = 'custom';
-                tolmachPrefs.setItem('frontierProvider', provider);
-                if (!tolmachSession.getItem('frontierApiKey:custom')) {
-                    const legacyKey = tolmachSession.getItem('frontierApiKey:basisweb');
-                    if (legacyKey) tolmachSession.setItem('frontierApiKey:custom', legacyKey);
-                }
-                if (!tolmachPrefs.getItem('frontierModel:custom')) {
-                    const legacyModel = tolmachPrefs.getItem('frontierModel:basisweb');
-                    if (legacyModel) tolmachPrefs.setItem('frontierModel:custom', legacyModel);
-                }
-                tolmachPrefs.setItem('frontierBaseUrl', 'https://gapi.basisweb.ru/v1');
-                tolmachPrefs.setItem('frontierApiFormat', 'responses');
-            }
-            return provider;
+            return tolmachPrefs.getItem('frontierProvider') || 'openai';
         }
 
         async function verifyGlossaryAutomatically() {
             const button = document.getElementById('verifyGlossaryFrontierBtn');
-            const provider = getFrontierProvider();
-            const apiKey = tolmachSession.getItem(`frontierApiKey:${provider}`) || '';
-            const model = tolmachPrefs.getItem(`frontierModel:${provider}`) || '';
             const originalLabel = button.dataset.i18n;
             button.disabled = true;
             i18n.write(button, i18n.message("home.checking"));
@@ -2238,11 +2220,7 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        provider,
-                        apiKey,
-                        model,
-                        baseUrl: tolmachPrefs.getItem('frontierBaseUrl') || '',
-                        apiFormat: tolmachPrefs.getItem('frontierApiFormat') || 'responses',
+                        ...frontierReviewSettings('frontier'),
                         glossary: document.getElementById('glossary').value,
                         sourceLanguage: document.getElementById('sourceLanguage').value,
                         targetLanguage: document.getElementById('targetLanguage').value,
@@ -3138,14 +3116,16 @@
             }
         }
 
-        function frontierReviewSettings() {
+        function frontierReviewSettings(role = 'review') {
             const provider = getFrontierProvider();
+            const baseUrl = tolmachPrefs.getItem('frontierBaseUrl') || customFrontierBase;
+            const apiFormat = tolmachPrefs.getItem('frontierApiFormat') || 'responses';
             return {
                 provider,
-                apiKey: tolmachSession.getItem(`frontierApiKey:${provider}`) || '',
+                apiKey: browserApiKey(`${role}:${provider}`, baseUrl, apiFormat),
                 model: tolmachPrefs.getItem(`frontierModel:${provider}`) || '',
-                baseUrl: tolmachPrefs.getItem('frontierBaseUrl') || '',
-                apiFormat: tolmachPrefs.getItem('frontierApiFormat') || 'responses',
+                baseUrl,
+                apiFormat,
             };
         }
 
@@ -3478,24 +3458,11 @@
             formData.append('file', file);
             formData.append('sourceLanguage', document.getElementById('sourceLanguage').value);
             formData.append('targetLanguage', document.getElementById('targetLanguage').value);
-            let glossaryBackend = tolmachPrefs.getItem('glossaryBackend') || 'ollama';
-            const migrationKey = 'glossaryApiIndependentMigrationV1';
-            if (!tolmachPrefs.getItem(migrationKey) && ['translation', 'openai_compatible'].includes(glossaryBackend)) {
-                tolmachPrefs.setItem('glossaryApiBaseUrl', tolmachPrefs.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1');
-                tolmachPrefs.setItem('glossaryApiFormat', tolmachPrefs.getItem('translationApiFormat') || 'chat_completions');
-                tolmachPrefs.setItem('glossaryApiModel', tolmachPrefs.getItem('translationApiModel') || 'gpt-6-luna');
-                tolmachPrefs.setItem('glossaryApiReasoningEffort', tolmachPrefs.getItem('translationApiReasoningEffort') || 'none');
-                const oldKey = tolmachSession.getItem('translationApiKey');
-                if (oldKey) tolmachSession.setItem('glossaryApiKey', oldKey);
-                else tolmachSession.removeItem('glossaryApiKey');
-                tolmachPrefs.setItem('glossaryBackend', 'custom_api');
-                tolmachPrefs.setItem(migrationKey, 'done');
-                glossaryBackend = 'custom_api';
-            }
+            const glossaryBackend = tolmachPrefs.getItem('glossaryBackend') || 'ollama';
             formData.append('glossaryBackend', glossaryBackend);
             if (glossaryBackend === 'custom_api') {
                 const api = getGlossaryApiSettings();
-                if (!api.baseUrl.trim() || !api.model.trim() || !api.apiKey.trim()) {
+                if (!api.baseUrl.trim() || !api.model.trim() || (!portableMode && !api.apiKey)) {
                     alert(i18n.t("home.external_glossary_api_is_selected_enter"));
                     return;
                 }
@@ -4216,37 +4183,27 @@
         };
 
         function getTranslationApiSettingsForStart() {
-            let baseUrl = tolmachPrefs.getItem('translationApiBaseUrl') || 'https://api.openai.com/v1';
-            let apiFormat = tolmachPrefs.getItem('translationApiFormat');
-            if (baseUrl.replace(/\/+$/, '').endsWith('/responses')) {
-                baseUrl = baseUrl.replace(/\/+$/, '').slice(0, -'/responses'.length);
-                apiFormat = 'responses';
-                tolmachPrefs.setItem('translationApiBaseUrl', baseUrl);
-                tolmachPrefs.setItem('translationApiFormat', apiFormat);
-            }
+            const baseUrl = tolmachPrefs.getItem('translationApiBaseUrl') || defaultApiBase;
+            const apiFormat = tolmachPrefs.getItem('translationApiFormat') || 'chat_completions';
             return {
                 backend: tolmachPrefs.getItem('translationBackend') || 'ollama',
                 baseUrl,
-                apiFormat: apiFormat || 'chat_completions',
+                apiFormat,
                 model: tolmachPrefs.getItem('translationApiModel') || 'gpt-6-luna',
                 reasoningEffort: tolmachPrefs.getItem('translationApiReasoningEffort') || 'none',
-                apiKey: tolmachSession.getItem('translationApiKey') || '',
+                apiKey: browserApiKey('translation', baseUrl, apiFormat),
             };
         }
 
         function getGlossaryApiSettings() {
-            let baseUrl = tolmachPrefs.getItem('glossaryApiBaseUrl') || 'https://api.openai.com/v1';
-            let apiFormat = tolmachPrefs.getItem('glossaryApiFormat') || 'chat_completions';
-            if (baseUrl.replace(/\/+$/, '').endsWith('/responses')) {
-                baseUrl = baseUrl.replace(/\/+$/, '').slice(0, -'/responses'.length);
-                apiFormat = 'responses';
-            }
+            const baseUrl = tolmachPrefs.getItem('glossaryApiBaseUrl') || defaultApiBase;
+            const apiFormat = tolmachPrefs.getItem('glossaryApiFormat') || 'chat_completions';
             return {
                 baseUrl,
                 apiFormat,
                 model: tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna',
                 reasoningEffort: tolmachPrefs.getItem('glossaryApiReasoningEffort') || 'none',
-                apiKey: tolmachSession.getItem('glossaryApiKey') || '',
+                apiKey: browserApiKey('glossary', baseUrl, apiFormat),
             };
         }
 
@@ -4587,7 +4544,7 @@
             currentTranslationBackend = translationApi.backend;
             updateApiUsageInfo(null);
             if (translationApi.backend === 'openai_compatible') {
-                if (!translationApi.baseUrl.trim() || !translationApi.model.trim() || !translationApi.apiKey.trim()) {
+                if (!translationApi.baseUrl.trim() || !translationApi.model.trim() || (!portableMode && !translationApi.apiKey)) {
                     alert(i18n.t("home.external_translation_api_is_selected_enter"));
                     return;
                 }
@@ -5102,8 +5059,8 @@
                 let apiKey = '';
                 if (currentTranslationBackend === 'openai_compatible') {
                     const api = getTranslationApiSettingsForStart();
-                    const savedEndpoint = api.baseUrl.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
-                    if (!api.apiKey || savedEndpoint !== currentTranslationApiBaseUrl) {
+                    const savedEndpoint = apiCredentialBinding('translation', api.baseUrl, api.apiFormat);
+                    if (!portableMode && (!api.apiKey || savedEndpoint !== currentTranslationApiBaseUrl)) {
                         alert(i18n.t("home.set_this_translation_s_endpoint_and", {currentTranslationApiBaseUrl}));
                         return;
                     }

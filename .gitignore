@@ -62,6 +62,7 @@ local-api-keys.*
 /data/
 /dev-data/
 /config/
+workflow-settings.sqlite3*
 /cache/
 /temp/
 /*.exe

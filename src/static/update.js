@@ -102,6 +102,7 @@ if (portableMode) document.addEventListener('DOMContentLoaded', async () => {
                     render();
                 }
                 if (state.phase === 'ready' && installWhenReady && !cancellationRequested && dialog.open) {
+                    if (window.tolmachCanLeaveSettings && !await window.tolmachCanLeaveSettings()) return;
                     state = await request('install', {confirmed: true});
                     phase = state.phase;
                 }

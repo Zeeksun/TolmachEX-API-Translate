@@ -29,7 +29,7 @@ try:
     import sacrebleu
 except ImportError:
     sacrebleu = None
-from flask import Flask, request, jsonify, Response, send_file, send_from_directory
+from flask import Flask, g, request, jsonify, Response, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
@@ -4247,6 +4247,23 @@ def get_frontier_providers():
     return response
 
 
+def _request_api_key(submitted, role, base_url, api_format):
+    lookup = getattr(g, 'portable_api_key', None)
+    return submitted or (lookup(role, base_url, api_format) if lookup else '')
+
+
+@app.post('/validate-workflow-settings')
+def validate_workflow_settings():
+    from settings_schema import validate_changes
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or len(data) > 1500:
+        return jsonify(error='invalid_setting'), 400
+    if (invalid := validate_changes(data, data)) is not None:
+        return jsonify(error='invalid_setting', field=invalid), 400
+    return '', 204
+
+
 @app.route('/verify-glossary-frontier', methods=['POST'])
 def verify_glossary_with_frontier():
     data = request.get_json(silent=True)
@@ -4275,6 +4292,7 @@ def verify_glossary_with_frontier():
         return jsonify({'error': 'API Base URL must be text'}), 400
     if not isinstance(api_format, str):
         return jsonify({'error': 'API format must be text'}), 400
+    submitted_key = _request_api_key(submitted_key, f'frontier:{provider}', submitted_base_url, api_format)
 
     source_language = LANG_NAMES.get(source_code, source_code).strip()
     target_language = LANG_NAMES.get(target_code, target_code).strip()
@@ -4988,6 +5006,7 @@ def _run_frontier_review_decision(
         return jsonify({'error': 'API Base URL must be text'}), 400
     if not isinstance(api_format, str):
         return jsonify({'error': 'API format must be text'}), 400
+    submitted_key = _request_api_key(submitted_key, f'review:{provider}', submitted_base_url, api_format)
 
     _, cases, error_response = _frontier_review_payload(
         translation_id,
@@ -5623,7 +5642,9 @@ def prepare():
                 glossary_api_config = build_translation_api_config(
                     base_url=request.form.get('glossaryApiBaseUrl', ''),
                     model=request.form.get('glossaryApiModel', ''),
-                    api_key=request.form.get('glossaryApiKey', ''),
+                    api_key=_request_api_key(request.form.get('glossaryApiKey'), 'glossary',
+                                             request.form.get('glossaryApiBaseUrl', ''),
+                                             request.form.get('glossaryApiFormat', 'chat_completions')),
                     api_format=request.form.get('glossaryApiFormat', 'chat_completions'),
                     reasoning_effort=request.form.get('glossaryApiReasoningEffort', 'none'),
                 )
@@ -5918,7 +5939,9 @@ def translate():
                 translation_api_config = build_translation_api_config(
                     base_url=request.form.get('translationApiBaseUrl', ''),
                     model=request.form.get('translationApiModel', ''),
-                    api_key=request.form.get('translationApiKey', ''),
+                    api_key=_request_api_key(request.form.get('translationApiKey'), 'translation',
+                                             request.form.get('translationApiBaseUrl', ''),
+                                             request.form.get('translationApiFormat', 'chat_completions')),
                     api_format=request.form.get('translationApiFormat', 'chat_completions'),
                     reasoning_effort=request.form.get('translationApiReasoningEffort', 'none'),
                 )
@@ -6154,7 +6177,9 @@ def resume_translation(translation_id):
             translation_api_config = build_translation_api_config(
                 base_url=row['translation_api_base_url'] or '',
                 model=row['model'],
-                api_key=payload.get('translation_api_key') or '',
+                api_key=_request_api_key(payload.get('translation_api_key'), 'translation',
+                                         row['translation_api_base_url'] or '',
+                                         row['translation_api_format'] or 'chat_completions'),
                 api_format=row['translation_api_format'] or 'chat_completions',
                 reasoning_effort=row['translation_api_reasoning_effort'] or 'none',
             )
