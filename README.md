@@ -57,6 +57,18 @@ At launch, Portable checks GitHub for a compatible stable release. When one is a
 
 Quality checks can flag possible issues such as missing text, repeated passages, changed numbers and glossary violations. Review the results and proofread the final text before publication. Time and quality depend on the book, the models and the hardware or API used.
 
+## Screenshots
+
+| Translated book | External API settings |
+| --- | --- |
+| <img src="assets/screenshots/01-translated-book.jpg" alt="TolmachEX home screen with an English source passage and its Russian translation" width="420"> | <img src="assets/screenshots/02-api-settings.jpg" alt="TolmachEX settings with the Custom API provider selected and no API key entered" width="420"> |
+| *Compare the source, draft and refined text while tracking a book's translation.* | *Configure an external API endpoint and format for translation roles.* |
+
+| Shared glossary manager | Translation review editor |
+| --- | --- |
+| <img src="assets/screenshots/03-glossary-manager.jpg" alt="TolmachEX shared glossary manager showing a series glossary" width="420"> | <img src="assets/screenshots/04-review-editor.jpg" alt="TolmachEX review desk comparing a source passage, draft and editable final text" width="420"> |
+| *Keep approved terminology consistent across books in a series.* | *Review each chunk beside its source and edit the final text.* |
+
 ## Configure models
 
 | Setup | What to configure |
