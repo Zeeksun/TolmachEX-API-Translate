@@ -1,48 +1,63 @@
 name: Bug report
-description: Report a reproducible bug
+description: Report a reproducible problem in TolmachEX
 title: "[Bug]: "
 labels:
   - bug
 body:
+  - type: markdown
+    attributes:
+      value: >-
+        This report will be public. For vulnerabilities, follow the
+        [Security Policy](https://github.com/Zeeksun/TolmachEX-API-Translate/blob/main/SECURITY.md).
+        Remove API keys, private text, and personal information before sharing diagnostics.
   - type: textarea
     id: summary
     attributes:
       label: What happened?
-      description: Describe the bug clearly.
-      placeholder: The app fails when...
+      description: Explain what you expected and what happened instead.
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
       label: Steps to reproduce
-      placeholder: |
-        1. Start the app
-        2. Upload file
-        3. Choose model
-        4. Observe error
+      description: Use a small sample you can share if the issue depends on a book.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: TolmachEX version
+      description: The installed version appears in the application header.
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation type
+      options:
+        - Windows Portable
+        - Running from source
     validations:
       required: true
   - type: input
     id: os
     attributes:
-      label: Operating system
-      placeholder: macOS / Windows / Linux
+      label: Operating system and version
+      placeholder: Windows 11 x64
   - type: input
     id: python
     attributes:
-      label: Python version
-      placeholder: "3.11"
+      label: Python version (source installations)
   - type: input
     id: model
     attributes:
-      label: Ollama model
-      placeholder: translategemma:12b / qwen3 / etc.
+      label: Model, provider, and affected workflow stage
+      placeholder: translategemma:12b on local Ollama during Start
   - type: textarea
     id: logs
     attributes:
-      label: Logs or screenshots
+      label: Relevant logs or screenshots
       description: >-
-        Open the Log page from the app header and copy what the run printed,
-        or attach logs/translations.log. It records what each pass found,
-        patched and decided, and by which model.
+        Share a short excerpt from the Log window or logs/translations.log
+        that shows the problem. Remove sensitive information before posting.

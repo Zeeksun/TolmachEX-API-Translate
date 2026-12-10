@@ -4,13 +4,15 @@ TolmachEX is an independently maintained fork of Tolmach Book Translator by Arte
 
 ## Launch
 
+Download the Windows x64 Portable ZIP from the [latest stable release](https://github.com/Zeeksun/TolmachEX-API-Translate/releases/latest). The matching `.zip.sha256` asset contains the checksum for manual verification.
+
 1. Run **TolmachEX.exe** from the extracted application folder. If you have the distribution ZIP, extract it fully to a writable folder first.
 2. If Windows reports that WebView2 Runtime is missing, install it from the [Microsoft download page](https://developer.microsoft.com/microsoft-edge/webview2/).
 3. Configure models and APIs in **Settings**, then select **Save settings**. Keys last for the current session by default. Select **Remember API key** for each key you want to keep across launches. To use local language models, install and run Ollama separately. Ollama manages its own data.
 
 The embedded Python runtime runs without a system Python installation. Ollama is optional for **Custom API** glossary preparation and translation. Choose **Skip refinement** to finalize a draft without a local model.
 
-Download Portable from the official release page and verify the published SHA-256 checksum. Extract the entire ZIP with Windows Explorer. The bundled desktop host has its own .NET configuration for loading the managed libraries shipped in the ZIP. Windows keeps its download origin markers and applies its normal security checks.
+Extract the entire ZIP with Windows Explorer. The bundled desktop host has its own .NET configuration for loading the managed libraries shipped in the ZIP. Windows keeps its download origin markers and applies its normal security checks.
 
 The application header displays the installed version.
 
@@ -32,6 +34,8 @@ Local terminology detection and neural quality checks prompt you to download the
 To move the application, close it and copy the entire TolmachEX folder to the new location. Run the EXE from the copied folder.
 
 TolmachEX checks the official GitHub Releases once per launch, in the background. When a compatible stable release is available, select **Update to v…** beside the language selector. Read the release notes and choose **Download and install**. You can cancel while TolmachEX prepares the update. Finish active work before confirming the restart.
+
+The app verifies the full archive using the SHA-256 digest GitHub publishes for the ZIP asset. The `.zip.sha256` file on the release page is for manual verification.
 
 The updater replaces `runtime` and the distributed files listed below. Books, translations, glossaries, settings, models, and logs stay in the application folder. The updater and rollback leave `config/workflow-settings.sqlite3` in place. It stores workflow preferences and DPAPI-encrypted credentials in separate tables. Windows ties decryption to the account that saved the key, typically on the same PC. If Windows cannot decrypt a key after a move, enter it again in Settings. Leave this database and its SQLite sidecar files out of shared copies and diagnostic archives.
 
@@ -68,4 +72,4 @@ After the build, a window shows the full path to `TolmachEX.exe`. Each build has
 3. Before publishing, verify that GitHub lists the ZIP asset with a `sha256:` digest matching the generated checksum, then publish it as a stable release. The updater reads the digest from the public GitHub API. The checksum file is available for manual downloads. Drafts and prereleases are excluded from the in-app check.
 4. Test with a disposable copy of a previous updater-enabled build and a separate set of test data. That copy must retain the root launcher and the current archive layout. Startup migrations must be transactional and limited to the backed-up `translations.db`, `cache.db` and Portable settings files. Changes that migrate additional storage need a compatible backup and recovery path before distribution through this updater.
 
-For project history, full legal information, and source links, see the [README](../README.md) and [DISCLAIMER](../DISCLAIMER.md). The original license is included as `LICENSE`; the third-party notices accompany bundled runtime and package licensing information.
+See the [TolmachEX project page](https://github.com/Zeeksun/TolmachEX-API-Translate) for project history and [support and feedback](https://github.com/Zeeksun/TolmachEX-API-Translate#support-and-feedback) for contact information. The Portable distribution includes `LICENSE`, `DISCLAIMER.md`, and `THIRD-PARTY-NOTICES.txt` next to `TolmachEX.exe`.

@@ -1,269 +1,109 @@
-<h1 align="center">TolmachEX · Book Translator · V1.2.0</h1>
-
 <p align="center">
   <img src="src/static/assets/tolmachex-icon.png" alt="TolmachEX emblem" width="96">
 </p>
 
+<h1 align="center">TolmachEX</h1>
+
 <p align="center">
-  <b>Translate a whole novel on your own computer.</b><br>
-  An independently maintained Windows desktop fork of Tolmach Book Translator.<br>
-  Consistent names. Verified edits. Your text stays under your control.
+  <strong>AI translation for whole books, with consistent terminology across a series.</strong>
 </p>
 
 <p align="center">
-  EPUB · PDF · DOCX · TXT &nbsp;→&nbsp; a finished book in your language, ready to read.
+  <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/Zeeksun/TolmachEX-API-Translate"></a>
+  <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/releases/latest"><img alt="Latest release downloads across all assets" src="https://img.shields.io/github/downloads/Zeeksun/TolmachEX-API-Translate/latest/total?label=release%20downloads"></a>
+  <a href="#install-on-windows"><img alt="Windows 11 x64 Portable" src="https://img.shields.io/badge/Portable-Windows%2011%20x64-0078D4"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-blue"></a>
 </p>
 
 <p align="center">
-  <video src="https://github.com/user-attachments/assets/eae8eae5-6ca9-4b2c-8f67-cf7a39848794" controls muted playsinline width="820">
-    Your browser does not support inline video.
-    <a href="https://www.youtube.com/watch?v=-lMNAKOp1Kc" target="_blank" rel="noopener noreferrer">Watch on YouTube</a>
-  </video>
+  <strong><a href="https://github.com/Zeeksun/TolmachEX-API-Translate/releases/latest">Download TolmachEX Portable for Windows 11 x64</a></strong>
+  <br>
+  <a href="#translate-a-book">Translation workflow</a> ·
+  <a href="#configure-models">Model setup</a> ·
+  <a href="#run-from-source">Run from source</a> ·
+  <a href="#support-and-feedback">Support</a>
 </p>
 
-## Windows 11 Portable
+TolmachEX is an open source book translator built for literary projects. It translates EPUB, PDF, DOCX and TXT books using local models through Ollama or a compatible external API. A book glossary guides the translation of names, places and terms. Shared glossaries carry approved terminology across books in a series. Optional refinement and a side-by-side review workspace help you compare the translation with the source before exporting to EPUB, PDF or TXT.
 
-[Download the latest stable Windows x64 Portable release](https://github.com/Zeeksun/TolmachEX-API-Translate/releases/latest). The release page also provides the SHA-256 checksum for the ZIP.
+| | |
+| --- | --- |
+| **Import** | EPUB, PDF with a text layer, DOCX and TXT |
+| **Export** | EPUB, PDF and TXT |
+| **Translation languages** | English, Russian, Spanish, French, German, Italian, Portuguese, Chinese, Japanese, Korean and Turkish |
+| **Interface languages** | English, Arabic, Chinese, French, Russian and Spanish |
 
-TolmachEX opens in its own desktop window and stores its database, settings, logs, components, and models inside its application folder. It does not open an external browser. Extract the Portable ZIP to a writable folder and run `TolmachEX.exe`. See [Portable setup, migration and updates](portable/PORTABLE.md).
+PDF import extracts text and does not preserve the page layout or images. Run OCR on scanned PDFs before importing them. DOCX import uses Heading 1 sections as chapter boundaries where present.
 
-Portable checks the official GitHub Releases once at launch. When a compatible stable release is available, a button beside the language selector opens the release notes and asks you to confirm the download. TolmachEX verifies the full archive, keeps your data, and restarts. If the updated app fails to start, it restores the previous version.
+## Install on Windows
 
-WebView2 Runtime is required. If it is missing, Windows will show a message with the Microsoft download page. Ollama is optional: install and run it separately for local model roles. Custom API providers can be configured from **Settings**.
+1. Open the [latest stable release] and download the Windows x64 Portable ZIP from **Assets**. The matching `.zip.sha256` file contains the SHA-256 checksum for manual verification.
+2. Extract the entire ZIP into a folder you can write to, then run **TolmachEX.exe** from that folder. Portable includes its own Python runtime. If Windows reports that WebView2 Runtime is missing, install it from [Microsoft][webview2].
+3. Open **Settings**, [configure your models](#configure-models), and choose **Save settings**.
 
-On Windows x64, double-click [Build-portable.bat](Build-portable.bat) to build the current source with Python 3.12+. Each build gets a new folder under `dist`. Run `Build-portable.bat --zip` to create the distribution ZIP and its SHA-256 checksum. See the [release checklist](portable/PORTABLE.md#publish-a-stable-github-release).
+Portable keeps its settings, translation databases, logs and optional components in its application folder. See the [Portable guide](portable/PORTABLE.md) for moving an installation, migrating from the browser version, and troubleshooting updates.
+
+### Update Portable
+
+At launch, Portable checks GitHub for a compatible stable release. When one is available, choose **Update to v…** beside the language selector, review the release notes and confirm the download. The updater verifies the complete archive against the SHA-256 digest published by GitHub. It preserves user data and can restore the previous program if the updated version fails its startup check. For copies without an update button, follow the [manual update instructions](portable/PORTABLE.md#manual-update-for-copies-without-the-update-button).
+
+## Translate a book
+
+1. **Upload.** Choose the source and target languages and select your book.
+2. **Prepare.** Generate a book glossary, then review and edit the proposed terms. For a series, choose a **Shared Glossary** for the same language pair and select **Sync with Shared Glossary** after preparation. Use **Update Shared Glossary** to save approved entries back to the shared list.
+3. **Start.** Translate the book in chunks using its current glossary. You can follow the progress as sections finish.
+4. **Continue** (optional). Run refinement to propose corrections. Choose whether to apply verified fixes automatically, review suggestions yourself, or skip refinement and use the draft as the final text.
+5. **Review and export.** Open the **Review desk** to compare Source, Draft and Final. Run the quality checks you need, edit the final text, then export it as EPUB, PDF or TXT.
+
+Quality checks can flag possible issues such as missing text, repeated passages, changed numbers and glossary violations. Review the results and proofread the final text before publication. Time and quality depend on the book, the models and the hardware or API used.
+
+## Configure models
+
+| Setup | What to configure |
+| --- | --- |
+| **Local Ollama** | Install and start [Ollama], download models suitable for your hardware, and select them in **Settings** for the roles you want to run. |
+| **External API** | Select **Custom API** under **Glossary Preparation**, **Translation**, or both. Each role has its own API base URL, model ID, API key and API format. Select the format supported by your provider: Responses or Chat Completions. Choose **Skip refinement** if you want to finish with the draft without running a local refinement model. |
+
+**Glossary Verification & Review Desk** has a separate provider configuration for optional remote checks and review decisions. Automatic glossary verification requires a Responses API endpoint with web search. Optional local terminology and quality check components can be installed from **Settings → Manage Components** in Portable.
+
+API keys are kept for the current session by default. In Windows Portable, **Remember API key** stores a key encrypted through Windows DPAPI for the Windows account that saved it. External APIs and Ollama Cloud may receive passages, glossaries or translation context, and providers may charge for their use. See [Privacy and external services](DISCLAIMER.md#privacy-and-external-services).
+
+<details>
+<summary>API endpoints and local configuration</summary>
+
+- For a Custom API, enter the provider's API base URL, such as a URL ending in `/v1`. TolmachEX appends `/responses` or `/chat/completions` according to the selected format.
+- The source launcher opens the app at `127.0.0.1:5001` by default. Set `PORT` before launching if that port is in use.
+- Settings JSON can be exported and imported from **Settings**. After importing, select **Save settings** and enter any API keys separately.
+
+</details>
 
 ## Run from source
 
-The source interface is available for development. From this checkout, run it locally in a browser with Python 3.10+:
+Install Python 3.10 or later, then run this command from the project folder:
 
 ```bash
 python launch.py
 ```
 
-The launcher creates its virtual environment, starts the local server, and opens the interface in a browser. On Windows, use `py -3 launch.py`. To configure only external APIs without the Ollama setup check, run `python launch.py --external-api` (`py -3 launch.py --external-api` on Windows). In **Settings**, choose Custom API independently for **Translation**, **Glossary Preparation**, or both. Enter the API Base URL, model ID, API key, and API format. TolmachEX appends `/responses` or `/chat/completions` based on that format. Remote providers receive the configured source text. Choose **Skip refinement** to keep the draft as final without calling an Ollama refinement model.
+On Windows you can use `py -3 launch.py` or open [Launch Book-Translator.bat](Launch%20Book-Translator.bat). The launcher creates a virtual environment, installs dependencies and opens the local interface in your browser. Use `python launch.py --external-api` to skip the launcher’s Ollama setup check when using external APIs.
 
-For automatic glossary verification and Review Desk, select **Custom** in the frontier provider settings and enter its Base URL, format, and model. Enter a key in each field for the features you use, then select **Save settings** to apply your changes across Settings. Glossary verification requires a Responses API endpoint with web search. Review all sends up to five chunks at a time. Overlapping fixes are left for manual review while compatible fixes are saved.
+See [Contributing](CONTRIBUTING.md) for the development setup and the [Portable build instructions](portable/PORTABLE.md#build-from-source) for building the Windows desktop package.
 
-## Chat translators break books
+## Support and feedback
 
-Paste a chapter into a chatbot and you get a decent page. Do it for 400 pages and the problems show up:
+- Questions and feedback: email [Zeeksun](mailto:mahorp38@gmail.com).
+- Bugs and feature requests: use [GitHub Issues] if issue creation is available to you, or email [Zeeksun](mailto:mahorp38@gmail.com).
+- Security vulnerabilities: report them privately using the [Security Policy](SECURITY.md).
 
-| Without TolmachEX | With TolmachEX |
-|---|---|
-| The hero's name changes between chapters | A glossary built from the whole book locks every name, place, and term |
-| "Improve this" passes rewrite good wording | Only small, located edits — each checked against the source |
-| Untranslated passages slip through | Source-language leftovers are detected and patched |
-| You paste chunks, then reassemble by hand | Upload the book, download the book |
-| Your manuscript goes to someone else's server | Runs on your computer with local Ollama models; cloud models only if you choose them |
+## Project and license
 
-## Translation workflow
+TolmachEX is developed and maintained by [Zeeksun](https://github.com/Zeeksun). Copyright © 2026 Zeeksun — TolmachEX modifications and development.
 
-```text
-Upload → Prepare → Sync glossary → Start → Continue (optional) → Review → Export
-```
+TolmachEX is an independently maintained fork of [Tolmach Book Translator](https://github.com/KazKozDev/book-translator), created by Artem Kazakov Kozlov (KazKozDev). Original project copyright © 2024–2026 Artem Kazakov Kozlov. TolmachEX does not claim authorship of the original project.
 
-<table>
-  <tr>
-    <td width="33%" valign="top">
-      <h3>1. Prepare</h3>
-      Scans the entire book and proposes a glossary of characters, places, organisations, and terms. You approve it before anything is translated.
-    </td>
-    <td width="33%" valign="top">
-      <h3>2. Start</h3>
-      Translates in chunks with genre, glossary rules, and the previous paragraph as context. Finished sections appear while the rest keeps running.
-    </td>
-    <td width="33%" valign="top">
-      <h3>3. Continue (optional)</h3>
-      A refinement model proposes small edits. A separate verifier checks each one against the source before it touches the text.
-    </td>
-  </tr>
-</table>
+[AGPL-3.0-only license](LICENSE) · [Disclaimer](DISCLAIMER.md) · [Changelog](CHANGELOG.md)
 
-Then open the **Review desk**: source, first draft, and editable final text side by side. Export to **TXT, PDF, or EPUB**.
-
-### Shared glossary for a series
-
-1. Select the Shared Glossary for the book and language pair.
-2. Press **Prepare** to build the book glossary.
-3. Press **Sync with Shared Glossary** to apply canonical terms to the book glossary.
-4. Review the merged entries and edit new or conflicting terms.
-5. Press **Update Shared Glossary** only when you want to approve book entries for the shared list. Canonical changes are shown for confirmation.
-6. Press **Start** to translate. Start uses the current book glossary and never updates the Shared Glossary automatically.
-7. Finalize canonical terminology deliberately through the shared glossary workflow.
-
-**Continue** is optional. Choose *Skip refinement* in Settings to keep the draft as final text, or *Suggest only* to review proposed edits manually.
-
-## Features
-
-**Glossary that stays consistent**
-- Built from the full book, with `exact`, `inflectable`, and `preferred` rules and `{notes}` the translator obeys
-- **Shared glossary** carries approved entries across chapters of one novel
-- **Copy frontier prompt** has an external model research the lore and write notes only where it is certain. Read them first: a wrong note is one the translator will obey
-
-```text
-Netherfield => Незерфилд | exact
-Mr. Darcy   => мистер Дарси | inflectable
-```
-
-**Safe edits, full control**
-- Only small, located edits, each verified against the source. Edits that leak source text or delete passages are rejected
-- Review desk: source, draft, and editable final text side by side, with a *Needs review* filter and 2–3 alternatives on any passage
-- Refinement mode: *auto-apply*, *suggest only*, or *skip*
-- **Pause** at the next chunk boundary to free the GPU, **Resume** after a restart, reopen any job from the Archive
-- Quality checks flag missing text, changed numbers, glossary violations, and repetition. They report, never rewrite
-
-**Books in, books out**
-- In: TXT, EPUB, PDF, DOCX. Out: TXT, PDF, EPUB
-- PDF is read as text: running heads and page numbers removed, chapters from bookmarks or headings. Layout and images are not kept; scanned PDFs need OCR first
-- DOCX keeps Heading 1 sections as chapters
-
-**Private by design**
-- The Portable app, glossary, and job data stay in its application folder and use SQLite
-- **Local models** keep the book on your computer. **Ollama Cloud models** (the `-cloud` ones) send text to Ollama's servers, so use local models for sensitive manuscripts
-- When you configure an external provider, the relevant source passages, glossary entries, translations, or context may be sent to that provider. Check the provider's privacy terms before use
-
-## Translate EPUB and PDF books in 11 languages
-
-Any of 11 languages as source or target: English, Russian, Spanish, French, German, Italian, Portuguese, Chinese, Japanese, Korean, and Turkish. Click a thumbnail for the full size.
-
-<table>
-  <tr>
-    <td align="center"><a href="assets/locales/ru_RU.png"><img src="assets/locales/thumbs/ru_RU.png" alt="English to Russian" width="260"></a><br><code>ru_RU</code></td>
-    <td align="center"><a href="assets/locales/es_ES.png"><img src="assets/locales/thumbs/es_ES.png" alt="English to Spanish" width="260"></a><br><code>es_ES</code></td>
-    <td align="center"><a href="assets/locales/fr_FR.png"><img src="assets/locales/thumbs/fr_FR.png" alt="English to French" width="260"></a><br><code>fr_FR</code></td>
-  </tr>
-</table>
-
-<details>
-<summary>More screenshots</summary>
-
-<table>
-  <tr>
-    <td align="center"><a href="assets/locales/de_DE.png"><img src="assets/locales/thumbs/de_DE.png" alt="English to German" width="260"></a><br><code>de_DE</code></td>
-    <td align="center"><a href="assets/locales/it_IT.png"><img src="assets/locales/thumbs/it_IT.png" alt="English to Italian" width="260"></a><br><code>it_IT</code></td>
-    <td align="center"><a href="assets/locales/pt_BR.png"><img src="assets/locales/thumbs/pt_BR.png" alt="English to Portuguese" width="260"></a><br><code>pt_BR</code></td>
-  </tr>
-  <tr>
-    <td align="center"><a href="assets/locales/zh_CN.png"><img src="assets/locales/thumbs/zh_CN.png" alt="English to Chinese" width="260"></a><br><code>zh_CN</code></td>
-    <td align="center"><a href="assets/locales/ja_JP.png"><img src="assets/locales/thumbs/ja_JP.png" alt="English to Japanese" width="260"></a><br><code>ja_JP</code></td>
-    <td align="center"><a href="assets/locales/ko_KR.png"><img src="assets/locales/thumbs/ko_KR.png" alt="English to Korean" width="260"></a><br><code>ko_KR</code></td>
-  </tr>
-</table>
-
-</details>
-
-## What you need
-
-- **Ollama** on the same computer, Python 3.10+ (installed via `uv` if missing), and enough memory and disk for your models
-- **Minimum models:** `translategemma:12b` for translation plus `gemma4:31b` for the other roles
-- **Example model stack** (cloud models): Glossary and Refinement `gemma4:31b-cloud`, Translation `translategemma:27b`, Verifier and Judge `mistral-large-4:cloud`
-
-## Honest expectations
-
-- A full book takes **10–15 hours** on local hardware. This is a pipeline, not a chat reply.
-- Quality depends on your models; smaller ones run with lower quality.
-- Models can still miss errors. Proofread before you publish.
-
-## Settings overview
-
-Settings groups the existing options by task:
-
-- **Glossary Preparation** — Local Ollama or Custom API, with an independent model, endpoint, format, reasoning effort, and key.
-- **Translation** — Local Ollama or Custom API, configured separately from Glossary Preparation.
-- **Refinement & Verification** — refinement model, verifier model, and the optional refinement mode.
-- **Quality Check** — judge model and diagnostics.
-- **Glossary Verification & Review Desk** — provider for optional automatic glossary checks and review decisions.
-- **Manage Components** — status and actions for optional local libraries and models.
-
-API keys last for the current session by default. In TolmachEX Portable for Windows, choose **Remember API key** independently for each key, then select **Save settings**. Windows DPAPI encrypts keys for your Windows account and TolmachEX stores the encrypted records in its own `config` folder. Each key is tied to its feature, provider, and API Base URL. Clear the checkbox to keep a key only until the app closes, or use **Remove key** to remove it on save. External frontier providers can also use their existing environment keys. Settings exports, translation databases, and logs exclude API credentials. Import a settings file from the bottom of Settings, then select **Save settings** to apply it.
-
-<details>
-<summary><b>Under the hood</b></summary>
-
-```text
-Browser
-   ↓
-Flask UI + JSON API
-   ↓
-Prepare → Start → Continue → Review
-   ↓         ↓         ↓
-Glossary   Ollama   Verifier
-   └───────── SQLite ─────────┘
-                ↓
-          TXT / PDF / EPUB
-```
-
-- **Prepare** — text harvesting and GLiNER collect candidates; BGE-M3 groups spelling variants; an instruct model proposes renderings.
-- **Start** — chunks of about 1200 characters split at paragraph and sentence boundaries, streamed to SQLite and the browser.
-- **Continue** — located edits, deterministic guards, verifier with position-bias retry.
-- **Quality checks** — deterministic checks plus optional LLM judge, backtranslation chrF, LaBSE alignment, and COMET-Kiwi; wrong-language passages are flagged too.
-- **Storage** — `translations.db` (jobs, chunks, glossary, review state), `cache.db` (chunk cache for resumes).
-
-Key files: `launch.py`, `src/translator.py`, `src/terminology.py`, `src/quality_tests.py`, `src/epub_io.py`, `src/pdf_io.py`, `src/frontier_glossary.py`, `src/translation_cache.py`, `src/prompts/`, `tests/`.
-
-</details>
-
-<details>
-<summary><b>Configuration</b></summary>
-
-| Setting | Default | Meaning |
-|---|---|---|
-| App address | `http://localhost:5001` | Set `PORT` to change |
-| Reachable from | This computer only | `HOST=0.0.0.0` opens it to your network (no login — trusted networks only) |
-| Ollama address | `http://localhost:11434` | Local model server |
-| Translation model | `translategemma:12b` preferred | Used by **START** |
-| Glossary / Refinement | First suitable instruct model | Used by **PREPARE** / **CONTINUE** |
-| Verifier | Different from Refinement | Checks proposed edits |
-| Judge | Different from Translation | Optional diagnostics |
-| Chunk size | `1200` characters | Paragraphs first, then sentences |
-| Genre | Auto | Fiction, Technical, Academic, Business, Poetry |
-| Glossary verification | Off | Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY` |
-| COMET-Kiwi | Off | Set `HF_TOKEN` after gated-model access |
-
-</details>
-
-<details>
-<summary><b>Development</b></summary>
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-python -m pytest tests -q
-ruff check .
-```
-
-Tests need no Ollama, models, or network.
-
-</details>
-
-## About and attribution
-
-TolmachEX is developed and maintained by Zeeksun. Copyright © 2026 Zeeksun — TolmachEX modifications and development.
-
-TolmachEX is based on Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). Original project copyright © 2024–2026 Artem Kazakov Kozlov. TolmachEX does not claim authorship of the original project.
-
-- [TolmachEX repository](https://github.com/Zeeksun/TolmachEX-API-Translate)
-- [Original Tolmach Book Translator repository](https://github.com/KazKozDev/book-translator)
-- [Full legal information](DISCLAIMER.md)
-
-## License
-
-[AGPL-3.0-only](LICENSE)
-
-<br><br>
-
-<p align="center">
-  <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/blob/main/LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg"></a>
-  <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Zeeksun/TolmachEX-API-Translate/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://www.python.org/"><img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&amp;logoColor=white"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/Zeeksun/TolmachEX-API-Translate/issues">Issues</a> ·
-  <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="DISCLAIMER.md">Disclaimer</a> ·
-  <a href="https://github.com/KazKozDev/book-translator">Original project</a>
-</p>
+[latest stable release]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/latest
+[GitHub Issues]: https://github.com/Zeeksun/TolmachEX-API-Translate/issues
+[Ollama]: https://ollama.com/download
+[webview2]: https://developer.microsoft.com/microsoft-edge/webview2/

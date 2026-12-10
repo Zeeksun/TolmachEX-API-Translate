@@ -1,6 +1,6 @@
 # Changelog
 
-Notable changes to Tolmach are documented here.
+Notable changes to TolmachEX are listed below. The original Tolmach release notes are preserved in a separate section for historical reference.
 
 ## [1.2.0] — 2026-12-10
 
@@ -39,7 +39,11 @@ Notable changes to Tolmach are documented here.
 
 - First stable TolmachEX Windows 11 x64 Portable release, with independent Custom API configuration, shared glossaries, optional components, and a dedicated desktop window.
 
-## [3.2.0] — 2026-10-08
+## Original Tolmach release history
+
+These entries describe upstream Tolmach releases by KazKozDev.
+
+### [3.2.0] — 2026-10-08
 
 - **The app now answers on this computer only.** It used to listen on every network interface with cross-origin access open, so any device on the same network — and any web page open in your own browser — could read stored books and delete jobs; there is no login to stop them. It now binds to `127.0.0.1`, refuses requests from other origins and under other host names, and no longer depends on Flask-CORS. Set `HOST=0.0.0.0` if you do want to reach it from another machine.
 - Added a **Refinement mode** setting for **CONTINUE**: apply verified fixes automatically (the default), *Suggest only* — every proposed fix waits in the Review desk and nothing is written into the text without you, or *Skip refinement* — the draft becomes the final text without a model call (#27).
@@ -48,7 +52,7 @@ Notable changes to Tolmach are documented here.
 - Added **shared glossaries**: name one above the glossary and the entries you approve carry over to the next document in the same language pair — the next chapter of a novel, say. **PREPARE** fills in the saved entry for every name it finds in the new text and lists those last; names that do not occur in the text are not added. **START** saves the approved list back under that name, and any entry can be ticked to keep it out; the ticks are remembered with the document (#28).
 - Added **Turkish** as a source and target language. A Turkish `.txt` that is not UTF-8 is read as Windows-1254, so ğ, ı and ş survive. The check that catches a paragraph left in the source language has no Turkish word list yet, so for a Turkish source it relies on the comparison against the source text alone, as it does for Chinese and Japanese (#30).
 
-## [3.1.0] — 2026-10-02
+### [3.1.0] — 2026-10-02
 
 - Changed the license from MIT to AGPL-3.0-only.
 - Added DOCX upload. Heading 1 sections become chapters when the document has them.
@@ -66,13 +70,13 @@ Notable changes to Tolmach are documented here.
 - **Prepare reports progress and any running job can be paused.** The glossary scan used to hold the browser on a blank screen until it finished. It now streams its four stages into the job rail — extracting names, resolving which source forms name one entity, proposing target renderings, checking for rendering conflicts — weighted so the bar advances smoothly instead of jumping, and it reports each batch of the scan as it goes. A Pause button beside the bar suspends Prepare, Start, or Continue at its next chunk or batch boundary, which releases the GPU without persisting anything: no state is written while a job is paused, so stopping the process then simply loses the chunk that had not been saved yet. Resuming continues from that boundary. The button works with Ollama stopped, because it controls a worker that is already running and not a request that needs the service.
 - `/prepare` answers with a Server-Sent Events stream instead of a single JSON object, so that it can report progress. This changes the route's contract: the glossary arrives in the event whose `stage` is `completed`, and a failure arrives as an event carrying `error` on an otherwise successful response, where a Stage 0 failure used to be an HTTP 503 with the message in the body. `index.html` was updated to match.
 
-## [3.0.1] — 2026-07-29
+### [3.0.1] — 2026-07-29
 
 - Kept source preview and document glossary storage available when Ollama is stopped.
 - Made the test suite portable across Linux, macOS, and Windows.
 - Published the verified 3.0 release after the complete CI matrix passed.
 
-## [3.0.0] — 2026-07-29
+### [3.0.0] — 2026-07-29
 
 - Rebuilt the application around the **Prepare → Start → Continue** workflow.
 - Added document-specific glossary preparation and optional external verification.
@@ -83,14 +87,20 @@ Notable changes to Tolmach are documented here.
 - Added TXT and EPUB input with TXT, PDF, and EPUB export.
 - Added the cross-platform `launch.py` bootstrap, macOS/Linux installer, new README, and GIF demo.
 
-## [2.1.0] — 2026-01-21
+### [2.1.0] — 2026-01-21
 
 - Preserved the modular v2 application, Windows tray app, Docker build, CI workflow, and contributed security and stability fixes.
 
-## [2.0.0] — 2025-10-04
+### [2.0.0] — 2025-10-04
 
 - Completed the earlier project rewrite and modular architecture.
 
+[1.2.0]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.2.0
+[1.1.2]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.1.2
+[1.1.1]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.1.1
+[1.1]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.1
+[1.0.1]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.0.1
+[1.0.0]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.0
 [3.2.0]: https://github.com/KazKozDev/book-translator/releases/tag/v3.2.0
 [3.1.0]: https://github.com/KazKozDev/book-translator/releases/tag/v3.1.0
 [3.0.1]: https://github.com/KazKozDev/book-translator/releases/tag/v3.0.1

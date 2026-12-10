@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Security issue
-    url: mailto:kazkozdev@gmail.com
-    about: Report security vulnerabilities privately instead of opening a public issue.
+  - name: Support and feedback
+    url: https://github.com/Zeeksun/TolmachEX-API-Translate#support-and-feedback
+    about: Find the maintainer's email for questions and feedback.
+  - name: Report a security vulnerability
+    url: https://github.com/Zeeksun/TolmachEX-API-Translate/blob/main/SECURITY.md
+    about: Follow the Security Policy to report vulnerabilities privately by email.

@@ -5,7 +5,7 @@ what you read in a file is what the model receives, once its `$placeholders`
 are filled in.
 
 Edit a file and the next run uses it — there is nothing to rebuild. The
-[golden tests](../tests/test_prompts.py) will fail until you update the
+[golden tests](../../tests/test_prompts.py) will fail until you update the
 matching file under `tests/fixtures/prompts/`, which is deliberate: a prompt is
 the program here, and a changed prompt is a changed translation.
 

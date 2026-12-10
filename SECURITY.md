@@ -1,32 +1,7 @@
 # Security Policy
 
-## Reporting a Vulnerability
+Report suspected vulnerabilities in TolmachEX privately to [Zeeksun](mailto:mahorp38@gmail.com), the developer and maintainer. Please keep vulnerability details out of public issues and pull requests.
 
-Do not open public GitHub issues for security vulnerabilities.
+A useful report includes the affected version, operating system, installation type (Windows Portable or source), the affected feature, and the potential impact. Include steps to reproduce the issue with a small sample you can share. Remove API keys, personal information, and private text from any logs or attachments.
 
-Please report security issues privately to:
-
-- `kazkozdev@gmail.com`
-
-Include:
-
-- a clear description of the issue
-- steps to reproduce
-- affected files or endpoints
-- possible impact
-- a proof of concept if available
-
-## Response Expectations
-
-The goal is to acknowledge reports within a reasonable time and validate them before discussing remediation publicly.
-
-## Scope
-
-Security reports are especially relevant for:
-
-- file upload handling
-- path handling and downloads
-- database access
-- local server exposure
-- dependency vulnerabilities
-- authentication or permission issues if such features are introduced later
+For ordinary bugs, feature requests and general feedback, see [Support and feedback](README.md#support-and-feedback).

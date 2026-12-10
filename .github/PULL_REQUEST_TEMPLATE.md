@@ -1,14 +1,11 @@
 ## Summary
 
-- what changed
-- why it changed
+Describe the change and why it is needed. Link the related issue, if any.
 
 ## Verification
 
-- [ ] `pytest -q`
-- [ ] docs updated if needed
-- [ ] screenshots added for UI changes if useful
+List the checks you ran and their results. For a user interface change, include a screenshot if it helps explain the change.
 
-## Notes
+## Documentation and follow-up
 
-- risks, tradeoffs, or follow-up work
+List any documentation updates, known limitations, or follow-up work. Use `dev` as the base branch for routine contributions.

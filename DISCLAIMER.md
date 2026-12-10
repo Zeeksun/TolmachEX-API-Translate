@@ -1,4 +1,4 @@
-# TolmachEX v1.1 — AI Book Translator
+# TolmachEX — Legal Information and Disclaimer
 
 Copyright © 2026 Zeeksun — TolmachEX modifications and development.
 
@@ -26,7 +26,7 @@ When external providers are used, relevant source passages, glossary entries, tr
 
 Users are responsible for complying with the applicable licenses, privacy policies, terms of service, and usage restrictions of third-party models, libraries, and API providers.
 
-External API requests may incur charges according to the selected provider's pricing. This includes glossary preparation, translation, glossary verification, and automated review.
+Remote requests may incur charges according to the selected provider's pricing. Depending on the configuration, requests may be made for glossary preparation, translation, glossary verification, and automated review.
 
 ## Translation quality and liability
 

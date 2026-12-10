@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest an improvement or new capability
+description: Suggest an improvement to TolmachEX
 title: "[Feature]: "
 labels:
   - enhancement
@@ -7,19 +7,19 @@ body:
   - type: textarea
     id: problem
     attributes:
-      label: Problem
-      description: What user problem does this solve?
+      label: What are you trying to do?
+      description: Describe the workflow and what makes it difficult today.
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed solution
-      description: Describe the behavior you want.
+      label: What would help?
+      description: Describe the behavior you want and what a good result would look like.
     validations:
       required: true
   - type: textarea
     id: context
     attributes:
       label: Additional context
-      description: Constraints, examples, alternatives, or tradeoffs.
+      description: Share useful examples, alternatives, or constraints. Remove any private material.
