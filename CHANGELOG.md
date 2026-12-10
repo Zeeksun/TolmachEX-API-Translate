@@ -2,6 +2,14 @@
 
 Notable changes to Tolmach are documented here.
 
+## [1.2.0] — 2026-12-10
+
+### What's New
+
+- Redesigned the Settings page with unified controls for saving and discarding changes.
+- Added optional secure API key storage using Windows DPAPI, eliminating the need to re-enter saved keys after restarting the application.
+- Minor cosmetic improvements and UI refinements.
+
 ## [1.1.2] — 2026-12-10
 
 - Minor bug fixes.

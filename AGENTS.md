@@ -19,6 +19,12 @@
 
 ## Работа с Git
 
+## Release versioning
+
+- Use only three-component `MAJOR.MINOR.PATCH` versions for every new release, including releases whose patch component is zero.
+- Keep the same three-component version in the application, window title, changelog, `vMAJOR.MINOR.PATCH` Git tag, GitHub Release title, and `TolmachEX-vMAJOR.MINOR.PATCH-Windows-x64-Portable.zip` filename and root folder.
+- The updater must continue to recognize previously published two-component release tags and their existing archive names. Never rename or rewrite a published tag or release.
+
 - Ветка main предназначена для стабильных проверенных версий.
 - Ветка dev предназначена для разработки и экспериментов.
 - Не выполняй commit, push или слияние веток без разрешения пользователя.
