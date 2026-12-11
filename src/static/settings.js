@@ -16,7 +16,7 @@
         defaults[`${role}ApiBaseUrl`] = defaultApiBase;
         defaults[`${role}ApiFormat`] = 'chat_completions';
         defaults[`${role}ApiModel`] = 'gpt-6-luna';
-        defaults[`${role}ApiReasoningEffort`] = 'none';
+        defaults[`${role}ApiReasoningEffort`] = 'auto';
     }
 
     let baseline = {};

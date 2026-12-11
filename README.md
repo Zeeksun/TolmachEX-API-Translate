@@ -84,6 +84,11 @@ API keys are kept for the current session by default. In Windows Portable, **Rem
 <summary>API endpoints and local configuration</summary>
 
 - For a Custom API, enter the provider's API base URL, such as a URL ending in `/v1`. TolmachEX appends `/responses` or `/chat/completions` according to the selected format.
+- Glossary Preparation and Translation send the reasoning effort selected for their own role. **Provider default** leaves the choice to the provider. Supported levels depend on the provider and model. Glossary verification and Review Desk use the provider default.
+- Custom API glossary preparation saves checked excerpts, entity decisions and rendering batches locally. After an interruption or restart, select the same book and settings, press **Prepare**, and choose **Resume preparation**. Saved requests are reused. Restarting with the same settings asks before replacing saved progress. Different settings keep a separate checkpoint.
+- External rendering checks confirmed name variants and earlier proposals across batches. Review alternate translations beneath the preparation status and approve a wording in the book glossary. Approved shared terms keep priority. Preparation saved before these checks uses a separate checkpoint and requires a new run.
+- Preparation keeps its progress, proposal and conflicts when you open Logs or Settings. Home reconnects to the saved book job. If the book already has an editable glossary, the prepared result is available separately to copy.
+- Glossary preparation tries a JSON schema first. Confirmed provider incompatibility switches it to JSON Mode or plain JSON instructions. A malformed or truncated response can trigger one corrective request for the affected excerpt or batch, which the provider may bill.
 - The source launcher opens the app at `127.0.0.1:5001` by default. Set `PORT` before launching if that port is in use.
 - Settings JSON can be exported and imported from **Settings**. After importing, select **Save settings** and enter any API keys separately.
 

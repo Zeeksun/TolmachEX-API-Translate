@@ -2,6 +2,17 @@
 
 Notable changes to TolmachEX are listed below. The original Tolmach release notes are preserved in a separate section for historical reference.
 
+## [1.2.1] — 2026-12-11
+
+### Reliability and stability improvements
+
+- Improved validation of structured API responses and added bounded retries for malformed glossary responses and temporary network failures.
+- Improved glossary progress recovery, terminology consistency, entity resolution, and detection of conflicting translations across batches.
+- Fixed reasoning effort settings for external API providers and improved persistence of translation, refinement, and automatic review results.
+- Fixed restoration of background task state and glossary results when navigating between application pages.
+- Improved stream reconnection and prevented duplicate API requests after navigation, pause, resume, or a temporary connection loss.
+- Improved diagnostic logging and error reporting so local connection interruptions are distinguished from provider errors.
+
 ## [1.2.0] — 2026-12-10
 
 ### What's New
@@ -96,6 +107,7 @@ These entries describe upstream Tolmach releases by KazKozDev.
 - Completed the earlier project rewrite and modular architecture.
 
 [1.2.0]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.2.0
+[1.2.1]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.2.1
 [1.1.2]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.1.2
 [1.1.1]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.1.1
 [1.1]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v1.1

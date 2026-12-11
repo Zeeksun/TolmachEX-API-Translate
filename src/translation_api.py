@@ -8,24 +8,33 @@ provider settings and aggregate token usage are persisted with a translation.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from typing import Any, Dict, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
+from glossary_api import GlossaryAPIParseError
 
 
 MODEL_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$')
-REASONING_EFFORTS = {'auto', 'none', 'low', 'medium', 'high', 'xhigh', 'max'}
+REASONING_EFFORTS = {'auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'}
 RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
 RETRY_DELAYS = (2, 5, 10)
 READ_TIMEOUT_SECONDS = 300
 MAX_COMPLETION_TOKENS = 8192
 OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses'
+STRUCTURED_MODES = ('json_schema', 'json_object', 'text')
+_MODE_CACHE = {}
+_MODE_CACHE_LOCK = threading.Lock()
 
 
 class TranslationAPIError(RuntimeError):
     """Safe API error text that can be shown in Tolmach's interface."""
+
+    def __init__(self, message, code='api_error'):
+        super().__init__(message)
+        self.code = code
 
 
 def build_translation_api_config(
@@ -33,14 +42,14 @@ def build_translation_api_config(
     base_url: str,
     model: str,
     api_key: str,
-    reasoning_effort: str = 'none',
+    reasoning_effort: str = 'auto',
     api_format: str = 'chat_completions',
 ) -> Dict[str, str]:
     """Validate settings and return a request-ready config without logging it."""
     base_url = (base_url or '').strip().rstrip('/')
     model = (model or '').strip()
     api_key = (api_key or '').strip()
-    reasoning_effort = (reasoning_effort or 'none').strip().lower()
+    reasoning_effort = (reasoning_effort or 'auto').strip().lower()
     api_format = (api_format or 'chat_completions').strip().lower()
     if api_format not in {'responses', 'chat_completions'}:
         raise TranslationAPIError('Choose a supported API format.')
@@ -143,7 +152,7 @@ def _read_message_content(data: Dict[str, Any]) -> str:
     if isinstance(content, list):
         parts = []
         for part in content:
-            if isinstance(part, dict):
+            if isinstance(part, dict) and part.get('type') in (None, 'text', 'output_text'):
                 value = part.get('text')
                 if isinstance(value, str) and value:
                     parts.append(value)
@@ -222,93 +231,295 @@ def _use_legacy_token_field(response: requests.Response, payload: Dict[str, Any]
     return True
 
 
+def _error_details(response):
+    try:
+        body = response.json()
+    except ValueError:
+        return '', '', ''
+    if not isinstance(body, dict):
+        return '', '', ''
+    error = body.get('error', body)
+    if not isinstance(error, dict):
+        return '', '', str(error).lower()
+    return tuple(str(error.get(key) or '').lower() for key in ('code', 'param', 'message'))
+
+
+def _unsupported(details, fields):
+    code, param, message = details
+    explicit = code in {'unsupported_parameter', 'unsupported_value', 'unknown_parameter',
+                        'unrecognized_parameter', 'unknown_field'} or any(
+        word in message for word in ('unsupported', 'not supported', 'unknown parameter',
+                                     'unrecognized', 'not allowed', 'unexpected field',
+                                     'extra inputs are not permitted', 'not a supported value')
+    )
+    if param in fields and any(word in message for word in ('supported values', 'must be one of')):
+        explicit = True
+    return explicit and any(field in param or field in message for field in fields)
+
+
+def _fallback_mode(mode, details):
+    code, param, message = details
+    if code in {'invalid_json_schema', 'invalid_schema'}:
+        return None
+    fields = ('response_format', 'text.format', 'structured output', mode)
+    if param == 'text':
+        fields += ('text',)
+    if not _unsupported(details, fields):
+        return None
+    # A rejected schema mode can fall back to JSON Mode. An unknown format
+    # parameter rules out both structured modes.
+    if mode == 'json_schema' and (
+        mode in message or mode in param or 'structured output' in message
+    ):
+        return 'json_object'
+    return 'text'
+
+
+def _remember_mode(key, mode):
+    with _MODE_CACHE_LOCK:
+        previous = _MODE_CACHE.get(key, STRUCTURED_MODES[0])
+        if STRUCTURED_MODES.index(mode) < STRUCTURED_MODES.index(previous):
+            return
+        if len(_MODE_CACHE) >= 128 and key not in _MODE_CACHE:
+            _MODE_CACHE.pop(next(iter(_MODE_CACHE)))
+        _MODE_CACHE[key] = mode
+
+
+def _request_payload(config, prompt, token_field, budget, mode, schema, correction):
+    effort = config.get('reasoning_effort', 'auto')
+    responses = config['protocol'] == 'responses'
+    payload = {'model': config['model'], token_field: budget}
+    if schema is not None:
+        shape = '{"entries":[...]}' if mode != 'text' else 'a JSON array'
+        if mode != 'text':
+            prompt = prompt.replace('ONLY a JSON array', 'ONLY a JSON object with an entries array')
+            prompt = prompt.replace('respond with [].', 'respond with {"entries":[]}.')
+            prompt = prompt.replace('return [].', 'return {"entries":[]}.')
+        prompt += f'\n\nReturn {shape}. Use the requested fields and types in each entry.'
+        if correction:
+            prompt += (' Return one complete JSON document with no Markdown or commentary.'
+                       ' Double-quote strings and keys, escape quotes inside strings, and close every bracket.'
+                       ' Use an empty entries array only when there are no qualifying entries.')
+        if mode != 'text':
+            format_body = {'type': mode}
+            if mode == 'json_schema':
+                specification = {'name': 'glossary_entries', 'schema': schema, 'strict': True}
+                if responses:
+                    format_body.update(specification)
+                else:
+                    format_body['json_schema'] = specification
+            if responses:
+                payload['text'] = {'format': format_body}
+            else:
+                payload['response_format'] = format_body
+    if responses:
+        payload['input'] = prompt
+        if effort != 'auto':
+            payload['reasoning'] = {'effort': effort}
+    else:
+        payload['messages'] = [{'role': 'user', 'content': prompt}]
+        if effort != 'auto':
+            payload['reasoning_effort'] = effort
+    return payload
+
+
+def _response_text(data, responses, finish_reason):
+    if responses:
+        output = data.get('output') or []
+        refused = isinstance(output, list) and any(
+            isinstance(item, dict) and item.get('type') == 'message'
+            and isinstance(item.get('content'), list)
+            and any(isinstance(part, dict) and part.get('type') == 'refusal'
+                    for part in item['content'])
+            for item in output
+        )
+    else:
+        choices = data.get('choices')
+        message = choices[0].get('message') if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
+        refused = isinstance(message, dict) and bool(message.get('refusal'))
+    details = data.get('incomplete_details')
+    incomplete_reason = details.get('reason') if isinstance(details, dict) else None
+    if finish_reason == 'content_filter' or incomplete_reason == 'content_filter':
+        raise TranslationAPIError('The provider filtered the model response.', 'filtered')
+    if refused:
+        raise TranslationAPIError('The model refused to complete the request.', 'refusal')
+    if finish_reason in ('length', 'max_tokens') or (
+        data.get('status') == 'incomplete' and incomplete_reason in (None, 'max_output_tokens')
+    ):
+        raise TranslationAPIError(
+            'The API response reached its output-token limit and may be incomplete. '
+            'Increase the provider output limit or reduce the source chunk size.', 'truncated',
+        )
+    if data.get('status') not in (None, 'completed') or finish_reason not in (None, 'stop'):
+        raise TranslationAPIError('The provider ended the response unexpectedly.', 'incomplete')
+    text = read_responses_text(data) if responses else _read_message_content(data)
+    if not text:
+        raise TranslationAPIError('The API provider returned no usable text.', 'empty')
+    return text
+
+
 def call_model_api(
     config: Dict[str, str],
     prompt: str,
     *,
     temperature: float = 0.6,
     client: Any = requests,
-) -> Tuple[str, Dict[str, int]]:
-    """Call the configured generation endpoint with bounded retries."""
+    schema=None,
+    validate=None,
+    diagnostic=None,
+    check_active=None,
+) -> Tuple[Any, Dict[str, int]]:
+    """Use one attempt budget for transport, compatibility and output recovery."""
     responses = config['protocol'] == 'responses'
-    payload: Dict[str, Any] = {'model': config['model']}
-    effort = config.get('reasoning_effort', 'none')
-    if responses:
-        payload = {'model': config['model'], 'input': prompt,
-                   'max_output_tokens': MAX_COMPLETION_TOKENS}
-        if effort not in {'auto', 'none'}:
-            payload['reasoning'] = {'effort': effort}
-    else:
-        payload.update(
-            messages=[{'role': 'user', 'content': prompt}],
-            max_completion_tokens=MAX_COMPLETION_TOKENS,
-        )
-
+    key = (config['endpoint'], config['protocol'], config['model'])
+    mode = _MODE_CACHE.get(key, STRUCTURED_MODES[0]) if schema is not None else 'text'
+    token_field = 'max_output_tokens' if responses else 'max_completion_tokens'
+    budget = MAX_COMPLETION_TOKENS
+    correction = False
     headers = {
         'Authorization': f"Bearer {config['api_key']}",
         'Content-Type': 'application/json',
         'Accept': 'application/json',
     }
-
     remaining_delays = iter(RETRY_DELAYS)
-    while True:
+    totals = {'input_tokens': 0, 'output_tokens': 0, 'cached_input_tokens': 0}
+
+    def report(event, **details):
+        if diagnostic is not None:
+            diagnostic(event, attempt=attempt, model=config['model'],
+                       api_format=config['api_format'], mode=mode,
+                       selected_reasoning=config.get('reasoning_effort', 'auto'),
+                       sent_reasoning=payload.get('reasoning_effort')
+                       or payload.get('reasoning', {}).get('effort'), **details)
+
+    # One initial request, three transport retries, one token-field fallback,
+    # two format fallbacks and one corrective retry for structured jobs.
+    max_attempts = 8 if schema is not None else 5
+    for attempt in range(1, max_attempts + 1):
+        if check_active is not None:
+            check_active()
+        payload = _request_payload(config, prompt, token_field, budget, mode, schema, correction)
+        can_retry = attempt < max_attempts
         try:
             response = client.post(
-                config['endpoint'],
-                headers=headers,
-                json=payload.copy(),
-                timeout=(15, READ_TIMEOUT_SECONDS),
-                allow_redirects=False,
+                config['endpoint'], headers=headers, json=payload,
+                timeout=(15, READ_TIMEOUT_SECONDS), allow_redirects=False,
             )
         except requests.RequestException as exc:
-            delay = next(remaining_delays, None)
+            delay = next(remaining_delays, None) if can_retry else None
+            report('network_timeout' if isinstance(exc, requests.Timeout) else 'network_error',
+                   retry=delay is not None)
             if delay is not None:
                 time.sleep(delay)
                 continue
             if isinstance(exc, requests.Timeout):
-                raise TranslationAPIError('The API timed out after repeated attempts.') from None
-            raise TranslationAPIError(
-                'Could not connect to the API. Check the Base URL and connection.'
-            ) from None
+                raise TranslationAPIError('The API timed out after repeated attempts.', 'timeout') from None
+            raise TranslationAPIError('Could not connect to the API. Check the Base URL and connection.',
+                                      'network') from None
 
-        if _use_legacy_token_field(response, payload):
-            response.close()
-            continue
-        if response.status_code in RETRYABLE_STATUSES:
-            delay = next(remaining_delays, None)
-            if delay is not None:
-                delay = retry_delay(response, delay)
-                response.close()
-                time.sleep(delay)
-                continue
-
-        if not 200 <= response.status_code < 300:
-            message = _response_error_message(response)
-            response.close()
-            raise TranslationAPIError(message)
-
+        status = response.status_code
+        request_id = response.headers.get('x-request-id') or response.headers.get('request-id')
+        if not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}', request_id or '') or config['api_key'] in request_id:
+            request_id = None
         try:
-            data = response.json()
-        except ValueError:
-            raise TranslationAPIError('The API provider returned invalid JSON.') from None
+            if not 200 <= status < 300:
+                details = _error_details(response)
+                if status == 402 or any(
+                    term in details[0] or term in details[2] for term in
+                    ('insufficient_quota', 'insufficient_balance', 'insufficient balance',
+                     'insufficient credits', 'billing_hard_limit', 'billing_error', 'payment_required',
+                     'quota exceeded', 'credit balance')
+                ):
+                    report('billing', http=status, request_id=request_id)
+                    raise TranslationAPIError('The provider reports exhausted funds or quota.', 'billing')
+                if status in {400, 422} and _unsupported(details, ('reasoning_effort', 'reasoning.effort', 'reasoning')):
+                    report('reasoning_unsupported', http=status, request_id=request_id)
+                    raise TranslationAPIError(
+                        'The provider rejected the selected reasoning effort. Choose a supported value or Provider default.',
+                        'reasoning_unsupported',
+                    )
+                fallback = (_fallback_mode(mode, details)
+                            if status in {400, 422} and schema is not None and mode != 'text' else None)
+                if fallback and can_retry:
+                    report('format_fallback', http=status, request_id=request_id, next_mode=fallback)
+                    mode = fallback
+                    _remember_mode(key, mode)
+                    continue
+                if can_retry and _use_legacy_token_field(response, payload):
+                    report('token_field_fallback', http=status, request_id=request_id)
+                    token_field = 'max_tokens'
+                    continue
+                delay = next(remaining_delays, None) if can_retry and status in RETRYABLE_STATUSES else None
+                report('http_error', http=status, request_id=request_id, retry=delay is not None)
+                if delay is not None:
+                    delay = retry_delay(response, delay)
+                    response.close()
+                    time.sleep(delay)
+                    continue
+                code = 'auth' if status in {401, 403} else 'temporary' if status in RETRYABLE_STATUSES else 'api_error'
+                raise TranslationAPIError(_response_error_message(response), code)
+            malformed_envelope = False
+            try:
+                data = response.json()
+            except ValueError:
+                data = None
+                malformed_envelope = True
         finally:
             response.close()
 
         if not isinstance(data, dict):
-            raise TranslationAPIError('The API provider returned an unreadable response.')
+            retry = schema is not None and can_retry and not correction
+            report('http_json_syntax' if malformed_envelope else 'http_json_structure',
+                   http=status, request_id=request_id, retry=retry)
+            if retry:
+                correction = True
+                continue
+            message = ('The API provider returned invalid JSON.' if malformed_envelope
+                       else 'The API provider returned an unreadable response.')
+            raise TranslationAPIError(message, 'http_json')
+        if data.get('error'):
+            report('api_error', http=status, request_id=request_id)
+            raise TranslationAPIError('The provider rejected the request. Check the provider settings.')
 
-        choices = data.get('choices') or []
+        choices = data.get('choices')
         finish_reason = (
             choices[0].get('finish_reason')
             if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
         )
-        if data.get('status') == 'incomplete' or finish_reason in ('length', 'max_tokens'):
-            raise TranslationAPIError(
-                'The API response reached its output-token limit and may be incomplete. '
-                'Increase the provider output limit or reduce the source chunk size.'
-            )
+        finish_label = finish_reason if isinstance(finish_reason, str) and finish_reason in (
+            'stop', 'length', 'max_tokens', 'content_filter', 'tool_calls', 'function_call',
+        ) else 'unknown' if finish_reason is not None else None
+        usage = _read_usage(data, responses)
+        for name, count in usage.items():
+            totals[name] += count
+        raw_usage = data.get('usage')
+        token_details = (raw_usage.get('output_tokens_details' if responses else 'completion_tokens_details')
+                         if isinstance(raw_usage, dict) else None)
+        reasoning_tokens = token_details.get('reasoning_tokens') if isinstance(token_details, dict) else None
+        metadata = dict(http=status, finish_reason=finish_label, request_id=request_id, **usage,
+                        reasoning_tokens=reasoning_tokens if type(reasoning_tokens) is int else None)
+        try:
+            result = _response_text(data, responses, finish_reason)
+            if validate is not None:
+                result = validate(result, wrapped=mode != 'text')
+        except (TranslationAPIError, GlossaryAPIParseError) as exc:
+            code = exc.code
+            retry = (schema is not None and can_retry and not correction
+                     and code in {'json_syntax', 'json_structure', 'empty', 'truncated'})
+            report(code, **metadata, retry=retry, position=getattr(exc, 'position', None))
+            if retry:
+                correction = True
+                if code == 'truncated':
+                    budget = MAX_COMPLETION_TOKENS * 2
+                continue
+            if isinstance(exc, TranslationAPIError):
+                raise
+            message = ('The glossary API returned invalid JSON.' if code == 'json_syntax'
+                       else 'The glossary API returned JSON that does not match the required glossary structure.')
+            raise TranslationAPIError(message, code) from None
 
-        text = read_responses_text(data) if responses else _read_message_content(data)
-        if not text:
-            raise TranslationAPIError('The API provider returned no usable text.')
-        return text, _read_usage(data, responses)
+        if schema is not None:
+            _remember_mode(key, mode)
+        report('accepted', **metadata)
+        return result, totals
+    raise TranslationAPIError('The API request exhausted its attempt limit.', 'temporary')

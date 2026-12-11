@@ -22,10 +22,13 @@ def test_empty_book_has_no_excerpts():
 
 
 def test_parse_entity_array_accepts_json_and_fenced_json():
-    expected = [{'surface': 'Elizabeth Bennet', 'kind': 'person'}]
-    assert parse_entity_array('[{"surface":"Elizabeth Bennet","kind":"person"}]') == expected
-    assert parse_entity_array('```json\n[{"surface":"Elizabeth Bennet","kind":"person"}]\n```') == expected
+    expected = [{'surface': 'Elizabeth Bennet', 'kind': 'person', 'variants': [], 'evidence': []}]
+    document = '[{"surface":"Elizabeth Bennet","kind":"person","variants":[],"evidence":[]}]'
+    assert parse_entity_array(document) == expected
+    assert parse_entity_array(f'Notes [example]\n```json\n{document}\n```') == expected
+    assert parse_entity_array(f'{{"entries":{document}}}', wrapped=True) == expected
     assert parse_entity_array('[]') == []
+    assert parse_entity_array('{"entries":[]}', wrapped=True) == []
 
 
 def test_parse_entity_array_rejects_prose_or_malformed_json():
@@ -33,3 +36,18 @@ def test_parse_entity_array_rejects_prose_or_malformed_json():
         parse_entity_array('I found Elizabeth Bennet.')
     with pytest.raises(GlossaryAPIParseError):
         parse_entity_array('[{"surface":]')
+
+
+@pytest.mark.parametrize(('raw', 'code'), [
+    ('Notes [example] []', 'json_syntax'),
+    ('[{"surface":"Term","kind":"term","variants":[]', 'json_syntax'),
+    ('[{"surface":"Term","kind":"term","variants":[]}]', 'json_structure'),
+    ('[{"surface":"Term","kind":"term","variants":[1],"evidence":[]}]', 'json_structure'),
+    ('{"entries":[],"entries":[]}', 'json_structure'),
+    ('```json\n[]\n```\n```json\n[]\n```', 'json_syntax'),
+    ('[]\n```json\n[]\n```', 'json_structure'),
+])
+def test_rejects_ambiguous_malformed_and_wrong_schema(raw, code):
+    with pytest.raises(GlossaryAPIParseError) as error:
+        parse_entity_array(raw)
+    assert error.value.code == code
