@@ -146,6 +146,40 @@ async function verifyInstructions() {
       if (code !== 'en' && /\b(?:UPLOAD|PREPARE|START)\b/.test(upload + ' ' + start))
         throw Error(code + ': English button label remains in Current Job: ' + upload + ' ' + start);
       const status = doc.getElementById('prepareStatus');
+      const actions = doc.getElementById('prepareCheckpointActions');
+      frame.contentWindow.showPrepareCheckpoint(status, {
+        compatible: true, stage: 'rendering', excerpts: 30, excerpt_total: 33, batches: 2,
+        reason: 'json_syntax',
+      });
+      if (actions.hidden || doc.getElementById('resumePrepare').hidden ||
+          doc.getElementById('resumePrepare').textContent !== catalog['prepare.resume'] ||
+          doc.getElementById('restartPrepare').textContent !== catalog['prepare.restart'] ||
+          doc.getElementById('stopPrepare').textContent !== catalog['prepare.stop'] ||
+          !clean(status.textContent).includes(catalog['prepare.stage.rendering']) ||
+          !clean(status.textContent).includes(catalog['prepare.reason.json_syntax']))
+        throw Error(code + ': localized glossary checkpoint actions or status are missing');
+      const direction = frame.contentWindow.getComputedStyle(actions).direction;
+      if (direction !== (code === 'ar' ? 'rtl' : 'ltr'))
+        throw Error(code + ': wrong direction for glossary checkpoint actions');
+      const review = doc.getElementById('glossaryRenderingReview');
+      frame.contentWindow.showGlossaryRenderingReview([{
+        type: 'entity', canonical: 'Fenwick',
+        choices: [{source: 'Fenwick', target: 'Фенвик', mode: 'exact', approved: true},
+                  {source: 'Phennick', target: 'Фенник', mode: 'inflectable'}],
+      }]);
+      const renderedReview = clean(review.querySelector('li').textContent);
+      const approved = clean(ui.t('prepare.review_approved_choice', {source:'Fenwick', target:'Фенвик', mode:'exact'}));
+      if (review.hidden || !review.open || !renderedReview.includes(approved) ||
+          !renderedReview.includes('Фенник') ||
+          review.querySelector('summary').textContent !== catalog['prepare.review_title'] ||
+          frame.contentWindow.getComputedStyle(review).direction !== (code === 'ar' ? 'rtl' : 'ltr'))
+        throw Error(code + ': missing localized conflict alternatives or incorrect review direction');
+      frame.contentWindow.showGlossaryRenderingReview([]);
+      if (!review.hidden) throw Error(code + ': an empty conflict review should be hidden');
+      frame.contentWindow.showPrepareCheckpoint(status, {compatible: false, other_config: true});
+      if (!doc.getElementById('resumePrepare').hidden || status.textContent !== catalog['prepare.other_config'])
+        throw Error(code + ': incompatible checkpoint is not explained');
+      actions.hidden = true;
       ui.bind(status, status.dataset.i18nDataDefault, JSON.parse(status.dataset.i18nArgs || '{}'));
       if (!clean(status.textContent).includes(clean(catalog['home.1_upload'])) ||
           !clean(status.textContent).includes(clean(catalog['home.prepare'])))

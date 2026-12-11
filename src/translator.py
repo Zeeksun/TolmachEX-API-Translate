@@ -20,9 +20,8 @@ import unicodedata
 from io import BytesIO
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache, wraps
+from functools import lru_cache, partial, wraps
 from pathlib import Path
-from queue import Empty, Queue
 from urllib.parse import urlsplit
 
 try:
@@ -50,9 +49,19 @@ from translation_api import (  # noqa: E402
 )
 from glossary_api import (  # noqa: E402
     GlossaryAPIParseError,
+    MAX_EXCERPT_CHARS,
+    OVERLAP_CHARS,
     parse_entity_array,
+    response_schema,
     split_book_for_api,
 )
+from glossary_progress import (  # noqa: E402
+    GlossaryProgress, ProgressError, configuration_signature, digest, init_tables,
+)
+from glossary_rendering import (  # noqa: E402
+    GlossaryRendering, is_glossary_line, stable_cluster_decisions, visible_in_quote,
+)
+from workspace_jobs import ProgressFeed, WorkspaceJobs, init_job_tables  # noqa: E402
 
 # TranslateGemma (Gemma 3 based, 4B/12B/27B) is a translation-only model: it
 # was trained on one fixed prompt shape and cannot follow editor or judge
@@ -125,9 +134,8 @@ ACTIVE_RUNS_LOCK = threading.Lock()
 # queue — the work itself runs in a daemon thread — so closing the browser
 # tab no longer raises GeneratorExit inside Stage 1 / Stage 2 and kills the
 # overnight book mid-chunk.
-_PROGRESS_QUEUES: Dict[int, Queue] = {}
+_PROGRESS_QUEUES: Dict[int, ProgressFeed] = {}
 _PROGRESS_QUEUES_LOCK = threading.Lock()
-_PROGRESS_SENTINEL = object()
 
 
 # Stage 0 /prepare has no single total to count down: it runs four ordered
@@ -162,11 +170,11 @@ def is_run_active(translation_id: int) -> bool:
         return translation_id in ACTIVE_RUNS
 
 
-def _progress_queue(translation_id: int) -> Queue:
+def _progress_queue(translation_id: int) -> ProgressFeed:
     with _PROGRESS_QUEUES_LOCK:
         queue = _PROGRESS_QUEUES.get(translation_id)
         if queue is None:
-            queue = Queue()
+            queue = ProgressFeed()
             _PROGRESS_QUEUES[translation_id] = queue
         return queue
 
@@ -183,6 +191,7 @@ def _emit_progress(translation_id: int, event: Any) -> None:
 RUN_PAUSE_EVENTS: Dict[str, threading.Event] = {}
 RUN_PAUSE_LOCK = threading.Lock()
 SHUTDOWN_REQUESTED = threading.Event()
+PREPARE_CANCEL: Dict[str, threading.Event] = {}
 
 
 def register_pause_event(run_id) -> threading.Event:
@@ -245,54 +254,55 @@ def run_pause_checkpoint(run_id) -> None:
 def _clear_progress_queue(translation_id: int) -> None:
     with _PROGRESS_QUEUES_LOCK:
         _PROGRESS_QUEUES.pop(translation_id, None)
-    RUN_PAUSE_EVENTS.pop(str(translation_id), None)
+    with RUN_PAUSE_LOCK:
+        RUN_PAUSE_EVENTS.pop(str(translation_id), None)
 
 
-def _sse_from_progress_queue(translation_id: int) -> Iterator[str]:
-    """Tail a job's progress queue until the worker posts the sentinel."""
-    queue = _progress_queue(translation_id)
-    while True:
-        try:
-            item = queue.get(timeout=20)
-        except Empty:
-            # Keep the connection warm; the worker may still be calling Ollama.
+def _sse_from_progress_queue(translation_id: int, stream=None) -> Iterator[str]:
+    """Stream progress using a private cursor for each page."""
+    for item in (stream or _progress_queue(translation_id)).events():
+        if item is None:
             yield ': heartbeat\n\n'
-            continue
-        if item is _PROGRESS_SENTINEL:
-            break
-        yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
-    if not is_run_active(translation_id):
-        _clear_progress_queue(translation_id)
+        else:
+            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
 
 
-def _start_detached_job(translation_id: int, updates: Iterator[Dict]) -> None:
+def _start_detached_job(translation_id: int, updates: Iterator[Dict], *, publish=True):
     """Run a stage generator in a daemon thread; SSE clients only observe it."""
+    stream = _progress_queue(translation_id) if publish else None
+    with RUN_PAUSE_LOCK:
+        pause_event = RUN_PAUSE_EVENTS.get(str(translation_id))
 
     def runner():
         try:
             for update in updates:
                 if isinstance(update, dict):
                     update.setdefault('translation_id', translation_id)
-                _emit_progress(translation_id, update)
+                if stream is not None:
+                    stream.put(update)
         except Exception as e:
-            logger.translation_logger.error(
-                "Detached job %s failed: %s", translation_id, e,
-            )
-            logger.translation_logger.error(traceback.format_exc())
-            _emit_progress(translation_id, {
-                'error': str(e),
-                'translation_id': translation_id,
-            })
+            if stream is not None:
+                logger.translation_logger.error("Detached job %s failed: %s", translation_id, e)
+                logger.translation_logger.error(traceback.format_exc())
+                stream.put({'error': str(e), 'translation_id': translation_id})
+            else:
+                logger.translation_logger.error("Detached job %s failed: %s", translation_id, type(e).__name__)
         finally:
             with RUN_PAUSE_LOCK:
-                RUN_PAUSE_EVENTS.pop(str(translation_id), None)
-            _emit_progress(translation_id, _PROGRESS_SENTINEL)
+                if RUN_PAUSE_EVENTS.get(str(translation_id)) is pause_event:
+                    RUN_PAUSE_EVENTS.pop(str(translation_id), None)
+            if stream is not None:
+                stream.close()
+                with _PROGRESS_QUEUES_LOCK:
+                    if _PROGRESS_QUEUES.get(translation_id) is stream:
+                        _PROGRESS_QUEUES.pop(translation_id)
 
     threading.Thread(
         target=runner,
         name=f'tolmach-job-{translation_id}',
         daemon=True,
     ).start()
+    return stream
 
 
 def _effective_status(translation_id: int, status: str) -> str:
@@ -386,6 +396,8 @@ def with_error_handling(f: Callable):
 # Initialize database
 def init_db():
     with sqlite3.connect(DB_PATH) as conn:
+        init_tables(conn)
+        init_job_tables(conn)
         conn.executescript('''
             CREATE TABLE IF NOT EXISTS translations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -659,6 +671,8 @@ class BookTranslator(QualityTests):
         # local Ollama paths unless they are explicitly skipped.
         self.translation_api_config = translation_api_config
         self.glossary_api_config = glossary_api_config
+        self.glossary_progress = None
+        self.glossary_check_active = None
         self.glossary_api_usage_totals = {
             'input_tokens': 0,
             'output_tokens': 0,
@@ -974,19 +988,6 @@ class BookTranslator(QualityTests):
                     return items
         return cls._scan_json_objects(raw)
 
-    def _parse_glossary_model_array(self, raw: Optional[str]) -> List[Dict]:
-        # External providers are asked for strict JSON. Do not silently turn
-        # malformed prose into an empty glossary or a partially applied batch.
-        if self.glossary_api_config is None:
-            return self._parse_json_array(raw)
-        try:
-            return parse_entity_array(raw or '')
-        except GlossaryAPIParseError as exc:
-            raise TranslationAPIError(
-                'The glossary API did not return valid structured JSON. '
-                'No glossary entries from this response were applied.'
-            ) from exc
-
     @staticmethod
     def _scan_json_objects(raw: str) -> List[Dict]:
         """Every complete JSON object in a string, in the order written.
@@ -1095,13 +1096,16 @@ class BookTranslator(QualityTests):
                 source_name=LANG_NAMES.get(source_lang, source_lang),
                 excerpt=excerpt,
             )
-            raw = self._call_glossary_model(prompt, temperature=0.0)
-            try:
-                items = parse_entity_array(raw or '')
-            except GlossaryAPIParseError as exc:
-                raise TranslationAPIError(
-                    f'Glossary extraction failed in source excerpt {number}/{len(excerpts)}: {exc}'
-                ) from exc
+            items = self._glossary_entries(
+                'extracting', number, len(excerpts), prompt, temperature=0.0,
+                verify=lambda entries: [
+                    {**item,
+                     'variants': [variant for variant in item['variants']
+                                  if self.is_glossary_source(excerpt, variant)],
+                     'evidence': [quote.strip() for quote in item['evidence'] if quote.strip() in excerpt]}
+                    for item in entries if self.is_glossary_source(excerpt, item['surface'])
+                ],
+            )
 
             accepted_here = 0
             for item in items:
@@ -1437,10 +1441,18 @@ class BookTranslator(QualityTests):
             source_name=source_name, listing=chr(10).join(listing),
         )
 
+        def verify_groups(entries):
+            expected = {number: set(group['forms']) for number, group in enumerate(groups, 1)}
+            for entry in entries:
+                if entry['canonical'] not in expected.pop(entry['group'], ()):
+                    raise GlossaryAPIParseError('json_structure')
+            if expected:
+                raise GlossaryAPIParseError('json_structure')
+            return entries
+
         decisions, ruled = [], set()
-        for item in self._parse_glossary_model_array(self._call_glossary_model(
-                prompt, temperature=0.0, read_timeout=self.PREPARE_READ_TIMEOUT,
-            )):
+        for item in self._glossary_entries('adjudicating', 1, 1, prompt, temperature=0.0,
+                                           verify=verify_groups):
             try:
                 index = int(item.get('group'))
             except (TypeError, ValueError):
@@ -1465,12 +1477,22 @@ class BookTranslator(QualityTests):
                 'canonical': canonical,
                 'proposed_by': group['merged_by'],
             })
+        if self.glossary_api_config is not None:
+            consistent = stable_cluster_decisions(decisions, partial(self.strip_honorific, text))
+            if len(consistent) != len(decisions):
+                logger.translation_logger.info('Stage 0: %d overlapping or contradictory entity rulings withheld',
+                                               len(decisions) - len(consistent))
+            decisions = consistent
         confirmed = sum(1 for decision in decisions if decision['same_entity'])
         logger.translation_logger.info(
             f"Stage 0: entity resolution ruled on {len(decisions)}/{len(groups)} group(s) — "
             f"{confirmed} confirmed, {len(decisions) - confirmed} split"
         )
-        return self.apply_cluster_decisions(text, candidates, decisions), decisions
+        rebuilt = self.apply_cluster_decisions(text, candidates, decisions)
+        if self.glossary_api_config is not None:
+            identity = GlossaryRendering(decisions, (), partial(self.strip_honorific, text))
+            rebuilt = [item for item in rebuilt if identity.entity(item['surface']) == item['surface'].casefold()]
+        return rebuilt, decisions
 
     @classmethod
     def apply_cluster_decisions(
@@ -1589,6 +1611,7 @@ class BookTranslator(QualityTests):
         candidates: Optional[List[Dict]] = None,
         progress_callback: Optional[Callable[[float, str], None]] = None,
         before_call: Optional[Callable[[], None]] = None,
+        rendering_review: Optional[GlossaryRendering] = None,
     ) -> List[Dict]:
         """One agreed target rendering per recurring name in the source.
 
@@ -1612,25 +1635,32 @@ class BookTranslator(QualityTests):
             candidates[start:start + self.PREPARE_BATCH_TERMS]
             for start in range(0, len(candidates), self.PREPARE_BATCH_TERMS)
         ] or [[]]
-        # External providers have their own rate limits. Keep the cloud path
-        # deliberately narrow; the local Ollama path keeps its existing pool.
-        concurrency = 2 if self.glossary_api_config is not None else self.PREPARE_CONCURRENCY
+        if self.glossary_api_config is not None:
+            review = rendering_review if rendering_review is not None else GlossaryRendering((), (), str)
+            return self._render_external_glossary(
+                text, batches, counts, source_lang, target_lang, genre, review, progress_callback, before_call,
+            )
+        concurrency = self.PREPARE_CONCURRENCY
         workers = min(concurrency, len(batches))
         logger.translation_logger.info(
             f"Stage 0: rendering {len(candidates)} candidate(s) into "
             f"{LANG_NAMES.get(target_lang, target_lang)} in {len(batches)} batch(es)"
             + (f", {workers} at a time" if workers > 1 else "")
         )
-        def render(batch: List[Dict]) -> Optional[str]:
+        def render(number_and_batch):
+            number, batch = number_and_batch
             # map() below has already queued every batch, so holding the loop
             # that reads the answers holds nothing: the pool would go on
             # calling the model. The pause point has to sit here, in the
             # worker, ahead of the call it is meant to prevent.
             if before_call is not None:
                 before_call()
-            return self._call_glossary_model(
+            return self._glossary_entries(
+                'rendering', number, len(batches),
                 self._rendering_prompt(text, batch, source_lang, target_lang, genre),
-                temperature=0.2, read_timeout=self.PREPARE_READ_TIMEOUT,
+                temperature=0.2,
+                verify=lambda entries: [item for item in entries
+                                        if self._rendering_record(text, item, counts) is not None],
             )
 
         # Nothing in a batch depends on another batch's answer: each is its own
@@ -1640,15 +1670,17 @@ class BookTranslator(QualityTests):
         # still yields in batch order, so the merge below sees exactly the
         # sequence it always saw: same prompts, same sampling, same order, and
         # the same line in the log as each batch's turn comes up.
+        numbered = list(enumerate(batches, 1))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            for number, (batch, raw) in enumerate(zip(batches, pool.map(render, batches)), 1):
+            results = pool.map(render, numbered)
+            for number, (batch, items) in enumerate(zip(batches, results), 1):
                 if progress_callback is not None:
                     progress_callback(
                         number / len(batches),
                         f"Rendering: {number}/{len(batches)} name batch(es)",
                     )
                 accepted = 0
-                for item in self._parse_glossary_model_array(raw):
+                for item in items:
                     record = self._rendering_record(text, item, counts)
                     if record is None or record['source'].casefold() in seen:
                         continue
@@ -1661,13 +1693,83 @@ class BookTranslator(QualityTests):
                 # from a final total.
                 logger.translation_logger.info(
                     f"Stage 0: rendering batch {number}/{len(batches)} — "
-                    f"{accepted} of {len(batch)} term(s) accepted"
+                    f"{len(batch)} candidates sent, {accepted} new unique entries"
                 )
                 if len(records) >= self.PNR_MAX_TERMS:
                     break
 
         records.sort(key=lambda record: (-record['count'], record['source']))
         return records[:self.PNR_MAX_TERMS]
+
+    def _render_external_glossary(
+        self, text, batches, counts, source_lang, target_lang, genre, review, progress_callback, before_call,
+    ):
+        total = len(batches)
+        logger.translation_logger.info('Stage 0: rendering %d candidate(s) into %s in %d batch(es)',
+                                       sum(map(len, batches)), LANG_NAMES.get(target_lang, target_lang), total)
+        for number, batch in enumerate(batches, 1):
+            if before_call is not None:
+                before_call()
+            sent = {item['surface'].casefold() for item in batch}
+            quotes = [quote for item in batch for quote in self._rendering_quotes(item)]
+            if not batch:
+                quotes = [text[:self.PREPARE_SOURCE_BUDGET]]
+            groups, references = review.references(sent, quotes)
+            prompt = self._rendering_prompt(text, batch, source_lang, target_lang, genre)
+            prompt += (
+                '\n\nConfirmed groups are listed with the canonical source first. Render the canonical '
+                'source when it is a candidate. Keep full names, surnames, short forms and titles '
+                'literarily appropriate. Do not copy one target string to every variant or return '
+                'a known alias as a new independent entity. If a distinct translation of a confirmed '
+                'variant needs review, keep its meaningful title, form of address or grammatical form. '
+                'Keep the approved shared glossary '
+                'wording for the same source. Reuse earlier proposals for the same source unless '
+                'the context establishes a reason to propose a correction. Unresolved proposals '
+                'are alternatives for review. Add new proper names only from the displayed quotations.\n'
+                + json.dumps({'confirmed_groups': groups, 'previous_renderings': references}, ensure_ascii=False)
+            )
+            rejected = {}
+
+            def checked_rendering(item):
+                source = item['source'].strip().casefold()
+                return self._rendering_record(
+                    text, item, counts, linked_variant=review.entity(source) != source,
+                )
+
+            def verify(entries):
+                reasons = Counter()
+                valid = []
+                visible_groups = {form.casefold() for group in groups for form in group if group[0].casefold() in sent}
+                allowed = sent | visible_groups
+                for item in entries:
+                    source = item['source'].strip()
+                    record = checked_rendering(item)
+                    if record is None:
+                        reason = 'invalid_source_or_target'
+                    elif not is_glossary_line(record):
+                        reason = 'unrepresentable_glossary_line'
+                    elif source.casefold() not in allowed and not visible_in_quote(source, quotes):
+                        reason = 'outside_batch_context'
+                    else:
+                        valid.append(item)
+                        continue
+                    reasons[reason] += 1
+                rejected.update(reasons)
+                return valid
+
+            entries = self._glossary_entries('rendering', number, total, prompt, temperature=0.2,
+                                             verify=verify, rejections=rejected)
+            checked = [record for item in entries if (record := checked_rendering(item)) is not None]
+            stats = review.add_batch(sent, checked, rejected)
+            logger.translation_logger.info('Stage 0: rendering batch %d/%d %s', number, total, json.dumps(stats))
+            if progress_callback is not None:
+                progress_callback(number / total, f'Rendering: {number}/{total} name batch(es)')
+        return sorted(review.records(), key=lambda record: (-record['count'], record['source']))[:self.PNR_MAX_TERMS]
+
+    def _rendering_quotes(self, record):
+        return list(dict.fromkeys(
+            self._quote(quote, self.PREPARE_EVIDENCE_CHARS) for quote in record.get('evidence') or []
+        ))[:2]
 
     def _rendering_prompt(
         self, text: str, batch: List[Dict], source_lang: str, target_lang: str, genre: str,
@@ -1698,11 +1800,7 @@ class BookTranslator(QualityTests):
                 # The builder's contexts come from overlapping chunks, so the
                 # same passage often arrives twice; a repeat is prompt budget
                 # spent saying nothing.
-                quotes = dict.fromkeys(
-                    self._quote(quote, self.PREPARE_EVIDENCE_CHARS)
-                    for quote in record.get('evidence') or []
-                )
-                for quote in list(quotes)[:2]:
+                for quote in self._rendering_quotes(record):
                     entry += f"\n    context: {quote!r}"
                 listing.append(entry)
             task = prompts.render(
@@ -1727,7 +1825,9 @@ class BookTranslator(QualityTests):
         return f"{task}\n\n{rules}"
 
     @classmethod
-    def _rendering_record(cls, text: str, item: Dict, counts: Dict[str, int]) -> Optional[Dict]:
+    def _rendering_record(
+        cls, text: str, item: Dict, counts: Dict[str, int], *, linked_variant=False,
+    ) -> Optional[Dict]:
         """Validate one rendering the model proposed, or reject it."""
         source = str(item.get('source') or '').strip()
         target = str(item.get('target') or '').strip()
@@ -1743,7 +1843,7 @@ class BookTranslator(QualityTests):
         # plain mentions. The bare name is the entry, and it comes from the
         # candidate list, so reject the titled form rather than rewrite it and
         # keep a target that was written for the longer phrase.
-        if cls.strip_honorific(text, source) != source:
+        if not linked_variant and cls.strip_honorific(text, source) != source:
             return None
         kind = str(item.get('kind') or 'other').strip().lower()
         mode = str(item.get('mode') or '').strip().lower()
@@ -1756,7 +1856,7 @@ class BookTranslator(QualityTests):
         }
 
     @staticmethod
-    def find_rendering_conflicts(records: List[Dict]) -> List[Dict]:
+    def find_rendering_conflicts(records: List[Dict], entity_keys=None) -> List[Dict]:
         """Find term-rendering collisions that make a glossary unsafe.
 
         A small model can assign the same Russian surface form to distinct
@@ -1772,7 +1872,9 @@ class BookTranslator(QualityTests):
         conflicts = []
         for target, sources in by_target.items():
             unique_sources = sorted(set(sources))
-            if len(unique_sources) < 2:
+            identities = {entity_keys.get(source.casefold(), source.casefold()) if entity_keys
+                          else source for source in unique_sources}
+            if len(identities) < 2:
                 continue
             conflicts.append({
                 'target': target,
@@ -2518,26 +2620,45 @@ class BookTranslator(QualityTests):
             return None
 
 
-    def _call_glossary_model(
-        self, prompt: str, temperature: float = 0.2,
-        read_timeout: int = PREPARE_READ_TIMEOUT,
-    ) -> Optional[str]:
-        # Call the configured glossary provider without changing other roles.
+    def _glossary_entries(self, stage, number, total, prompt, *, temperature, verify=None, rejections=None):
         if self.glossary_api_config is None:
-            return self._call_model(
-                prompt, temperature=temperature, read_timeout=read_timeout,
-            )
-        try:
-            content, usage = call_model_api(
+            return self._parse_json_array(self._call_model(
+                prompt, temperature=temperature, read_timeout=self.PREPARE_READ_TIMEOUT,
+            ))
+        progress = self.glossary_progress
+        if self.glossary_check_active is not None:
+            self.glossary_check_active()
+        prompt_hash = digest(prompt)
+        cached = progress.load(stage, number, prompt_hash, include_rejections=rejections is not None) if progress else None
+        if cached is not None:
+            entries, usage = cached[:2]
+            if rejections is not None:
+                rejections.update(cached[2])
+            logger.translation_logger.info('Glossary API %s %d/%d checkpoint=reused',
+                                           stage, number, total)
+        else:
+            def validate(raw, *, wrapped):
+                entries = parse_entity_array(raw, stage, wrapped=wrapped)
+                return verify(entries) if verify is not None else entries
+
+            def diagnostic(event, **details):
+                logger.translation_logger.info('Glossary API %s %d/%d %s %s',
+                                               stage, number, total, event,
+                                               json.dumps(details, ensure_ascii=True))
+
+            entries, usage = call_model_api(
                 self.glossary_api_config, prompt, temperature=temperature,
+                schema=response_schema(stage), validate=validate, diagnostic=diagnostic,
+                check_active=self.glossary_check_active,
             )
-        except TranslationAPIError as exc:
-            logger.translation_logger.error(f"Stage 0 glossary API request failed: {exc}")
-            raise
+            if progress is not None:
+                progress.save(stage, number, prompt_hash, entries, usage, rejected=rejections)
+                logger.translation_logger.info('Glossary API %s %d/%d checkpoint=saved',
+                                               stage, number, total)
         with self._glossary_api_usage_lock:
             for key in self.glossary_api_usage_totals:
                 self.glossary_api_usage_totals[key] += int(usage.get(key, 0) or 0)
-        return content
+        return entries
 
 
     # ------------------------------------------------------------------
@@ -4308,7 +4429,7 @@ def verify_glossary_with_frontier():
         target_language,
         entities,
     )
-    try:
+    def perform_verification():
         result = verify_glossary(
             provider,
             prompt,
@@ -4318,6 +4439,20 @@ def verify_glossary_with_frontier():
             base_url=submitted_base_url,
             api_format=api_format,
         )
+        return {
+            'glossary': result.glossary, 'provider': result.provider, 'provider_label': result.provider_label,
+            'model': result.model, 'changes': result.changes, 'searched': result.searched,
+        }
+
+    if data.get('background') is True:
+        context, error = _workspace_glossary_context(data.get('documentFingerprint'), source_code, target_code)
+        if error:
+            return jsonify({'error': error[0]}), error[1]
+        identity = {'draft_hash': hashlib.sha256(glossary.encode('utf-8')).hexdigest()}
+        return _start_workspace_call('verification', context, identity, perform_verification,
+                                     'Frontier verification failed unexpectedly')
+    try:
+        result = perform_verification()
     except FrontierGlossaryError as error:
         return jsonify({'error': str(error)}), error.status_code
     except Exception:
@@ -4327,16 +4462,36 @@ def verify_glossary_with_frontier():
         )
         return jsonify({'error': 'Frontier verification failed unexpectedly'}), 502
 
-    response = jsonify({
-        'glossary': result.glossary,
-        'provider': result.provider,
-        'provider_label': result.provider_label,
-        'model': result.model,
-        'changes': result.changes,
-        'searched': result.searched,
-    })
+    response = jsonify(result)
     response.headers['Cache-Control'] = 'no-store'
     return response
+
+
+def _start_workspace_call(kind, context, identity, perform, unexpected_error):
+    """Run a paid proposal independently of the HTTP observer."""
+    jobs = WorkspaceJobs(DB_PATH)
+    job_id = f'{kind}-{uuid.uuid4().hex}'
+    snapshot, started = jobs.start(kind, context, job_id, identity)
+    if not started:
+        return jsonify(job=snapshot), 202
+
+    def updates():
+        try:
+            result = perform()
+        except FrontierGlossaryError as error:
+            jobs.update(job_id, identity | {'error': str(error)}, 'interrupted')
+        except Exception as error:
+            logger.app_logger.error('Workspace %s failed: %s', kind, type(error).__name__)
+            jobs.update(job_id, identity | {'error': unexpected_error}, 'interrupted')
+        else:
+            jobs.update(job_id, identity | {'result': result}, 'completed')
+        finally:
+            jobs.release(job_id)
+        yield None  # The outcome is delivered through the SQLite snapshot.
+
+    register_pause_event(job_id)
+    _start_detached_job(job_id, updates(), publish=False)
+    return jsonify(job=snapshot), 202
 
 
 @app.route('/models', methods=['GET'])
@@ -4364,7 +4519,7 @@ MAX_WORKSPACE_GLOSSARY_LENGTH = 200_000
 
 def _workspace_glossary_context(document_fingerprint: str, source_lang: Optional[str], target_lang: Optional[str]):
     """Validate the per-document identity used for an editable Stage 0 draft."""
-    if not WORKSPACE_GLOSSARY_FINGERPRINT.fullmatch(document_fingerprint or ''):
+    if not isinstance(document_fingerprint, str) or not WORKSPACE_GLOSSARY_FINGERPRINT.fullmatch(document_fingerprint):
         return None, ('Invalid document fingerprint', 400)
     if not isinstance(source_lang, str) or not source_lang.strip():
         return None, ('Source language is required', 400)
@@ -4437,6 +4592,37 @@ def save_workspace_glossary(document_fingerprint):
     with sqlite3.connect(DB_PATH) as conn:
         _store_workspace_glossary(conn, context, glossary)
     return jsonify({'status': 'saved'})
+
+
+@app.get('/workspace-jobs/<document_fingerprint>')
+@with_error_handling
+def workspace_job_status(document_fingerprint):
+    context, error = _workspace_glossary_context(
+        document_fingerprint, request.args.get('sourceLanguage'), request.args.get('targetLanguage'),
+    )
+    if error:
+        return jsonify({'error': error[0]}), error[1]
+    jobs = WorkspaceJobs(DB_PATH)
+    preparation = jobs.latest('prepare', context)
+    if preparation and preparation['state'] == 'interrupted' and preparation.get('checkpoint'):
+        saved = preparation['checkpoint']
+        progress = GlossaryProgress(DB_PATH, context[0], saved['signature'], saved['excerpt_total'])
+        preparation['checkpoint'] = progress.summary() | {'signature': saved['signature']}
+    if preparation:
+        preparation['paused'] = preparation['state'] == 'running' and is_run_paused(preparation['job_id'])
+    return jsonify(prepare=preparation, verification=jobs.latest('verification', context))
+
+
+@app.post('/workspace-jobs/<document_fingerprint>/verification/<job_id>/dismiss')
+@with_error_handling
+def dismiss_workspace_verification(document_fingerprint, job_id):
+    context, error = _workspace_glossary_context(
+        document_fingerprint, request.args.get('sourceLanguage'), request.args.get('targetLanguage'),
+    )
+    if error:
+        return jsonify({'error': error[0]}), error[1]
+    WorkspaceJobs(DB_PATH).dismiss('verification', context, job_id)
+    return '', 204
 
 
 def _requested_shared_glossary(name, source_lang, target_lang):
@@ -4537,6 +4723,7 @@ def get_translations():
             SELECT t.id, t.filename, t.source_lang, t.target_lang, t.model,
                    t.status, t.progress, t.detected_language, t.created_at,
                    t.updated_at, t.error_message, t.current_chunk, t.total_chunks,
+                   t.document_fingerprint,
                    t.translation_backend, t.translation_api_input_tokens,
                    t.translation_api_output_tokens, t.translation_api_cached_input_tokens,
                    COUNT(tt.id) AS glossary_terms
@@ -5014,7 +5201,7 @@ def _run_frontier_review_decision(
     )
     if error_response:
         return error_response
-    try:
+    def perform_review():
         result = decide_review_cases(
             provider,
             cases,
@@ -5023,6 +5210,17 @@ def _run_frontier_review_decision(
             submitted_base_url=submitted_base_url,
             api_format=api_format,
         )
+        return {
+            'translation_id': translation_id, 'provider': result.provider, 'provider_label': result.provider_label,
+            'model': result.model, 'decisions': result.decisions,
+        }
+
+    if payload.get('background') is True:
+        identity = {'translation_id': translation_id, 'chunk_index': chunk_index}
+        return _start_workspace_call('frontier-review', (translation_id,), identity, perform_review,
+                                     'Frontier Review Desk decision failed unexpectedly')
+    try:
+        result = perform_review()
     except FrontierGlossaryError as error:
         return jsonify({'error': str(error)}), error.status_code
     except Exception:
@@ -5034,15 +5232,22 @@ def _run_frontier_review_decision(
             'error': 'Frontier Review Desk decision failed unexpectedly',
         }), 502
 
-    response = jsonify({
-        'translation_id': translation_id,
-        'provider': result.provider,
-        'provider_label': result.provider_label,
-        'model': result.model,
-        'decisions': result.decisions,
-    })
+    response = jsonify(result)
     response.headers['Cache-Control'] = 'no-store'
     return response
+
+
+@app.get('/translations/<int:translation_id>/review-chunks/frontier-job')
+@with_error_handling
+def frontier_review_job(translation_id):
+    return jsonify(job=WorkspaceJobs(DB_PATH).latest('frontier-review', (translation_id,)))
+
+
+@app.post('/translations/<int:translation_id>/review-chunks/frontier-job/<job_id>/dismiss')
+@with_error_handling
+def dismiss_frontier_review_job(translation_id, job_id):
+    WorkspaceJobs(DB_PATH).dismiss('frontier-review', (translation_id,), job_id)
+    return '', 204
 
 
 @app.route(
@@ -5632,6 +5837,12 @@ def prepare():
         return jsonify({'error': 'No file part'}), 400
 
     filepath = None
+    upload_folder = None
+    checkpoint = None
+    book_guard = None
+    worker_owns_checkpoint = False
+    publish = request.form.get('prepareDelivery') != 'status'
+    jobs = WorkspaceJobs(DB_PATH)
     try:
         source_lang = request.form.get('sourceLanguage')
         target_lang = request.form.get('targetLanguage')
@@ -5646,7 +5857,7 @@ def prepare():
                                              request.form.get('glossaryApiBaseUrl', ''),
                                              request.form.get('glossaryApiFormat', 'chat_completions')),
                     api_format=request.form.get('glossaryApiFormat', 'chat_completions'),
-                    reasoning_effort=request.form.get('glossaryApiReasoningEffort', 'none'),
+                    reasoning_effort=request.form.get('glossaryApiReasoningEffort', 'auto'),
                 )
             except TranslationAPIError as e:
                 return jsonify({'error': str(e)}), 400
@@ -5696,9 +5907,59 @@ def prepare():
                 shared_terms = shared_glossary.load(conn, shared)
 
         try:
-            text, chapters, _, _, _, filepath = read_uploaded_book(request.files['file'], source_lang)
+            upload_folder = tempfile.TemporaryDirectory(dir=UPLOAD_FOLDER)
+            text, chapters, _, _, _, filepath = read_uploaded_book(
+                request.files['file'], source_lang, upload_folder=upload_folder.name,
+            )
         except UploadError as e:
             return jsonify({'error': str(e)}), 400
+
+        book_hash = hashlib.sha256()
+        with open(filepath, 'rb') as uploaded:
+            for block in iter(partial(uploaded.read, 1024 * 1024), b''):
+                book_hash.update(block)
+        book_id = book_hash.hexdigest()
+        context = (book_id, source_lang, target_lang)
+        book_guard = GlossaryProgress(DB_PATH, book_id, '', 0)
+        try:
+            book_guard.claim()
+        except ProgressError as exc:
+            job = jobs.latest('prepare', context)
+            return jsonify({'error_code': exc.code, 'job': job if job and job['state'] == 'running' else None}), 409
+
+        if glossary_api_config is not None:
+            action = request.form.get('prepareAction', 'new')
+            if action not in {'auto', 'inspect', 'resume', 'restart', 'new'}:
+                return jsonify({'error_code': 'invalid_action'}), 400
+            signature = configuration_signature(
+                book_id, text,
+                {key: glossary_api_config[key] for key in ('endpoint', 'api_format', 'model', 'reasoning_effort')}
+                | {'source': source_lang, 'target': target_lang, 'genre': genre,
+                   'shared_glossary': shared, 'shared_revision': shared_revision},
+                prompts.PROMPTS_DIR / 'stage0_prepare',
+                (MAX_EXCERPT_CHARS, OVERLAP_CHARS, BookTranslator.PREPARE_BATCH_TERMS),
+            )
+            checkpoint = GlossaryProgress(DB_PATH, book_id, signature, len(split_book_for_api(text)))
+            try:
+                summary = checkpoint.summary()
+                supplied_signature = request.form.get('prepareSignature')
+                if supplied_signature and supplied_signature != signature:
+                    return jsonify({'error_code': 'incompatible'}), 409
+                if action == 'restart' and not supplied_signature:
+                    return jsonify({'error_code': 'confirm_restart'}), 409
+                if action == 'inspect' or (
+                    action == 'auto' and (summary['compatible'] or summary['other_config'])
+                ):
+                    return jsonify(summary | {'signature': signature})
+                if action == 'auto':
+                    action = 'new'
+                if action == 'resume' and not publish and summary['state'] == 'completed':
+                    saved_job = jobs.latest('prepare', context)
+                    if saved_job and saved_job.get('checkpoint_signature') == signature:
+                        return jsonify(job=saved_job)
+                checkpoint.start(action)
+            except ProgressError as exc:
+                return jsonify({'error_code': exc.code}), 409
 
         logger.translation_logger.info(
             f"Stage 0 started: {source_lang} → {target_lang} (genre: {genre}), "
@@ -5710,19 +5971,47 @@ def prepare():
             model_name=model_name,
             glossary_api_config=glossary_api_config,
         )
-        prepare_id = f"prepare-{uuid.uuid4().hex[:8]}"
+        prepare_id = f"prepare-{uuid.uuid4().hex}"
+        cancel_requested = threading.Event()
+        current_stage = 'extracting'
+        last_progress = 0.0
+        translator.glossary_progress = checkpoint
+        initial = {'prepare_id': prepare_id, 'progress': 0.0, 'stage': current_stage, 'backend': glossary_backend}
+        if checkpoint is not None:
+            initial['checkpoint'] = checkpoint.summary() | {'signature': checkpoint.signature}
+        initial, started = jobs.start('prepare', context, prepare_id, initial)
+        if not started:
+            return jsonify({'error_code': 'busy', 'job': initial}), 409
+
+        def check_active():
+            run_pause_checkpoint(prepare_id)
+            if cancel_requested.is_set():
+                raise ProgressError('cancelled')
+
+        if checkpoint is not None:
+            translator.glossary_check_active = check_active
 
         def emit_prepare_stage(stage, frac, message=None, **extra):
+            nonlocal current_stage, last_progress
+            check_active()
+            if checkpoint is not None and current_stage != stage:
+                checkpoint.mark(stage)
+            current_stage = stage
             index = PREPARE_STAGE_ORDER.index(stage)
             base = sum(PREPARE_STAGE_WEIGHTS[s] for s in PREPARE_STAGE_ORDER[:index])
             progress = round(
                 (base + PREPARE_STAGE_WEIGHTS[stage] * min(1.0, max(0.0, frac))) * 100, 1
             )
-            event = {'progress': progress, 'stage': stage, 'prepare_id': prepare_id}
+            last_progress = progress
+            event = {'progress': progress, 'stage': stage, 'prepare_id': prepare_id, 'backend': glossary_backend}
+            if checkpoint is not None:
+                event['checkpoint'] = checkpoint.summary() | {'signature': checkpoint.signature}
             if message:
                 event['message'] = message
             event.update(extra)
-            _emit_progress(prepare_id, event)
+            jobs.update(prepare_id, event)
+            if publish:
+                _emit_progress(prepare_id, event)
 
         def progress_with_pause(stage):
             def callback(frac, message=None):
@@ -5745,11 +6034,15 @@ def prepare():
                             progress_callback=progress_with_pause('extracting'),
                         )
                 except RuntimeError as e:
+                    if checkpoint is not None:
+                        raise
                     logger.translation_logger.error(f"Stage 0 failed: {e}")
-                    _emit_progress(prepare_id, {
+                    event = {
                         'progress': 0.0, 'stage': 'error', 'prepare_id': prepare_id,
                         'error': str(e),
-                    })
+                    }
+                    jobs.update(prepare_id, event, 'interrupted')
+                    yield event
                     return
                 run_pause_checkpoint(prepare_id)
                 extracted = len(candidates)
@@ -5774,10 +6067,18 @@ def prepare():
                 )
                 emit_prepare_stage('rendering', 0.0,
                                    'Proposing target-language renderings…')
+                glossary_source = '\n\n'.join(chapters) if chapters else text
+                rendering_review = None
+                if glossary_api_config is not None:
+                    rendering_review = GlossaryRendering(
+                        cluster_decisions, TerminologyManager(shared_terms).relevant_terms(glossary_source),
+                        partial(translator.strip_honorific, text),
+                    )
                 records = translator.propose_proper_noun_records(
                     text, source_lang, target_lang, genre, candidates=candidates,
                     progress_callback=progress_with_pause('rendering'),
                     before_call=lambda: run_pause_checkpoint(prepare_id),
+                    **({'rendering_review': rendering_review} if rendering_review is not None else {}),
                 )
                 run_pause_checkpoint(prepare_id)
                 emit_prepare_stage(
@@ -5785,17 +6086,19 @@ def prepare():
                 )
                 proposed = {record['source'].casefold() for record in records}
                 if shared:
-                    glossary_source = '\n\n'.join(chapters) if chapters else text
                     records, from_shared = shared_glossary.apply(records, shared_terms, glossary_source)
-                    logger.translation_logger.info(
-                        f"Stage 0: {len(from_shared)} of {len(records)} record(s) "
-                        f"taken from shared glossary '{shared[0]}'"
-                    )
+                    logger.translation_logger.info('Stage 0: %d of %d record(s) taken from shared glossary',
+                                                   len(from_shared), len(records))
                 else:
                     from_shared = []
                 run_pause_checkpoint(prepare_id)
                 emit_prepare_stage('conflicts', 0.0, 'Checking for rendering conflicts…')
-                rendering_conflicts = translator.find_rendering_conflicts(records)
+                if rendering_review is None:
+                    rendering_conflicts = translator.find_rendering_conflicts(records)
+                else:
+                    rendering_conflicts = rendering_review.conflicts() + translator.find_rendering_conflicts(
+                        records, rendering_review.entity_keys,
+                    )
                 emit_prepare_stage('conflicts', 1.0, 'Finalising the glossary')
 
                 logger.translation_logger.info(
@@ -5814,10 +6117,12 @@ def prepare():
                     )
                     for record in records
                 )
-                yield {
+                result = {
                     'progress': 100.0,
                     'stage': 'completed',
                     'prepare_id': prepare_id,
+                    'backend': glossary_backend,
+                    'checkpoint_signature': checkpoint.signature if checkpoint else None,
                     'glossary': glossary,
                     'entities': records,
                     'entity_resolution': {
@@ -5834,6 +6139,7 @@ def prepare():
                         ),
                     },
                     'rendering_conflicts': rendering_conflicts,
+                    **({'rendering_statistics': rendering_review.statistics} if rendering_review is not None else {}),
                     'source_chars': len(text),
                     **({'glossary_api_usage': dict(translator.glossary_api_usage_totals)}
                        if glossary_api_config is not None else {}),
@@ -5845,18 +6151,66 @@ def prepare():
                     } if shared else None,
                     'shared_glossary_revision': (shared_revision or '') if shared else None,
                 }
+                yield jobs.complete_preparation(
+                    prepare_id, context, result, checkpoint.signature if checkpoint else None,
+                )
+            except GeneratorExit:
+                event = {'progress': last_progress, 'stage': current_stage, 'backend': glossary_backend,
+                         'error_code': 'process_interrupted'}
+                if checkpoint is not None:
+                    checkpoint.mark(current_stage, 'interrupted', 'process_interrupted')
+                    event['checkpoint'] = checkpoint.summary() | {'signature': checkpoint.signature}
+                jobs.update(prepare_id, event, 'interrupted')
+            except (TranslationAPIError, ProgressError) as e:
+                event = {'progress': last_progress, 'stage': 'error', 'prepare_id': prepare_id,
+                         'error': str(e), 'error_code': e.code, 'backend': glossary_backend}
+                if checkpoint is not None:
+                    checkpoint.mark(current_stage, 'interrupted', e.code)
+                    event['checkpoint'] = checkpoint.summary() | {'signature': checkpoint.signature}
+                logger.translation_logger.warning('Glossary preparation stopped: %s', e.code)
+                jobs.update(prepare_id, event, 'interrupted')
+                yield event
             except Exception as e:
+                if checkpoint is not None:
+                    # Exception strings from storage and parsing can include source content.
+                    logger.translation_logger.error('Glossary preparation failed: %s', type(e).__name__)
+                    try:
+                        checkpoint.mark(current_stage, 'interrupted', 'storage')
+                        summary = checkpoint.summary() | {'signature': checkpoint.signature}
+                    except (OSError, sqlite3.Error):
+                        summary = None
+                    event = {'progress': last_progress, 'stage': 'error', 'prepare_id': prepare_id,
+                             'error': 'Could not save glossary preparation progress.',
+                             'error_code': 'storage', 'checkpoint': summary, 'backend': glossary_backend}
+                    try:
+                        jobs.update(prepare_id, event, 'interrupted')
+                    except (OSError, sqlite3.Error):
+                        pass
+                    yield event
+                    return
                 logger.translation_logger.error(f"Stage 0 failed: {e}")
                 logger.translation_logger.error(traceback.format_exc())
-                _emit_progress(prepare_id, {
+                event = {
                     'progress': 0.0, 'stage': 'error', 'prepare_id': prepare_id,
                     'error': str(e),
-                })
+                }
+                jobs.update(prepare_id, event, 'interrupted')
+                yield event
+            finally:
+                jobs.release(prepare_id)
+                book_guard.release()
+                with RUN_PAUSE_LOCK:
+                    PREPARE_CANCEL.pop(prepare_id, None)
 
         register_pause_event(prepare_id)
-        _start_detached_job(prepare_id, run_prepare())
+        with RUN_PAUSE_LOCK:
+            PREPARE_CANCEL[prepare_id] = cancel_requested
+        stream = _start_detached_job(prepare_id, run_prepare(), publish=publish)
+        worker_owns_checkpoint = True
+        if not publish:
+            return jsonify(job=initial), 202
         return Response(
-            _sse_from_progress_queue(prepare_id),
+            _sse_from_progress_queue(prepare_id, stream),
             mimetype='text/event-stream',
             headers={
                 'Cache-Control': 'no-cache',
@@ -5865,6 +6219,11 @@ def prepare():
             },
         )
     finally:
+        if book_guard is not None and not worker_owns_checkpoint:
+            book_guard.release()
+        if upload_folder is not None:
+            upload_folder.cleanup()
+            filepath = None
         # Prepare and Start are given the same upload under the same name, so
         # the second one to finish finds the temp file already gone. That is
         # the normal path, not an error worth a line in the log.
@@ -5943,7 +6302,7 @@ def translate():
                                              request.form.get('translationApiBaseUrl', ''),
                                              request.form.get('translationApiFormat', 'chat_completions')),
                     api_format=request.form.get('translationApiFormat', 'chat_completions'),
-                    reasoning_effort=request.form.get('translationApiReasoningEffort', 'none'),
+                    reasoning_effort=request.form.get('translationApiReasoningEffort', 'auto'),
                 )
             except TranslationAPIError as e:
                 return jsonify({'error': str(e)}), 400
@@ -6062,7 +6421,7 @@ def translate():
             },
         })
         register_pause_event(translation_id)
-        _start_detached_job(
+        stream = _start_detached_job(
             translation_id,
             translator.translate_stage1(
                 text,
@@ -6076,11 +6435,12 @@ def translate():
         )
 
         return Response(
-            _sse_from_progress_queue(translation_id),
+            _sse_from_progress_queue(translation_id, stream),
             mimetype='text/event-stream',
             headers={
                 'Cache-Control': 'no-cache',
                 'X-Accel-Buffering': 'no',
+                'X-Tolmach-Translation-ID': str(translation_id),
             },
         )
 
@@ -6097,6 +6457,17 @@ def translate():
                 os.remove(filepath)
         except OSError as e:
             logger.app_logger.error(f"Failed to cleanup uploaded file: {str(e)}")
+
+
+@app.route('/prepare/cancel/<run_id>', methods=['POST'])
+def cancel_preparation(run_id):
+    with RUN_PAUSE_LOCK:
+        event = PREPARE_CANCEL.get(run_id)
+        if event is None:
+            return jsonify({'error_code': 'not_active'}), 404
+        event.set()
+    resume_run(run_id)
+    return jsonify({'stopping': True})
 
 
 @app.route('/pause/<run_id>', methods=['POST'])
@@ -6210,7 +6581,7 @@ def resume_translation(translation_id):
         },
     })
     register_pause_event(translation_id)
-    _start_detached_job(
+    stream = _start_detached_job(
         translation_id,
         translator.translate_stage1(
             row['original_text'] or '',
@@ -6224,11 +6595,12 @@ def resume_translation(translation_id):
     )
 
     return Response(
-        _sse_from_progress_queue(translation_id),
+        _sse_from_progress_queue(translation_id, stream),
         mimetype='text/event-stream',
         headers={
             'Cache-Control': 'no-cache',
             'X-Accel-Buffering': 'no',
+            'X-Tolmach-Translation-ID': str(translation_id),
         },
     )
 
@@ -6237,7 +6609,9 @@ def resume_translation(translation_id):
 @with_error_handling
 def stream_translation_progress(translation_id):
     """Re-attach to a live job's progress after a page reload."""
-    if not is_run_active(translation_id):
+    with _PROGRESS_QUEUES_LOCK:
+        stream = _PROGRESS_QUEUES.get(translation_id)
+    if stream is None or not is_run_active(translation_id):
         with sqlite3.connect(DB_PATH) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
@@ -6256,10 +6630,11 @@ def stream_translation_progress(translation_id):
         return Response(
             f"data: {json.dumps(payload, ensure_ascii=False)}\n\n",
             mimetype='text/event-stream',
-            headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
+            headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no',
+                     'X-Tolmach-Translation-ID': str(translation_id)},
         )
     return Response(
-        _sse_from_progress_queue(translation_id),
+        _sse_from_progress_queue(translation_id, stream),
         mimetype='text/event-stream',
         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
     )
@@ -6363,6 +6738,7 @@ def refine(translation_id):
         model_name=refine_model, verifier_model=verifier_model or None,
     )
 
+    _clear_progress_queue(translation_id)
     _emit_progress(translation_id, {
         'progress': 1,
         'stage': 'starting',
@@ -6383,7 +6759,7 @@ def refine(translation_id):
         },
     })
     register_pause_event(translation_id)
-    _start_detached_job(
+    stream = _start_detached_job(
         translation_id,
         translator.translate_stage2(
             translation_id,
@@ -6396,11 +6772,12 @@ def refine(translation_id):
     )
 
     return Response(
-        _sse_from_progress_queue(translation_id),
+        _sse_from_progress_queue(translation_id, stream),
         mimetype='text/event-stream',
         headers={
             'Cache-Control': 'no-cache',
             'X-Accel-Buffering': 'no',
+            'X-Tolmach-Translation-ID': str(translation_id),
         },
     )
 

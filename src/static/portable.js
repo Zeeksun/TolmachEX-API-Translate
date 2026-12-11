@@ -24,7 +24,7 @@ function normalizedLegacyPreferences(prefs) {
     if (['translation', 'openai_compatible'].includes(prefs.glossaryBackend)) {
         prefs.glossaryBackend = 'custom_api';
         for (const [suffix, fallback] of Object.entries({BaseUrl: defaultApiBase,
-            Format: 'chat_completions', Model: 'gpt-6-luna', ReasoningEffort: 'none'})) {
+            Format: 'chat_completions', Model: 'gpt-6-luna', ReasoningEffort: 'auto'})) {
             prefs[`glossaryApi${suffix}`] ??= prefs[`translationApi${suffix}`] || fallback;
         }
     }

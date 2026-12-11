@@ -1,1 +1,1 @@
-const TOLMACHEX_VERSION = '1.2.0';
+const TOLMACHEX_VERSION = '1.2.1';

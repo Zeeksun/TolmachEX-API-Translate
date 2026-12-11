@@ -398,6 +398,7 @@
         #sharedStartReview::backdrop { background: #0007; }
         #sharedStartReview pre { max-height: 24vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
         #sharedStartReview pre, #sharedStartReview p { margin: 8px 0 12px; }
+        #prepareCheckpointActions:not([hidden]) { display: flex; flex-wrap: wrap; gap: .75rem; margin-block-end: .6rem; }
         .glossary-prompt-action { padding: 0; border: none; border-bottom: 1px solid transparent; background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
         .glossary-prompt-action:hover { border-bottom-color: currentColor; color: var(--accent-dark); }
         .glossary-prompt-action:disabled { color: var(--faint); cursor: wait; }
@@ -913,7 +914,18 @@
                 <aside class="glossary-guide" aria-label="Glossary guidance" data-i18n-aria-label="home.glossary_guidance">
                     <div class="eyebrow">HELP</div>
                     <h2 data-i18n="home.format_and_modes">Format and modes</h2>
-                    <p class="form-hint" id="prepareStatus" data-default="Upload the source text with → 1 UPLOAD below, then click → PREPARE. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book." data-i18n-data-default="home.upload_the_source_text_with_1" data-i18n-args='{"upload":{"key":"home.1_upload","args":{}},"prepare":{"key":"home.prepare","args":{}}}' data-i18n="home.upload_the_source_text_with_1">Upload the source text with → 1 UPLOAD below, then click → PREPARE. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book.</p>
+                    <p class="form-hint" id="prepareStatus" role="status" data-default="Upload the source text with → 1 UPLOAD below, then click → PREPARE. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book." data-i18n-data-default="home.upload_the_source_text_with_1" data-i18n-args='{"upload":{"key":"home.1_upload","args":{}},"prepare":{"key":"home.prepare","args":{}}}' data-i18n="home.upload_the_source_text_with_1">Upload the source text with → 1 UPLOAD below, then click → PREPARE. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book.</p>
+                    <div id="prepareCheckpointActions" hidden>
+                        <button type="button" class="glossary-prompt-action" id="resumePrepare" data-i18n="prepare.resume">Resume preparation</button>
+                        <button type="button" class="glossary-prompt-action" id="restartPrepare" data-i18n="prepare.restart">Start preparation again</button>
+                    </div>
+                    <button type="button" class="glossary-prompt-action" id="stopPrepare" hidden data-i18n="prepare.stop">Stop and keep progress</button>
+                    <button type="button" class="glossary-prompt-action" id="copyPreparedGlossary" hidden data-i18n="prepare.copy_result">Copy prepared glossary</button>
+                    <details id="glossaryRenderingReview" hidden>
+                        <summary data-i18n="prepare.review_title">Review term translations</summary>
+                        <p class="form-hint" data-i18n="prepare.review_hint">Use the glossary editor to approve a wording. Keep the approved shared glossary entries and edit the book draft where needed.</p>
+                        <ul id="glossaryRenderingChoices"></ul>
+                    </details>
                     <p class="form-hint" data-i18n-args='{"start":{"key":"home.2_start","args":{}}}' data-i18n="home.review_the_list_before_you_start">Review the list before you start: delete what you don't need, correct a wrong translation, add what the scan missed. Entries can be edited until you click → 2 START.</p>
                     <p class="form-hint" data-i18n-rich="home.for_series_terminology_select_a_shared">For series terminology, select a <strong data-i18n-slot="1">Shared Glossary</strong>, run <strong data-i18n-slot="2">Prepare</strong>, then <strong data-i18n-slot="3">Sync with Shared Glossary</strong>. Review the merged book glossary and edit new terms. Use <strong data-i18n-slot="4">Update Shared Glossary</strong> when you explicitly approve changes to canonical terms. <strong data-i18n-slot="5">Start</strong> does not update the Shared Glossary automatically.</p>
                     <p class="form-hint" data-i18n-rich="home.format_one_entry_per_line_the">Format: <code data-i18n-slot="1">source term =&gt; translation [| mode] {note}</code><br data-i18n-slot="2">One entry per line. The <code data-i18n-slot="3">=&gt;</code> is required. If you omit the mode, inflectable is used.</p>
@@ -1380,10 +1392,12 @@
         // fresh restore sees draft_chunks; this latch keeps the same state
         // without leaving the page.
         let draftReadyForRefine = false;
-        // At most one job stream per tab. The server hands every reader of a
-        // job the same progress queue, so a second reader splits the events
-        // with the first and only one of the two ever sees the end of the run.
+        // A tab uses one stream for its translation progress rail.
         let liveStreamAttached = false;
+        // Navigating to the log, settings, or another view detaches the SSE
+        // observer. The server owns the translation job, so that teardown is
+        // not a translation failure.
+        let pageIsLeaving = false;
         // Stage 1 runs this tab watched to the end. The snapshot fetched right
         // afterwards can still say `running`, and re-attaching to that is what
         // used to grey out CONTINUE over a draft that was already finished.
@@ -1434,9 +1448,17 @@
         async function toggleJobPause() {
             if (!currentJobId) return;
             const action = currentJobPaused ? 'resume' : 'pause';
-            const res = await fetch(`${API_URL}/${action}/${currentJobId}`, { method: 'POST' });
-            if (!res.ok) { alert(i18n.t("home.could_not_change_pause_state")); return; }
-            setJobPaused(!currentJobPaused);
+            try {
+                const res = await fetch(`${API_URL}/${action}/${currentJobId}`, { method: 'POST' });
+                if (!res.ok) { alert(i18n.t("home.could_not_change_pause_state")); return; }
+                setJobPaused(!currentJobPaused);
+            } catch (error) {
+                if (pageIsLeaving) return;
+                console.warn('Could not reach the local server to change the job pause state.');
+                alert(i18n.t("home.could_not_change_pause_state"));
+                loadTranslations();
+                refreshWorkspaceJobs();
+            }
         }
 
         // Dropping the job also locks the button that acts on it. Without this
@@ -1467,6 +1489,154 @@
 
         function releaseLiveStream() {
             liveStreamAttached = false;
+        }
+
+        function isBrowserTransportFailure(error) {
+            if (!error) return false;
+            if (error.name === 'AbortError') return true;
+            return error instanceof TypeError
+                && /failed to fetch|network error|load failed/i.test(error.message || '');
+        }
+
+        function waitForStreamRetry(attempt) {
+            return new Promise(resolve => setTimeout(resolve, Math.min(250 * (2 ** attempt), 2000)));
+        }
+
+        function translationStreamErrorMessage(error) {
+            const details = i18n.ui(error?.message || i18n.message('home.unknown_error'));
+            return error?.message === i18n.t('home.local_server_connection_lost')
+                ? i18n.resolve(details)
+                : i18n.t('home.translation_failed_2', {message: details});
+        }
+
+        async function readTranslationEvents(url, fetchInit, onEvent, {
+            translationId = null, documentFingerprint = null,
+            sourceLanguage = '', targetLanguage = '', maxReconnects = 4,
+        } = {}) {
+            let nextUrl = url;
+            let nextInit = fetchInit;
+            let lastData = null;
+            let reconnects = 0;
+            let eventBuffer = '';
+
+            while (true) {
+                if (pageIsLeaving) return {lastData, detached: true};
+                try {
+                    const response = await fetch(nextUrl, nextInit);
+                    if (!response.ok) {
+                        const errorData = await response.json().catch(() => ({}));
+                        throw new Error(errorData.error || i18n.t('home.could_not_resume_translation'));
+                    }
+                    translationId = translationId || Number(response.headers.get('X-Tolmach-Translation-ID')) || null;
+                    const reader = response.body.getReader();
+                    const decoder = new TextDecoder();
+                    let endedCleanly = false;
+                    while (true) {
+                        const {done, value} = await reader.read();
+                        if (done) {
+                            endedCleanly = true;
+                            break;
+                        }
+                        eventBuffer += decoder.decode(value, {stream: true});
+                        const lines = eventBuffer.split('\n');
+                        eventBuffer = lines.pop() || '';
+                        for (const line of lines) {
+                            if (!line.startsWith('data: ')) continue;
+                            let data;
+                            try {
+                                data = JSON.parse(line.substring(6).trim());
+                            } catch (error) {
+                                // A malformed/partial SSE frame is ignored; the
+                                // next complete event remains available.
+                                continue;
+                            }
+                            lastData = data;
+                            if (data.translation_id) translationId = data.translation_id;
+                            onEvent(data);
+                        }
+                    }
+                    if (endedCleanly) {
+                        if (lastData?.error) return {lastData};
+                        if (!translationId) return {lastData};
+                        const statusResponse = await fetch(`${API_URL}/translations/${translationId}`, {cache: 'no-store'});
+                        if (!statusResponse.ok) {
+                            const errorData = await statusResponse.json().catch(() => ({}));
+                            throw new Error(errorData.error || i18n.t('home.translation_not_found'));
+                        }
+                        const snapshot = await statusResponse.json();
+                        if (snapshot.status === 'error' || snapshot.status === 'interrupted') {
+                            throw new Error(snapshot.error_message || i18n.t('home.translation_failed'));
+                        }
+                        if (!snapshot.running) return {lastData, snapshot};
+                        if (reconnects >= maxReconnects) {
+                            throw new Error(i18n.t('home.local_server_connection_lost'));
+                        }
+                        reconnects += 1;
+                        console.warn('Local progress stream ended while the saved job was still running; reconnecting.');
+                        await waitForStreamRetry(reconnects - 1);
+                        nextUrl = `${API_URL}/translations/${translationId}/stream`;
+                        nextInit = {method: 'GET', cache: 'no-store'};
+                        eventBuffer = '';
+                    }
+                } catch (error) {
+                    if (pageIsLeaving) return {lastData, detached: true};
+                    if (!isBrowserTransportFailure(error)) throw error;
+                    translationId = translationId || currentTranslationId;
+                    if (!translationId && documentFingerprint) {
+                        try {
+                            const listResponse = await fetch(`${API_URL}/translations`, {cache: 'no-store'});
+                            if (listResponse.ok) {
+                                const list = await listResponse.json();
+                                const match = (list.translations || []).find(item =>
+                                    item.document_fingerprint === documentFingerprint
+                                    && item.source_lang === sourceLanguage
+                                    && item.target_lang === targetLanguage
+                                    && item.running
+                                );
+                                if (match) translationId = Number(match.id);
+                            }
+                        } catch (lookupError) {
+                            if (pageIsLeaving) return {lastData, detached: true};
+                            if (!isBrowserTransportFailure(lookupError)) throw lookupError;
+                        }
+                    }
+                    if (!translationId || reconnects >= maxReconnects) {
+                        throw new Error(i18n.t('home.local_server_connection_lost'));
+                    }
+                    rememberActiveTranslation(translationId);
+                    registerActiveJob(translationId);
+
+                    // This is the local SSE connection, not the model API.
+                    // Ask the server for the authoritative job state before
+                    // reconnecting, and never repeat the paid POST operation.
+                    let snapshot = null;
+                    for (let probe = 0; probe < 3 && !snapshot; probe++) {
+                        try {
+                            const statusResponse = await fetch(`${API_URL}/translations/${translationId}`, {cache: 'no-store'});
+                            if (statusResponse.ok) snapshot = await statusResponse.json();
+                            else if (statusResponse.status === 404) throw new Error(i18n.t('home.translation_not_found'));
+                        } catch (statusError) {
+                            if (pageIsLeaving) return {lastData, detached: true};
+                            if (!isBrowserTransportFailure(statusError)) throw statusError;
+                            if (probe === 2) throw new Error(i18n.t('home.local_server_connection_lost'));
+                        }
+                        if (!snapshot) await waitForStreamRetry(probe);
+                    }
+                    if (!snapshot) throw new Error(i18n.t('home.local_server_connection_lost'));
+
+                    if (snapshot.status === 'error' || snapshot.status === 'interrupted') {
+                        throw new Error(snapshot.error_message || i18n.t('home.translation_failed'));
+                    }
+                    if (!snapshot.running) return {lastData, snapshot};
+
+                    reconnects += 1;
+                    console.warn('Local progress stream disconnected; reconnecting to the saved translation job.');
+                    await waitForStreamRetry(reconnects - 1);
+                    nextUrl = `${API_URL}/translations/${translationId}/stream`;
+                    nextInit = {method: 'GET', cache: 'no-store'};
+                    eventBuffer = '';
+                }
+            }
         }
 
         function markStage1Finished(id) {
@@ -1553,6 +1723,8 @@
             workspaceGlossaryLoadToken += 1;
             workspaceGlossaryContext = null;
             selectedDocumentFingerprint = null;
+            prepareLookupPending = false;
+            resetPreparationObserver();
             if (workspaceGlossarySaveTimer) {
                 clearTimeout(workspaceGlossarySaveTimer);
                 workspaceGlossarySaveTimer = null;
@@ -1623,6 +1795,11 @@
                 sourceLanguage: translation.source_lang,
                 targetLanguage: translation.target_lang,
             };
+            if (workspaceGlossaryContext?.documentFingerprint !== fingerprint
+                    || workspaceGlossaryContext?.sourceLanguage !== context.sourceLanguage
+                    || workspaceGlossaryContext?.targetLanguage !== context.targetLanguage) {
+                resetPreparationObserver();
+            }
             selectedDocumentFingerprint = fingerprint;
             workspaceGlossaryContext = context;
             loadSharedMarks();
@@ -1639,6 +1816,7 @@
             glossaryField.value = draft !== null ? draft : approvedGlossary;
             clearFrontierReview();
             updateGlossaryStatus();
+            refreshWorkspaceJobs(context);
         }
 
         // Same book, different language pair, no File in this tab: keep the
@@ -1659,6 +1837,8 @@
             const glossaryField = document.getElementById('glossary');
             const loadToken = ++workspaceGlossaryLoadToken;
             workspaceGlossaryContext = null;
+            resetPreparationObserver();
+            prepareLookupPending = Boolean(file);
             if (workspaceGlossarySaveTimer) {
                 clearTimeout(workspaceGlossarySaveTimer);
                 workspaceGlossarySaveTimer = null;
@@ -1700,6 +1880,14 @@
             } catch (error) {
                 if (loadToken === workspaceGlossaryLoadToken) {
                     console.warn('Could not load this book\'s glossary:', error);
+                }
+            } finally {
+                if (loadToken === workspaceGlossaryLoadToken) {
+                    if (workspaceGlossaryContext) refreshWorkspaceJobs(workspaceGlossaryContext);
+                    else {
+                        prepareLookupPending = false;
+                        setPrepareEnabled(Boolean(selectedFile));
+                    }
                 }
             }
         }
@@ -1760,7 +1948,10 @@
             if (activeTranslation) return;
 
             const file = await recallDocument();
-            if (!file) return;
+            if (!file) {
+                refreshWorkspaceJobs();
+                return;
+            }
             selectedFile = file;
             selectedDocumentFingerprint = null;
             loadWorkspaceGlossaryForSelectedDocument();
@@ -2175,9 +2366,16 @@
         }
 
         let pendingFrontierGlossary = null;
+        let pendingVerificationJob = null;
+        let verificationRunning = false;
+        let verificationLookupPending = false;
+        let shownVerification = null;
+        const standaloneVerificationBook = '0'.repeat(64);
+        let anonymousVerificationContext = null;
 
         function clearFrontierReview() {
             pendingFrontierGlossary = null;
+            pendingVerificationJob = null;
             document.getElementById('frontierReview').hidden = true;
             document.getElementById('frontierChangeList').innerHTML = '';
         }
@@ -2209,9 +2407,46 @@
             return tolmachPrefs.getItem('frontierProvider') || 'openai';
         }
 
+        function verificationContext() {
+            if (workspaceGlossaryContext) return workspaceGlossaryContext;
+            const source = document.getElementById('sourceLanguage').value;
+            const target = document.getElementById('targetLanguage').value;
+            if (anonymousVerificationContext?.sourceLanguage !== source
+                    || anonymousVerificationContext?.targetLanguage !== target) {
+                anonymousVerificationContext = {
+                    documentFingerprint: standaloneVerificationBook, sourceLanguage: source, targetLanguage: target,
+                };
+            }
+            return anonymousVerificationContext;
+        }
+
+        async function displayVerification(job, context) {
+            if (context !== verificationContext()) return;
+            verificationRunning = job?.state === 'running';
+            const button = document.getElementById('verifyGlossaryFrontierBtn');
+            button.disabled = verificationRunning;
+            i18n.bind(button, verificationRunning ? 'home.checking' : 'home.verify_automatically');
+            if (!job || job.state === 'running' || job.state === 'dismissed' || shownVerification === job.job_id) return;
+            shownVerification = job.job_id;
+            if (job.state === 'interrupted') {
+                showCopyToast(job.error ? i18n.ui(job.error) : i18n.message('prepare.reason.process_interrupted'));
+                return;
+            }
+            const editor = document.getElementById('glossary');
+            const text = editor.value;
+            const hash = await documentFingerprint(new Blob([text]));
+            if (context !== verificationContext() || editor.value !== text) return;
+            if (hash !== job.draft_hash && (text.trim() || context !== anonymousVerificationContext)) {
+                showCopyToast(i18n.message('prepare.verification_stale'));
+                return;
+            }
+            pendingVerificationJob = {id: job.job_id, context, text};
+            showFrontierReview(job.result);
+        }
+
         async function verifyGlossaryAutomatically() {
             const button = document.getElementById('verifyGlossaryFrontierBtn');
-            const originalLabel = button.dataset.i18n;
+            const context = verificationContext();
             button.disabled = true;
             i18n.write(button, i18n.message("home.checking"));
             clearFrontierReview();
@@ -2221,33 +2456,68 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         ...frontierReviewSettings('frontier'),
+                        background: true,
+                        documentFingerprint: context.documentFingerprint,
                         glossary: document.getElementById('glossary').value,
                         sourceLanguage: document.getElementById('sourceLanguage').value,
                         targetLanguage: document.getElementById('targetLanguage').value,
                     }),
                 });
                 const data = await response.json().catch(() => ({}));
-                if (!response.ok || !data.glossary) {
+                if (!response.ok || !data.job) {
                     throw new Error(data.error || i18n.t("home.frontier_verification_failed"));
                 }
-                showFrontierReview(data);
-                showCopyToast(i18n.message("home.frontier_verification_finished_review_changes_before"));
+                await displayVerification(data.job, context);
+                watchWorkspaceJobs(context);
             } catch (error) {
+                if (pageIsLeaving) return;
+                if (isBrowserTransportFailure(error)) {
+                    uncertainWorkspaceRequest = true;
+                    verificationLookupPending = true;
+                    verificationRunning = true;
+                    button.disabled = true;
+                    showCopyToast(i18n.message('home.local_server_connection_lost'));
+                    const snapshot = await refreshWorkspaceJobs(context);
+                    if (snapshot?.verification) return;
+                    if (!snapshot) {
+                        watchWorkspaceJobs(context);
+                        return;
+                    }
+                    verificationLookupPending = false;
+                    verificationRunning = false;
+                    button.disabled = false;
+                    i18n.bind(button, 'home.verify_automatically');
+                    return;
+                }
                 console.error('Frontier glossary verification failed:', error);
                 showCopyToast(error.message || i18n.message("home.frontier_verification_failed_2"));
-            } finally {
                 button.disabled = false;
-                i18n.bind(button, originalLabel);
+                i18n.bind(button, 'home.verify_automatically');
             }
+        }
+
+        function dismissVerification() {
+            const job = pendingVerificationJob;
+            if (job) {
+                const url = new URL(workspaceJobsUrl(job.context));
+                url.pathname += `/verification/${encodeURIComponent(job.id)}/dismiss`;
+                fetch(url, {method: 'POST'}).catch(() => {});
+            }
+            clearFrontierReview();
         }
 
         function applyFrontierGlossary() {
             if (!pendingFrontierGlossary) return;
+            if (pendingVerificationJob && (pendingVerificationJob.context !== verificationContext() ||
+                    document.getElementById('glossary').value !== pendingVerificationJob.text)) {
+                showCopyToast(i18n.message('prepare.verification_stale'));
+                return;
+            }
             document.getElementById('glossary').value = pendingFrontierGlossary;
             glossaryInputRevision += 1;
             updateGlossaryStatus();
             queueWorkspaceGlossarySave();
-            clearFrontierReview();
+            dismissVerification();
             showCopyToast(i18n.message("home.verified_glossary_applied"));
         }
 
@@ -2917,6 +3187,7 @@
                     : null;
                 document.getElementById('reviewDesk').hidden = false;
                 renderReviewDesk();
+                refreshCloudReview(translationId);
             } catch (error) {
                 if (token !== reviewLoadToken || Number(currentTranslationId) !== Number(translationId)) return;
                 reviewData = null;
@@ -3151,58 +3422,81 @@
             return data;
         }
 
-        async function reviewWithCloud({ all = false } = {}) {
-            const chunk = currentReviewChunk();
-            if (
-                reviewIsDirty || reviewIsSaving || reviewIsGenerating
-                || reviewIsCloudDeciding || (!all && !chunk)
-            ) return;
+        let cloudReviewTimer = null;
+        let cloudReviewRequest = null;
+        let cloudReviewApplying = null;
+        let shownCloudReview = null;
 
-            const translationId = Number(currentTranslationId);
-            const selectedIndex = chunk ? Number(chunk.index) : null;
-            const button = document.getElementById(
-                all ? 'reviewCloudAllBtn' : 'reviewCloudChunkBtn'
-            );
-            const originalLabel = button.dataset.i18n;
-            const decisionUrl = all
-                ? `${API_URL}/translations/${translationId}/review-chunks/frontier-decisions`
-                : `${API_URL}/translations/${translationId}/review-chunks/${selectedIndex}/frontier-decision`;
+        function cloudReviewJobUrl(id) {
+            return `${API_URL}/translations/${id}/review-chunks/frontier-job`;
+        }
 
-            reviewIsCloudDeciding = true;
-            i18n.write(button, all ? i18n.message("home.reviewing_all") : i18n.message("home.reviewing"));
-            if (all) {
-                setReviewCloudStatus(i18n.message("home.cloud_provider_is_reviewing_open_proposed"));
-            } else {
-                setReviewActionStatus(i18n.message("home.cloud_provider_is_deciding_which_proposed"));
-            }
-            syncReviewControls();
+        function watchCloudReview(id) {
+            clearTimeout(cloudReviewTimer);
+            cloudReviewTimer = setTimeout(() => refreshCloudReview(id), 1600);
+        }
 
+        async function refreshCloudReview(id = Number(currentTranslationId)) {
+            if (!id || id !== Number(currentTranslationId) || !reviewData || cloudReviewRequest === id
+                    || cloudReviewApplying) return undefined;
+            cloudReviewRequest = id;
             try {
-                const response = await fetch(decisionUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(frontierReviewSettings()),
-                });
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok || !Array.isArray(data.decisions)) {
-                    throw new Error(data.error || i18n.t("home.cloud_review_desk_decision_failed"));
-                }
+                const response = await fetch(cloudReviewJobUrl(id), {cache: 'no-store'});
+                if (!response.ok) throw new Error();
+                const data = await response.json();
+                if (id === Number(currentTranslationId)) await displayCloudReviewJob(id, data.job);
+                return data.job || null;
+            } catch {
+                if (reviewIsCloudDeciding && id === Number(currentTranslationId)) watchCloudReview(id);
+                return undefined;
+            } finally {
+                if (cloudReviewRequest === id) cloudReviewRequest = null;
+            }
+        }
 
+        async function displayCloudReviewJob(id, job) {
+            if (id !== Number(currentTranslationId)) return;
+            reviewIsCloudDeciding = job?.state === 'running';
+            syncReviewControls();
+            if (!job || job.state === 'dismissed' || shownCloudReview === job.job_id) return;
+            const all = job.chunk_index === null;
+            const status = all ? setReviewCloudStatus : setReviewActionStatus;
+            if (job.state === 'running') {
+                status(i18n.message(all ? 'home.cloud_provider_is_reviewing_open_proposed'
+                    : 'home.cloud_provider_is_deciding_which_proposed'));
+                watchCloudReview(id);
+                return;
+            }
+            if (job.state === 'interrupted') {
+                shownCloudReview = job.job_id;
+                status(job.error ? i18n.ui(job.error) : i18n.message('prepare.reason.process_interrupted'), 'is-error');
+                return;
+            }
+            if (reviewIsDirty || reviewIsSaving || !reviewData) {
+                status(i18n.message('prepare.review_waiting'));
+                watchCloudReview(id);
+                return;
+            }
+            cloudReviewApplying = job.job_id;
+            reviewIsCloudDeciding = true;
+            syncReviewControls();
+            try {
+                const data = job.result;
+                const selectedIndex = selectedReviewChunkIndex;
                 let applied = 0;
                 let kept = 0;
                 let saved = 0;
                 let needsReview = 0;
                 let changedElsewhere = 0;
                 for (const [index, decision] of data.decisions.entries()) {
-                    if (all) {
-                        setReviewCloudStatus(
-                            i18n.message("home.applying_cloud_decision_of", {value1: index + 1, length: data.decisions.length})
-                        );
-                    }
+                    if (id !== Number(currentTranslationId) || reviewIsDirty) return;
+                    if (all) status(i18n.message('home.applying_cloud_decision_of', {
+                        value1: index + 1, length: data.decisions.length,
+                    }));
                     try {
-                        await applyCloudReviewDecision(translationId, decision);
+                        await applyCloudReviewDecision(id, decision);
                     } catch (error) {
-                        if (!all || error.status !== 409) throw error;
+                        if (error.status !== 409) throw error;
                         changedElsewhere += 1;
                         continue;
                     }
@@ -3211,28 +3505,67 @@
                     if (decision.conflicting_issue_indexes?.length) needsReview += 1;
                     saved += 1;
                 }
-
-                reviewIsCloudDeciding = false;
-                await loadTranslationIntoWorkspace(translationId, {
-                    scroll: false,
-                    silent: true,
-                    reviewSelection: selectedIndex,
-                });
+                const acknowledged = await fetch(`${cloudReviewJobUrl(id)}/${encodeURIComponent(job.job_id)}/dismiss`,
+                    {method: 'POST'});
+                if (!acknowledged.ok) throw new Error(i18n.t('home.cloud_review_desk_decision_failed'));
+                shownCloudReview = job.job_id;
+                if (id !== Number(currentTranslationId)) return;
+                await loadTranslationIntoWorkspace(id, {scroll: false, silent: true, reviewSelection: selectedIndex});
                 const provider = `${data.provider_label || data.provider} · ${data.model}`;
-                const message = i18n.join(
+                status(i18n.join(
                     i18n.message('home.review_cloud_summary', {provider, applied, kept, saved}),
                     needsReview ? i18n.join(' · ', i18n.message('home.review_cloud_conflicts', {needsReview})) : '',
                     changedElsewhere ? i18n.join(' · ', i18n.message('home.review_cloud_skipped', {changedElsewhere})) : '',
-                );
-                if (all) setReviewCloudStatus(message, 'is-saved');
-                else setReviewActionStatus(message);
+                ), 'is-saved');
             } catch (error) {
-                reviewIsCloudDeciding = false;
-                if (all) setReviewCloudStatus(error.message, 'is-error');
-                else setReviewActionStatus(error.message, 'is-error');
-                syncReviewControls();
+                if (id === Number(currentTranslationId)) status(i18n.ui(error.message), 'is-error');
             } finally {
-                i18n.bind(button, originalLabel);
+                cloudReviewApplying = null;
+                if (id === Number(currentTranslationId)) {
+                    reviewIsCloudDeciding = false;
+                    syncReviewControls();
+                }
+            }
+        }
+
+        async function reviewWithCloud({all = false} = {}) {
+            const chunk = currentReviewChunk();
+            if (reviewIsDirty || reviewIsSaving || reviewIsGenerating || reviewIsCloudDeciding
+                    || cloudReviewApplying || (!all && !chunk)) return;
+            const id = Number(currentTranslationId);
+            const url = all
+                ? `${API_URL}/translations/${id}/review-chunks/frontier-decisions`
+                : `${API_URL}/translations/${id}/review-chunks/${Number(chunk.index)}/frontier-decision`;
+            const status = all ? setReviewCloudStatus : setReviewActionStatus;
+            reviewIsCloudDeciding = true;
+            syncReviewControls();
+            try {
+                const response = await fetch(url, {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({...frontierReviewSettings(), background: true}),
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.job) {
+                    throw new Error(data.error || i18n.t('home.cloud_review_desk_decision_failed'));
+                }
+                await displayCloudReviewJob(id, data.job);
+            } catch (error) {
+                if (id !== Number(currentTranslationId)) return;
+                if (pageIsLeaving) return;
+                if (isBrowserTransportFailure(error)) {
+                    const recoveredJob = await refreshCloudReview(id);
+                    if (recoveredJob) return;
+                    if (recoveredJob === null) {
+                        status(i18n.message('home.local_server_connection_lost'), 'is-error');
+                        reviewIsCloudDeciding = false;
+                        syncReviewControls();
+                        return;
+                    }
+                    status(i18n.message('home.local_server_connection_lost'), 'is-error');
+                    return;
+                }
+                status(i18n.ui(error.message), 'is-error');
+                reviewIsCloudDeciding = false;
                 syncReviewControls();
             }
         }
@@ -3434,7 +3767,8 @@
         function setPrepareEnabled(enabled) {
             const button = document.getElementById('prepareBtn');
             if (!button) return;
-            button.disabled = !enabled;
+            button.disabled = !enabled || prepareRequestPending || prepareLookupPending
+                || watchedPreparation?.state === 'running';
             i18n.write(button, enabled ? '' : i18n.message("home.upload_a_file_first"), "title");
         }
 
@@ -3445,7 +3779,189 @@
         // The result lands in the glossary textarea rather than being applied
         // straight to the run, because the whole value of deciding this up
         // front is that a person gets to decide the agreed renderings.
-        async function handlePrepare() {
+        let prepareCheckpoint = null;
+        let stoppablePrepareId = null;
+        let watchedPreparation = null;
+        let prepareLookupPending = false;
+        let prepareRequestPending = false;
+        let workspaceJobsTimer = null;
+        let workspaceJobsRequest = null;
+        let shownPreparation = null;
+        let preparedGlossaryToCopy = '';
+        let uncertainWorkspaceRequest = false;
+
+        function workspaceJobsUrl(context) {
+            return workspaceGlossaryUrl(context).replace('/workspace-glossary/', '/workspace-jobs/');
+        }
+
+        function resetPreparationObserver() {
+            clearTimeout(workspaceJobsTimer);
+            if (currentJobId === stoppablePrepareId && stoppablePrepareId) {
+                clearActiveJob();
+                document.getElementById('progressSection').style.display = 'none';
+            }
+            watchedPreparation = shownPreparation = stoppablePrepareId = null;
+            prepareCheckpoint = null;
+            preparedGlossaryToCopy = '';
+            document.getElementById('stopPrepare').hidden = true;
+            document.getElementById('prepareCheckpointActions').hidden = true;
+            document.getElementById('copyPreparedGlossary').hidden = true;
+            document.getElementById('glossary').removeAttribute('aria-busy');
+            showGlossaryRenderingReview([]);
+        }
+
+        function watchWorkspaceJobs(context) {
+            clearTimeout(workspaceJobsTimer);
+            workspaceJobsTimer = setTimeout(() => refreshWorkspaceJobs(context), 1600);
+        }
+
+        async function refreshWorkspaceJobs(context = verificationContext()) {
+            if (!context || context !== verificationContext() || workspaceJobsRequest === context) return;
+            workspaceJobsRequest = context;
+            let snapshot = null;
+            try {
+                const response = await fetch(workspaceJobsUrl(context), {cache: 'no-store'});
+                if (!response.ok) throw new Error();
+                snapshot = await response.json();
+                if (context !== verificationContext()) return;
+                if (context === workspaceGlossaryContext) await displayPreparation(snapshot.prepare, context);
+                await displayVerification(snapshot.verification, context);
+                if (snapshot.prepare?.state === 'running' || snapshot.verification?.state === 'running') {
+                    watchWorkspaceJobs(context);
+                }
+                return snapshot;
+            } catch {
+                if (context === verificationContext() &&
+                        (watchedPreparation?.state === 'running' || verificationRunning
+                         || uncertainWorkspaceRequest)) watchWorkspaceJobs(context);
+                return null;
+            } finally {
+                if (workspaceJobsRequest === context) workspaceJobsRequest = null;
+                if (snapshot) uncertainWorkspaceRequest = false;
+                if (context === workspaceGlossaryContext) {
+                    if (!uncertainWorkspaceRequest) prepareLookupPending = false;
+                    setPrepareEnabled(Boolean(selectedFile || fileFromPastedText()));
+                }
+            }
+        }
+
+        async function displayPreparation(job, context) {
+            if (!job || context !== workspaceGlossaryContext) return;
+            const status = document.getElementById('prepareStatus');
+            const glossary = document.getElementById('glossary');
+            const stop = document.getElementById('stopPrepare');
+            watchedPreparation = job;
+            if (job.state === 'running') {
+                document.getElementById('prepareCheckpointActions').hidden = true;
+                status.classList.remove('has-errors');
+                const phase = i18n.message(`prepare.stage.${job.stage}`);
+                i18n.write(status, i18n.message('prepare.running', {stage: phase, progress: Math.round(job.progress || 0)}));
+                glossary.setAttribute('aria-busy', 'true');
+                if (stoppablePrepareId !== job.job_id) stop.disabled = false;
+                stoppablePrepareId = job.job_id;
+                stop.hidden = false;
+                if (!liveStreamAttached && (!currentJobId || currentJobId === job.job_id)) {
+                    registerActiveJob(job.job_id);
+                    setJobPaused(Boolean(job.paused));
+                    document.getElementById('progressSection').style.display = 'block';
+                    document.getElementById('progressBar').style.width = `${job.progress || 0}%`;
+                    i18n.write(document.getElementById('progressInfo'), i18n.ui(job.message) || phase);
+                }
+                setPrepareEnabled(true);
+                return;
+            }
+            if (stoppablePrepareId && currentJobId === stoppablePrepareId) {
+                clearActiveJob();
+                document.getElementById('progressSection').style.display = 'none';
+            }
+            stoppablePrepareId = null;
+            stop.hidden = true;
+            glossary.removeAttribute('aria-busy');
+            if (shownPreparation === job.job_id) return;
+            shownPreparation = job.job_id;
+            if (job.state === 'interrupted') {
+                status.classList.add('has-errors');
+                const reason = prepareReason(job.error_code, job.error);
+                if (job.checkpoint) showPrepareCheckpoint(status, job.checkpoint, reason);
+                else i18n.write(status, i18n.message('home.prepare_failed', {message: reason}));
+                return;
+            }
+            if (job.state !== 'completed') return;
+            const revision = glossaryInputRevision;
+            if (job.draft_applied && !glossary.value.trim()) {
+                const response = await fetch(workspaceGlossaryUrl(context)).catch(() => null);
+                const draft = response?.ok ? await response.json().catch(() => null) : null;
+                if (context !== workspaceGlossaryContext) return;
+                if (revision === glossaryInputRevision && !glossary.value.trim() && draft?.found) {
+                    glossary.value = draft.glossary;
+                }
+            }
+            showPreparedGlossary(job);
+        }
+
+        function showGlossaryRenderingReview(conflicts) {
+            const review = document.getElementById('glossaryRenderingReview');
+            const choices = document.getElementById('glossaryRenderingChoices');
+            choices.replaceChildren();
+            for (const conflict of conflicts) {
+                const item = document.createElement('li');
+                const alternatives = conflict.choices.map(choice => i18n.message(
+                    choice.approved ? 'prepare.review_approved_choice' : 'prepare.review_choice', choice,
+                ));
+                i18n.write(item, i18n.message(
+                    conflict.type === 'source' ? 'prepare.review_source' : 'prepare.review_entity', {
+                        source: conflict.canonical,
+                        choices: i18n.join(...alternatives.flatMap((alternative, index) =>
+                            index ? [' · ', alternative] : [alternative],
+                        )),
+                    },
+                ));
+                choices.append(item);
+            }
+            review.hidden = conflicts.length === 0;
+            review.open = conflicts.length > 0;
+        }
+
+        function prepareReason(code, fallback) {
+            const reasons = ['process_interrupted', 'auth', 'billing', 'temporary', 'timeout', 'network', 'http_json',
+                'api_error', 'reasoning_unsupported', 'filtered', 'refusal', 'truncated', 'incomplete',
+                'empty', 'json_syntax', 'json_structure', 'busy', 'invalid_action', 'incompatible',
+                'confirm_restart', 'damaged', 'cancelled', 'storage', 'not_active'];
+            return reasons.includes(code) ? i18n.message(`prepare.reason.${code}`) : i18n.ui(fallback);
+        }
+
+        function showPrepareCheckpoint(status, checkpoint, reason) {
+            prepareCheckpoint = checkpoint;
+            document.getElementById('prepareCheckpointActions').hidden = false;
+            document.getElementById('resumePrepare').hidden = !checkpoint.compatible;
+            const stage = ['extracting', 'adjudicating', 'rendering', 'conflicts'].includes(checkpoint.stage)
+                ? i18n.message(`prepare.stage.${checkpoint.stage}`) : '';
+            const message = checkpoint.compatible
+                ? i18n.message('prepare.saved', {
+                    stage, count: checkpoint.excerpts, total: checkpoint.excerpt_total, batches: checkpoint.batches,
+                })
+                : i18n.message('prepare.other_config');
+            const explanation = reason || (checkpoint.reason ? prepareReason(checkpoint.reason) : null);
+            i18n.write(status, explanation ? i18n.join(explanation, ' ', message) : message);
+        }
+
+        async function stopGlossaryPreparation() {
+            const id = stoppablePrepareId;
+            if (!id) return;
+            const button = document.getElementById('stopPrepare');
+            button.disabled = true;
+            try {
+                const response = await fetch(`${API_URL}/prepare/cancel/${encodeURIComponent(id)}`, {method: 'POST'});
+                if (!response.ok) throw new Error();
+                if (stoppablePrepareId === id) {
+                    i18n.write(document.getElementById('prepareStatus'), i18n.message('prepare.stopping'));
+                }
+            } catch {
+                if (stoppablePrepareId === id) button.disabled = false;
+            }
+        }
+
+        async function handlePrepare(action = 'auto') {
             const status = document.getElementById('prepareStatus');
             const button = document.getElementById('prepareBtn');
             const file = selectedFile || fileFromPastedText();
@@ -3473,6 +3989,10 @@
                 formData.append('glossaryApiReasoningEffort', api.reasoningEffort);
                 formData.append('glossaryApiKey', api.apiKey);
                 formData.append('model', api.model);
+                formData.append('prepareAction', action);
+                if (action !== 'auto' && prepareCheckpoint?.signature) {
+                    formData.append('prepareSignature', prepareCheckpoint.signature);
+                }
             } else {
                 const model = document.getElementById('generalInstructModel').value;
                 if (portableMode && !model) {
@@ -3484,162 +4004,157 @@
             formData.append('genre', document.getElementById('genre').value);
             appendSharedGlossaryFields(formData);
 
-            button.disabled = true;
-            if (portableMode && glossaryBackend === 'ollama') {
-                const originalSelection = selectedFile;
-                const ready = await ensurePortableComponent('local-glossary', status);
-                if (!ready || selectedFile !== originalSelection) {
-                    button.disabled = false;
+            prepareRequestPending = true;
+            setPrepareEnabled(true);
+            status.classList.remove('has-errors');
+            document.getElementById('prepareCheckpointActions').hidden = true;
+            formData.append('prepareDelivery', 'status');
+            const selection = selectedFile;
+            const source = formData.get('sourceLanguage');
+            const target = formData.get('targetLanguage');
+            let context = workspaceGlossaryContext;
+            let prepareSubmitted = false;
+            try {
+                if (portableMode && glossaryBackend === 'ollama'
+                        && !await ensurePortableComponent('local-glossary', status)) return;
+                const fingerprint = selectedDocumentFingerprint || await documentFingerprint(file);
+                if (selectedFile !== selection || source !== document.getElementById('sourceLanguage').value
+                        || target !== document.getElementById('targetLanguage').value) return;
+                if (!context || context.documentFingerprint !== fingerprint
+                        || context.sourceLanguage !== source || context.targetLanguage !== target) {
+                    context = {documentFingerprint: fingerprint, sourceLanguage: source, targetLanguage: target};
+                    workspaceGlossaryContext = context;
+                }
+                if (!selection) {
+                    await rememberDocument(file);
+                    if (context !== workspaceGlossaryContext || selectedFile) return;
+                    selectedFile = file;
+                    selectedDocumentFingerprint = fingerprint;
+                }
+                i18n.write(status, i18n.message('home.preparing'));
+                prepareSubmitted = true;
+                const response = await fetch(`${API_URL}/prepare`, {method: 'POST', body: formData});
+                const data = await response.json().catch(() => ({}));
+                if (context !== workspaceGlossaryContext) return;
+                if (data.job) {
+                    await displayPreparation(data.job, context);
+                    watchWorkspaceJobs(context);
                     return;
                 }
-            }
-            status.classList.remove('has-errors');
-            i18n.write(status, i18n.message("home.scanning_recurring_entities_clustering_source_variants"));
-            const glossaryField = document.getElementById('glossary');
-            const glossaryHadContentBeforePrepare = glossaryField.value.trim().length > 0;
-            if (!glossaryHadContentBeforePrepare) {
-                i18n.write(glossaryField, i18n.message("home.prepared_glossary_entries_will_appear_here"), "placeholder");
-                glossaryField.setAttribute('aria-busy', 'true');
-            }
-
-            try {
-                const response = await fetch(`${API_URL}/prepare`, { method: 'POST', body: formData });
                 if (!response.ok) {
-                    const err = await response.json().catch(() => ({}));
-                    throw new Error(err.error || `HTTP ${response.status}`);
+                    throw Object.assign(new Error(data.error || `HTTP ${response.status}`), {code: data.error_code});
                 }
-
-                // PREPARE now streams Server-Sent Events the same way Start does,
-                // so the job-rail progress bar can report it instead of hanging on a blank screen.
-                const progressSection = document.getElementById('progressSection');
-                const progressBar = document.getElementById('progressBar');
-                const progressInfo = document.getElementById('progressInfo');
-                progressSection.style.display = 'block';
-                progressBar.style.width = '0%';
-                i18n.write(progressInfo, i18n.message("home.preparing"));
-
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = '';
-                let data = null;
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split('\n');
-                    buffer = lines.pop() || '';
-                    for (const line of lines) {
-                        if (!line.startsWith('data: ')) continue;
-                        let event;
-                        try {
-                            event = JSON.parse(line.substring(6).trim());
-                        } catch (e) {
-                            continue;
-                        }
-                        if (typeof event.progress === 'number') {
-                            progressBar.style.width = event.progress + '%';
-                            i18n.write(progressInfo, i18n.ui(event.message) || i18n.message('home.preparing'));
-                            if (event.prepare_id) registerActiveJob(event.prepare_id);
-                        }
-                        if (event.error) {
-                            throw new Error(event.error);
-                        }
-                        if (event.stage === 'completed') {
-                            data = event;
-                            progressBar.style.width = '100%';
-                            i18n.write(progressInfo, i18n.message("home.glossary_ready_reviewing_terms"));
-                            break;
-                        }
+                showPrepareCheckpoint(status, data);
+            } catch (error) {
+                if (context !== workspaceGlossaryContext) return;
+                if (pageIsLeaving) return;
+                if (prepareSubmitted && isBrowserTransportFailure(error)) {
+                    uncertainWorkspaceRequest = true;
+                    prepareLookupPending = true;
+                    status.classList.remove('has-errors');
+                    i18n.write(status, i18n.message('home.local_server_connection_lost'));
+                    const snapshot = await refreshWorkspaceJobs(context);
+                    if (snapshot?.prepare) return;
+                    if (!snapshot) {
+                        watchWorkspaceJobs(context);
+                        return;
                     }
-                    if (data) break;
+                    prepareLookupPending = false;
+                    setPrepareEnabled(Boolean(selectedFile || fileFromPastedText()));
+                    return;
                 }
-                if (!data) {
-                    throw new Error(i18n.t("home.prepare_ended_without_a_result"));
-                }
+                status.classList.add('has-errors');
+                i18n.write(status, i18n.message('home.prepare_failed', {message: prepareReason(error.code, error.message)}));
+                if (context) watchWorkspaceJobs(context);
+            } finally {
+                prepareRequestPending = false;
+                setPrepareEnabled(Boolean(selectedFile || fileFromPastedText()));
+            }
+        }
 
-                // Never silently overwrite work already in the boxes.
-                const glossaryHadContent = glossaryField.value.trim().length > 0;
-                if (data.glossary && !glossaryHadContent) {
-                    glossaryField.value = data.glossary;
-                    glossaryInputRevision += 1;
-                    // Only when the proposal was actually taken: entries the
-                    // user already had in the box did not come from anywhere.
-                    const prepared = data.shared_glossary;
-                    const sameScope = prepared?.name === sharedGlossaryName()
-                        && Object.entries(sharedGlossaryPair()).every(([field, value]) => formData.get(field) === value);
-                    sharedAppliedSources = new Set(sameScope ? prepared.applied.map(source => source.toLowerCase()) : []);
-                    preparedSharedRevision = sameScope ? data.shared_glossary_revision ?? null : null;
+        function showPreparedGlossary(data) {
+            const status = document.getElementById('prepareStatus');
+            const editor = document.getElementById('glossary');
+            const glossaryBackend = data.backend;
+            const glossaryHadContent = editor.value.trim() && editor.value !== data.glossary;
+            status.classList.remove('has-errors');
+            if (data.glossary && editor.value === data.glossary) {
+                const shared = data.shared_glossary;
+                if (shared?.name === sharedGlossaryName()) {
+                    sharedAppliedSources = new Set(shared.applied.map(source => source.toLowerCase()));
+                    preparedSharedRevision = data.shared_glossary_revision ?? null;
                     saveSharedMarks();
                 }
-                updateGlossaryStatus();
-                // Setting .value fires no input event, so persist this
-                // generated draft explicitly for this particular document.
-                queueWorkspaceGlossarySave();
-
-                const entityCount = (data.entities || []).length;
-                const resolution = data.entity_resolution || {};
-                const candidateCount = Number(resolution.clustered_candidates || 0);
-                const reviewPairs = Number(resolution.review_pairs || 0);
-                const confirmed = Number(resolution.clusters_confirmed || 0);
-                const split = Number(resolution.clusters_split || 0);
-                const addedByModel = resolution.added_by_model || [];
-                const notes = [];
-                const keptGlossary = glossaryHadContent && data.glossary
-                    ? i18n.message('home.glossary_draft_kept') : '';
-                const renderingConflicts = data.rendering_conflicts || [];
-                // Zero records with candidates on the table is not the same
-                // answer as zero candidates: the scan found names and the
-                // instruct model failed to render them, so say that instead
-                // of blaming the source text.
-                if (entityCount) {
-                    notes.push(i18n.message("home.found_clustered_source_candidate_s_proposed", {candidateCount, entityCount, value3: keptGlossary}));
-                } else if (candidateCount) {
-                    status.classList.add('has-errors');
-                    notes.push(glossaryBackend !== 'ollama'
-                        ? i18n.message("home.found_source_candidate_s_but_the_2", {candidateCount})
-                        : i18n.message("home.found_source_candidate_s_but_the", {candidateCount}));
-                } else {
-                    notes.push(i18n.message("home.no_recurring_proper_nouns_found_check"));
-                }
-                // What the model ruled on the clustering. Previously the
-                // review queue was reported as a bare count of pairs that
-                // nothing ever looked at.
-                if (confirmed) notes.push(i18n.message('home.clusters_confirmed', {count: confirmed}));
-                if (split) notes.push(i18n.message('home.clusters_split', {count: split}));
-                if (!confirmed && !split && reviewPairs) notes.push(i18n.message('home.clusters_separate', {count: reviewPairs}));
-                if (addedByModel.length) {
-                    notes.push(i18n.message('home.glossary_context_additions', {names: addedByModel.join(', ')}));
-                }
-                const glossaryUsage = data.glossary_api_usage || {};
-                const glossaryInputTokens = Number(glossaryUsage.input_tokens || 0);
-                const glossaryOutputTokens = Number(glossaryUsage.output_tokens || 0);
-                if (glossaryBackend !== 'ollama') {
-                    notes.push(i18n.message('home.glossary_api_usage', {
-                        input: glossaryInputTokens.toLocaleString(), output: glossaryOutputTokens.toLocaleString(),
-                    }));
-                }
-                if (renderingConflicts.length) {
-                    status.classList.add('has-errors');
-                    const conflicts = renderingConflicts.map(conflict => i18n.message('home.glossary_conflict_names', {
-                        sources: conflict.sources.join(' / '), target: conflict.target,
-                    }));
-                    notes.push(i18n.message('home.glossary_conflicts_summary', {conflicts: i18n.join(...conflicts.flatMap(
-                        (conflict, index) => index ? [' · ', conflict] : [conflict],
-                    ))}));
-                }
-                i18n.write(status, i18n.join(...notes.flatMap((note, index) => index ? [' ', note] : [note])));
-            } catch (error) {
-                status.classList.add('has-errors');
-                i18n.write(status, i18n.message("home.prepare_failed", {message: i18n.ui(error.message)}));
-            } finally {
-                glossaryField.removeAttribute('aria-busy');
-                if (!glossaryField.value.trim()) updateGlossaryPlaceholder();
-                button.disabled = false;
-                clearActiveJob();
-                document.getElementById('progressSection').style.display = 'none';
-                document.getElementById('progressBar').style.width = '0%';
-                i18n.write(document.getElementById('progressInfo'), i18n.message("home.waiting_for_a_translation"));
             }
+            preparedGlossaryToCopy = data.glossary || '';
+            document.getElementById('copyPreparedGlossary').hidden = !preparedGlossaryToCopy
+                || editor.value === preparedGlossaryToCopy;
+            updateGlossaryStatus();
+            const entityCount = (data.entities || []).length;
+            const resolution = data.entity_resolution || {};
+            const candidateCount = Number(resolution.clustered_candidates || 0);
+            const reviewPairs = Number(resolution.review_pairs || 0);
+            const confirmed = Number(resolution.clusters_confirmed || 0);
+            const split = Number(resolution.clusters_split || 0);
+            const addedByModel = resolution.added_by_model || [];
+            const notes = [];
+            const keptGlossary = glossaryHadContent && data.glossary
+                ? i18n.message('home.glossary_draft_kept') : '';
+            const renderingConflicts = data.rendering_conflicts || [];
+            const choiceConflicts = renderingConflicts.filter(conflict => conflict.choices);
+            const targetCollisions = renderingConflicts.filter(conflict => !conflict.choices);
+            showGlossaryRenderingReview(choiceConflicts);
+            // Zero records with candidates on the table is not the same
+            // answer as zero candidates: the scan found names and the
+            // instruct model failed to render them, so say that instead
+            // of blaming the source text.
+            if (entityCount) {
+                notes.push(i18n.message("home.found_clustered_source_candidate_s_proposed", {candidateCount, entityCount, value3: keptGlossary}));
+            } else if (candidateCount) {
+                status.classList.add('has-errors');
+                notes.push(glossaryBackend !== 'ollama'
+                    ? i18n.message("home.found_source_candidate_s_but_the_2", {candidateCount})
+                    : i18n.message("home.found_source_candidate_s_but_the", {candidateCount}));
+            } else {
+                notes.push(i18n.message("home.no_recurring_proper_nouns_found_check"));
+            }
+            // What the model ruled on the clustering. Previously the
+            // review queue was reported as a bare count of pairs that
+            // nothing ever looked at.
+            if (confirmed) notes.push(i18n.message('home.clusters_confirmed', {count: confirmed}));
+            if (split) notes.push(i18n.message('home.clusters_split', {count: split}));
+            if (!confirmed && !split && reviewPairs) notes.push(i18n.message('home.clusters_separate', {count: reviewPairs}));
+            if (addedByModel.length) {
+                notes.push(i18n.message('home.glossary_context_additions', {names: addedByModel.join(', ')}));
+            }
+            const glossaryUsage = data.glossary_api_usage || {};
+            const glossaryInputTokens = Number(glossaryUsage.input_tokens || 0);
+            const glossaryOutputTokens = Number(glossaryUsage.output_tokens || 0);
+            if (glossaryBackend !== 'ollama') {
+                notes.push(i18n.message('home.glossary_api_usage', {
+                    input: glossaryInputTokens.toLocaleString(), output: glossaryOutputTokens.toLocaleString(),
+                }));
+                const batches = data.rendering_statistics || [];
+                if (batches.length) {
+                    const sum = key => batches.reduce((total, batch) => total + batch[key], 0);
+                    notes.push(i18n.message('prepare.rendering_stats', {
+                        sent: sum('sent_candidates'), accepted: sum('accepted_batch_candidates'),
+                        context: sum('context_additions'), previous: sum('previously_processed_forms'),
+                        fresh: sum('new_unique_records'), withheld: sum('withheld_records'),
+                        conflicts: renderingConflicts.length,
+                    }));
+                }
+            }
+            if (renderingConflicts.length) status.classList.add('has-errors');
+            if (targetCollisions.length) {
+                const conflicts = targetCollisions.map(conflict => i18n.message('home.glossary_conflict_names', {
+                    sources: conflict.sources.join(' / '), target: conflict.target,
+                }));
+                notes.push(i18n.message('home.glossary_conflicts_summary', {conflicts: i18n.join(...conflicts.flatMap(
+                    (conflict, index) => index ? [' · ', conflict] : [conflict],
+                ))}));
+            }
+            i18n.write(status, i18n.join(...notes.flatMap((note, index) => index ? [' ', note] : [note])));
         }
 
         // The Start path accepts pasted text as well as a file; Prepare takes
@@ -3720,8 +4235,25 @@
             }
         });
         window.addEventListener('pageshow', syncContinueAfterResume);
+        window.addEventListener('pageshow', () => {
+            pageIsLeaving = false;
+            releaseLiveStream();
+            loadTranslations();
+            refreshWorkspaceJobs();
+            refreshCloudReview();
+        });
+        window.addEventListener('pagehide', () => {
+            pageIsLeaving = true;
+            releaseLiveStream();
+        });
         document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) syncContinueAfterResume();
+            if (!document.hidden) {
+                pageIsLeaving = false;
+                syncContinueAfterResume();
+                loadTranslations();
+                refreshWorkspaceJobs();
+                refreshCloudReview();
+            }
         });
 
         // Follow the OS theme live, but only while the user hasn't picked one explicitly.
@@ -3821,7 +4353,19 @@
             });
             // Start may have created a glossary since the list was last read.
             sharedGlossaryField.addEventListener('focus', refreshSharedGlossaryNames);
-            document.getElementById('prepareBtn').addEventListener('click', handlePrepare);
+            document.getElementById('prepareBtn').addEventListener('click', () => handlePrepare());
+            document.getElementById('resumePrepare').addEventListener('click', () => handlePrepare('resume'));
+            document.getElementById('restartPrepare').addEventListener('click', () => {
+                if (!prepareCheckpoint?.compatible) {
+                    handlePrepare('new');
+                } else if (confirm(i18n.t('prepare.confirm_restart'))) {
+                    handlePrepare('restart');
+                }
+            });
+            document.getElementById('stopPrepare').addEventListener('click', stopGlossaryPreparation);
+            document.getElementById('copyPreparedGlossary').addEventListener('click', async () => {
+                if (preparedGlossaryToCopy) await writeClipboardText(preparedGlossaryToCopy);
+            });
             document.getElementById('updateSharedGlossaryBtn').addEventListener('click', previewSharedGlossaryUpdate);
             document.getElementById('syncSharedGlossaryBtn').addEventListener('click', syncBookGlossaryWithShared);
             document.getElementById('saveSharedGlossaryChanges').addEventListener('click', saveSharedGlossaryUpdate);
@@ -3841,7 +4385,7 @@
             document.getElementById('keepOriginalGlossary').addEventListener(
                 'click',
                 () => {
-                    clearFrontierReview();
+                    dismissVerification();
                     showCopyToast(i18n.message("home.original_glossary_kept"));
                 },
             );
@@ -4190,7 +4734,7 @@
                 baseUrl,
                 apiFormat,
                 model: tolmachPrefs.getItem('translationApiModel') || 'gpt-6-luna',
-                reasoningEffort: tolmachPrefs.getItem('translationApiReasoningEffort') || 'none',
+                reasoningEffort: tolmachPrefs.getItem('translationApiReasoningEffort') || 'auto',
                 apiKey: browserApiKey('translation', baseUrl, apiFormat),
             };
         }
@@ -4202,7 +4746,7 @@
                 baseUrl,
                 apiFormat,
                 model: tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna',
-                reasoningEffort: tolmachPrefs.getItem('glossaryApiReasoningEffort') || 'none',
+                reasoningEffort: tolmachPrefs.getItem('glossaryApiReasoningEffort') || 'auto',
                 apiKey: browserApiKey('glossary', baseUrl, apiFormat),
             };
         }
@@ -4395,8 +4939,7 @@
 
         // The SSE reader is the fast way to hear that a stage finished, not the
         // only one. The work itself runs in its own thread on the server, so a
-        // reader that dies — laptop asleep, proxy timeout, a second reader
-        // splitting the job's queue — leaves the job to finish alone and this
+        // reader that dies during sleep or a proxy timeout leaves the job to finish alone and this
         // tab with nothing left to tell it: → 3 CONTINUE stayed greyed out over
         // a draft that was ready, until a full page load. The history poll
         // already carries that answer every few seconds.
@@ -4589,13 +5132,12 @@
                 }
             }
             // The job carries the book's identity so that reopening it later
-            // finds this same glossary draft again, in an editor still bound
-            // to it. Pasted text has no fingerprint; that job falls back to
-            // the terms stored with it.
+            // finds this same glossary draft again, and a lost start response
+            // can still be reconciled to the accepted server-side job.
             const fingerprintForJob = selectedFile
                 ? (selectedDocumentFingerprint
                     || await documentFingerprint(selectedFile).catch(() => null))
-                : null;
+                : await documentFingerprint(fileToUpload).catch(() => null);
             if (fingerprintForJob) {
                 selectedDocumentFingerprint = fingerprintForJob;
                 formData.append('documentFingerprint', fingerprintForJob);
@@ -4639,66 +5181,47 @@
             const ownsLiveStream = claimLiveStream();
 
             try {
-                const response = await fetch(`${API_URL}/translate`, {
-                    method: 'POST',
-                    body: formData
-                });
-
-                if (!response.ok) {
-                    const errorData = await response.json().catch(() => ({}));
-                    throw new Error(errorData.error || i18n.t("home.translation_failed"));
-                }
-
-                // Parse stream to get translation ID and results
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = '';
-                let lastData = null;
-
                 // Show indeterminate progress
                 document.getElementById('progressBar').style.width = '50%';
                 i18n.write(document.getElementById('progressInfo'), i18n.message("home.translating_2"));
+                let lastRenderedStage1Chunk = 0;
+                const streamResult = await readTranslationEvents(`${API_URL}/translate`, {
+                    method: 'POST', body: formData,
+                }, data => {
+                    if (data.translation_id) rememberActiveTranslation(data.translation_id);
+                    if (data.translation_id) registerActiveJob(data.translation_id);
 
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
+                    if (typeof data.progress === 'number') {
+                        document.getElementById('progressBar').style.width = data.progress + '%';
+                        i18n.write(document.getElementById('progressInfo'), data.warning
+                            ? i18n.message("home.batch_2", {value1: data.batch_index || data.current_chunk || 0, value2: data.total_chunks || 0, warning: i18n.ui(data.warning)})
+                            : (i18n.ui(data.message) ||
+                                i18n.message("home.batch", {value1: formatStage(data.stage), value2: data.batch_index || data.current_chunk || 0, value3: data.total_chunks || 0, value4: Math.round(data.progress)})));
+                        updateEta(data.progress);
+                    }
+                    if (data.terminology) updateTerminologyStatus(data.terminology);
 
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split('\n');
-                    buffer = lines.pop() || '';
-
-                    for (const line of lines) {
-                        if (line.startsWith('data: ')) {
-                            try {
-                                const data = JSON.parse(line.substring(6).trim());
-                                lastData = data;
-                                if (data.translation_id) rememberActiveTranslation(data.translation_id);
-                                if (data.translation_id) registerActiveJob(data.translation_id);
-
-                                // Each event contains only the newly completed batch.
-                                if (typeof data.progress === 'number') {
-                                    document.getElementById('progressBar').style.width = data.progress + '%';
-                                    i18n.write(document.getElementById('progressInfo'), data.warning
-                                        ? i18n.message("home.batch_2", {value1: data.batch_index || data.current_chunk || 0, value2: data.total_chunks || 0, warning: i18n.ui(data.warning)})
-                                        : (i18n.ui(data.message) ||
-                                            i18n.message("home.batch", {value1: formatStage(data.stage), value2: data.batch_index || data.current_chunk || 0, value3: data.total_chunks || 0, value4: Math.round(data.progress)})));
-                                    updateEta(data.progress);
-                                }
-                                if (data.terminology) updateTerminologyStatus(data.terminology);
-
-                                if (data.machine_translation_chunk) appendPanelPreview('machineTranslation', withWarningMarker(data.machine_translation_chunk, data.warning));
-
-                                // Retain compatibility with servers that only return a final result.
-                                // Do not inject an entire book into the DOM: it makes the browser unresponsive.
-                                if (data.machine_translation && !translationPreviews.machineTranslation) {
-                                    appendPanelPreview('machineTranslation', data.machine_translation);
-                                }
-                            } catch (e) {
-                                // Ignore JSON errors, continue
-                            }
+                    if (data.machine_translation_chunk) {
+                        const chunk = Number(data.current_chunk || data.batch_index || 0);
+                        if (!chunk || chunk > lastRenderedStage1Chunk) {
+                            appendPanelPreview('machineTranslation', withWarningMarker(data.machine_translation_chunk, data.warning));
+                            lastRenderedStage1Chunk = Math.max(lastRenderedStage1Chunk, chunk);
                         }
                     }
-                }
+
+                    if (data.machine_translation && !translationPreviews.machineTranslation) {
+                        appendPanelPreview('machineTranslation', data.machine_translation);
+                    }
+                }, {
+                    translationId: currentTranslationId,
+                    documentFingerprint: fingerprintForJob,
+                    sourceLanguage: formData.get('sourceLanguage'),
+                    targetLanguage: formData.get('targetLanguage'),
+                });
+
+                if (streamResult.detached) return;
+                const lastData = streamResult.lastData;
+                if (streamResult.snapshot) await loadTranslationIntoWorkspace(currentTranslationId, {scroll: false, silent: true});
 
                 if (lastData && lastData.error) throw new Error(lastData.error);
                 if (!currentTranslationId) throw new Error(i18n.t("home.server_did_not_return_a_translation"));
@@ -4711,7 +5234,9 @@
 
                 // Enable immediately so a slow workspace reload cannot leave
                 // CONTINUE stuck disabled; reload then syncs from draft_chunks.
-                markStage1Finished(currentTranslationId);
+                if (!streamResult.snapshot || ['stage1_completed', 'completed'].includes(streamResult.snapshot.status)) {
+                    markStage1Finished(currentTranslationId);
+                }
                 setContinueEnabled(true);
                 await loadTranslationIntoWorkspace(currentTranslationId, { scroll: false, silent: true });
                 if (document.getElementById('refineHeaderBtn').disabled && currentTranslationId) {
@@ -4719,8 +5244,9 @@
                 }
                 loadTranslations();
             } catch (error) {
+                if (pageIsLeaving) return;
                 console.error('Error:', error);
-                alert(i18n.t("home.translation_failed_2", {message: i18n.ui(error.message)}));
+                alert(translationStreamErrorMessage(error));
                 translationStartTime = null;
                 updateEta(0);
                 // The upload may well have survived what killed the stream, in
@@ -4791,59 +5317,42 @@
             try {
                 const selectedModel = document.getElementById('refinementModel').value;
                 const verifierModel = document.getElementById('verifierModel').value;
-                const response = await fetch(`${API_URL}/refine/${currentTranslationId}`, {
+                const streamUrl = `${API_URL}/refine/${currentTranslationId}`;
+                const streamInit = {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ model: selectedModel, verifier_model: verifierModel, mode: refinementMode }),
-                });
-
-                if (!response.ok) {
-                    const errorData = await response.json().catch(() => ({}));
-                    throw new Error(errorData.error || i18n.t("home.refinement_failed"));
-                }
-
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = '';
-                let lastData = null;
+                };
 
                 document.getElementById('progressBar').style.width = '50%';
                 i18n.write(document.getElementById('progressInfo'), refinementMode === 'skip' ? i18n.message("home.finalizing_draft_2") : i18n.message("home.refining_2"));
-
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split('\n');
-                    buffer = lines.pop() || '';
-
-                    for (const line of lines) {
-                        if (line.startsWith('data: ')) {
-                            try {
-                                const data = JSON.parse(line.substring(6).trim());
-                                lastData = data;
-
-                                if (typeof data.progress === 'number') {
-                                    document.getElementById('progressBar').style.width = data.progress + '%';
-                                    i18n.write(document.getElementById('progressInfo'), data.warning
-                                        ? i18n.message("home.batch_2", {value1: data.batch_index || data.current_chunk || 0, value2: data.total_chunks || 0, warning: i18n.ui(data.warning)})
-                                        : (i18n.ui(data.message) ||
-                                            i18n.message("home.batch", {value1: formatStage(data.stage), value2: data.batch_index || data.current_chunk || 0, value3: data.total_chunks || 0, value4: Math.round(data.progress)})));
-                                    updateEta(data.progress);
-                                }
-                                if (data.terminology) updateTerminologyStatus(data.terminology);
-                                if (data.refinement) updateRefinementStatus(data.refinement);
-                                if (data.refined_translation_chunk) appendPanelPreview('literaryRefinement', withWarningMarker(data.refined_translation_chunk, data.warning));
-                                if (data.translated_text && !translationPreviews.literaryRefinement) {
-                                    appendPanelPreview('literaryRefinement', data.translated_text);
-                                }
-                            } catch (e) {
-                                // Ignore JSON errors, continue
-                            }
+                let lastRenderedRefinementChunk = 0;
+                const streamResult = await readTranslationEvents(streamUrl, streamInit, data => {
+                    if (typeof data.progress === 'number') {
+                        document.getElementById('progressBar').style.width = data.progress + '%';
+                        i18n.write(document.getElementById('progressInfo'), data.warning
+                            ? i18n.message("home.batch_2", {value1: data.batch_index || data.current_chunk || 0, value2: data.total_chunks || 0, warning: i18n.ui(data.warning)})
+                            : (i18n.ui(data.message) ||
+                                i18n.message("home.batch", {value1: formatStage(data.stage), value2: data.batch_index || data.current_chunk || 0, value3: data.total_chunks || 0, value4: Math.round(data.progress)})));
+                        updateEta(data.progress);
+                    }
+                    if (data.terminology) updateTerminologyStatus(data.terminology);
+                    if (data.refinement) updateRefinementStatus(data.refinement);
+                    if (data.refined_translation_chunk) {
+                        const chunk = Number(data.current_chunk || data.batch_index || 0);
+                        if (!chunk || chunk > lastRenderedRefinementChunk) {
+                            appendPanelPreview('literaryRefinement', withWarningMarker(data.refined_translation_chunk, data.warning));
+                            lastRenderedRefinementChunk = Math.max(lastRenderedRefinementChunk, chunk);
                         }
                     }
-                }
+                    if (data.translated_text && !translationPreviews.literaryRefinement) {
+                        appendPanelPreview('literaryRefinement', data.translated_text);
+                    }
+                }, {translationId: currentTranslationId});
+
+                if (streamResult.detached) return;
+                const lastData = streamResult.lastData;
+                if (streamResult.snapshot) await loadTranslationIntoWorkspace(currentTranslationId, {scroll: false, silent: true});
 
                 if (lastData && lastData.error) throw new Error(lastData.error);
 
@@ -4858,6 +5367,7 @@
                 await loadTranslationIntoWorkspace(currentTranslationId, { scroll: false, silent: true });
                 loadTranslations();
             } catch (error) {
+                if (pageIsLeaving) return;
                 console.error('Error:', error);
                 // The server's refusals arrive here — a model that cannot
                 // refine, an incomplete draft, a job it still counts as
@@ -5007,6 +5517,7 @@
             revealedLiveTranslation = false;
             setPrepareEnabled(false);
             const prepareStatus = document.getElementById('prepareStatus');
+            showGlossaryRenderingReview([]);
             prepareStatus.classList.remove('has-errors');
             i18n.bind(prepareStatus, prepareStatus.dataset.i18nDataDefault,
                 JSON.parse(prepareStatus.dataset.i18nArgs || '{}'));
@@ -5083,10 +5594,10 @@
         async function attachLiveTranslation(id, { silent = false } = {}) {
             if (!claimLiveStream()) return;
             try {
-                await loadTranslationIntoWorkspace(id, { scroll: !silent, silent });
+                const loaded = await loadTranslationIntoWorkspace(id, { scroll: !silent, silent });
                 await streamStage1Job(`${API_URL}/translations/${id}/stream`, {
                     method: 'GET',
-                }, { claimed: true });
+                }, { claimed: true, savedChunks: Number(loaded?.current_chunk || 0) });
             } finally {
                 releaseLiveStream();
             }
@@ -5094,7 +5605,7 @@
 
         // Shared SSE reader for Start / Resume / Watch — keeps CONTINUE gated
         // until Stage 1 actually completes.
-        async function streamStage1Job(url, fetchInit, { claimed = false } = {}) {
+        async function streamStage1Job(url, fetchInit, { claimed = false, savedChunks = 0 } = {}) {
             const ownsLiveStream = claimed || claimLiveStream();
             if (!ownsLiveStream) return;
 
@@ -5117,76 +5628,51 @@
             updateEta(0);
 
             try {
-                const response = await fetch(url, fetchInit);
-                if (!response.ok) {
-                    const errorData = await response.json().catch(() => ({}));
-                    throw new Error(errorData.error || i18n.t("home.could_not_resume_translation"));
-                }
+                let lastRenderedChunk = savedChunks;
+                const streamResult = await readTranslationEvents(url, fetchInit, data => {
+                    if (data.translation_id) rememberActiveTranslation(data.translation_id);
+                    if (data.translation_id) registerActiveJob(data.translation_id);
 
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = '';
-                let lastData = null;
-
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split('\n');
-                    buffer = lines.pop() || '';
-
-                    for (const line of lines) {
-                        if (!line.startsWith('data: ')) continue;
-                        try {
-                            const data = JSON.parse(line.substring(6).trim());
-                            lastData = data;
-                            if (data.translation_id) rememberActiveTranslation(data.translation_id);
-                            if (data.translation_id) registerActiveJob(data.translation_id);
-
-                            if (typeof data.progress === 'number') {
-                                document.getElementById('progressBar').style.width = data.progress + '%';
-                                i18n.write(document.getElementById('progressInfo'), data.warning
-                                    ? i18n.message("home.batch_2", {value1: data.batch_index || data.current_chunk || 0, value2: data.total_chunks || 0, warning: i18n.ui(data.warning)})
-                                    : (i18n.ui(data.message) ||
-                                        i18n.message("home.batch", {value1: formatStage(data.stage), value2: data.batch_index || data.current_chunk || 0, value3: data.total_chunks || 0, value4: Math.round(data.progress)})));
-                                updateEta(data.progress);
-                            }
-                            if (data.terminology) updateTerminologyStatus(data.terminology);
-                            if (data.api_usage) updateApiUsageInfo(data.api_usage);
-                            if (data.machine_translation_chunk) {
-                                appendPanelPreview('machineTranslation', withWarningMarker(data.machine_translation_chunk, data.warning));
-                            }
-                            if (data.machine_translation && !translationPreviews.machineTranslation) {
-                                appendPanelPreview('machineTranslation', data.machine_translation);
-                            }
-                            if (data.status === 'stage1_completed') {
-                                markStage1Finished(currentTranslationId);
-                                setContinueEnabled(true);
-                            }
-                        } catch (e) {
-                            // Ignore JSON errors, continue
+                    if (typeof data.progress === 'number') {
+                        document.getElementById('progressBar').style.width = data.progress + '%';
+                        i18n.write(document.getElementById('progressInfo'), data.warning
+                            ? i18n.message("home.batch_2", {value1: data.batch_index || data.current_chunk || 0, value2: data.total_chunks || 0, warning: i18n.ui(data.warning)})
+                            : (i18n.ui(data.message) ||
+                                i18n.message("home.batch", {value1: formatStage(data.stage), value2: data.batch_index || data.current_chunk || 0, value3: data.total_chunks || 0, value4: Math.round(data.progress)})));
+                        updateEta(data.progress);
+                    }
+                    if (data.terminology) updateTerminologyStatus(data.terminology);
+                    if (data.api_usage) updateApiUsageInfo(data.api_usage);
+                    if (data.machine_translation_chunk) {
+                        const chunk = Number(data.current_chunk || data.batch_index || 0);
+                        if (chunk > lastRenderedChunk) {
+                            appendPanelPreview('machineTranslation', withWarningMarker(data.machine_translation_chunk, data.warning));
+                            lastRenderedChunk = chunk;
                         }
                     }
-                }
+                    if (data.machine_translation && !translationPreviews.machineTranslation) {
+                        appendPanelPreview('machineTranslation', data.machine_translation);
+                    }
+                    if (data.status === 'stage1_completed') {
+                        markStage1Finished(currentTranslationId);
+                        setContinueEnabled(true);
+                    }
+                }, {translationId: currentTranslationId});
+
+                if (streamResult.detached) return;
+                const lastData = streamResult.lastData;
+                if (streamResult.snapshot) await loadTranslationIntoWorkspace(currentTranslationId, {scroll: false, silent: true});
 
                 if (lastData && lastData.error) throw new Error(lastData.error);
                 if (!currentTranslationId) throw new Error(i18n.t("home.server_did_not_return_a_translation"));
 
-                document.getElementById('progressBar').style.width = '100%';
-                i18n.write(document.getElementById('progressInfo'), i18n.message("home.draft_ready_press_continue_to_refine"));
-                i18n.write(document.getElementById('deckStatus'), i18n.message("home.draft_translation_ready"));
-                updateEta(100);
-                markStage1Finished(currentTranslationId);
-                setContinueEnabled(true);
+                if (lastData?.status === 'stage1_completed') markStage1Finished(currentTranslationId);
                 await loadTranslationIntoWorkspace(currentTranslationId, { scroll: false, silent: true });
-                if (document.getElementById('refineHeaderBtn').disabled && currentTranslationId) {
-                    setContinueEnabled(true);
-                }
                 loadTranslations();
             } catch (error) {
+                if (pageIsLeaving) return;
                 console.error('Error:', error);
-                alert(i18n.t("home.translation_failed_2", {message: i18n.ui(error.message)}));
+                alert(translationStreamErrorMessage(error));
                 translationStartTime = null;
                 updateEta(0);
                 loadTranslations();
@@ -5342,6 +5828,7 @@
                 }
 
                 if (scroll) document.querySelector('.main-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                return t;
             } catch (error) {
                 console.error('Error loading translation:', error);
                 if (!silent) alert(i18n.t("home.could_not_open_this_translation", {message: i18n.ui(error.message)}));

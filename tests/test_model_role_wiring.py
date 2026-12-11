@@ -102,10 +102,10 @@ def test_constructing_a_model_helper_does_not_overwrite_the_active_run(monkeypat
 def test_translation_default_matches_settings_when_no_preference_is_saved():
     """The two pages must not default Translation to different models."""
     project_root = Path(__file__).resolve().parents[1]
-    settings_page = (project_root / 'src' / 'static' / 'settings.html').read_text(encoding='utf-8')
+    settings_page = (project_root / 'src' / 'static' / 'settings.js').read_text(encoding='utf-8')
     main_page = (project_root / 'src' / 'static' / 'index.html').read_text(encoding='utf-8')
 
-    assert "const PREFERRED_MODEL = 'translategemma:12b';" in settings_page
+    assert "const preferred = 'translategemma:12b';" in settings_page
     assert "const PREFERRED_MODEL = 'translategemma:12b';" in main_page
     assert 'const API_URL = window.location.origin;' in main_page
     assert "window.addEventListener('pageshow', syncContinueAfterResume);" in main_page
@@ -169,10 +169,12 @@ def test_a_finished_stage1_is_never_re_attached_as_a_live_job():
         '            if (!claimLiveStream()) return;'
     ) in main_page
     assert 'if (!claimLiveStream()) return;' in main_page
-    assert '}, { claimed: true });' in main_page
+    assert '}, { claimed: true, savedChunks: Number(loaded?.current_chunk || 0) });' in main_page
     assert (
-        'async function streamStage1Job(url, fetchInit, { claimed = false } = {})'
+        'async function streamStage1Job(url, fetchInit, { claimed = false, savedChunks = 0 } = {})'
     ) in main_page
+    assert 'if (data.machine_translation_chunk) {' in main_page
+    assert 'if (chunk > lastRenderedChunk) {' in main_page
 
     # The two conditions that stop the recursion at its source.
     assert '&& !liveStreamAttached' in main_page
@@ -297,8 +299,6 @@ def test_each_pipeline_role_uses_its_own_requested_model(tmp_path, monkeypatch):
         **upload('rendering-model'), 'entityModel': 'entity-model',
     }, content_type='multipart/form-data')
     assert prepare_response.status_code == 200
-    assert RecordingTranslator.entity_resolver_models == ['entity-model']
-    assert 'rendering-model' in RecordingTranslator.selected_models
     final_event = None
     for line in prepare_response.get_data(as_text=True).splitlines():
         if line.startswith('data: '):
@@ -307,6 +307,8 @@ def test_each_pipeline_role_uses_its_own_requested_model(tmp_path, monkeypatch):
                 final_event = event
                 break
     assert final_event is not None, 'Prepare SSE stream did not emit a completed event'
+    assert RecordingTranslator.entity_resolver_models == ['entity-model']
+    assert 'rendering-model' in RecordingTranslator.selected_models
     assert final_event['entity_resolution'] == {
         'clustered_candidates': 0,
         'extracted_candidates': 0,
@@ -414,8 +416,10 @@ def test_the_settings_page_offers_one_choice_for_glossary_preparation():
     assert '<option value="custom_api"' in glossary_backend and '>Custom API</option>' in glossary_backend
     assert 'Same settings as Translation' not in settings_page
     assert 'getTranslationApiSettingsForStart()' not in settings_page
-    assert 'glossaryApiIndependentMigrationV1' in settings_page
-    assert "tolmachSession.setItem('glossaryApiKey', oldKey)" in settings_page
+    storage = (Path(__file__).resolve().parents[1] / 'src' / 'static' / 'portable.js').read_text(encoding='utf-8')
+    assert "prefs.glossaryBackend = 'custom_api';" in storage
+    assert "glossary: sessionStorage.getItem('glossaryApiKey') ||" in storage
+    assert "['translation', 'openai_compatible'].includes(old) && sessionStorage.getItem('translationApiKey')" in storage
     assert 'id="entityModel"' not in settings_page
     # The main page must not send a stale saved preference for the role it no
     # longer offers, or the two passes would silently split again.
