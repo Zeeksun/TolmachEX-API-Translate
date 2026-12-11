@@ -139,7 +139,8 @@ class DesktopServer:
 
     def busy(self):
         with self.lock, self.backend.RUN_PAUSE_LOCK:
-            return bool(self.active_requests or self.backend.RUN_PAUSE_EVENTS)
+            return bool(self.active_requests or self.backend.RUN_PAUSE_EVENTS or
+                        any(t.name == 'tolmachex-character-preparation' for t in threading.enumerate()))
 
     def begin_shutdown(self):
         with self.lock, self.backend.RUN_PAUSE_LOCK:
@@ -180,7 +181,7 @@ class DesktopServer:
                 elif action == 'cancel':
                     self.updates.cancel()
                 elif action == 'install' and payload.get('confirmed') is True:
-                    if self.busy() or self.components.installing:
+                    if self.busy() or self.components.installing or self.character_update_blocked():
                         raise UpdateError('busy')
                     self.updates.handoff()
                     self.begin_shutdown()
@@ -191,6 +192,20 @@ class DesktopServer:
             return jsonify({'error': str(exc)}), 409
         return jsonify(self.updates.status())
 
+    def character_update_blocked(self):
+        path = getattr(self.backend, 'DB_PATH', None)
+        if path is None:
+            return False
+        try:
+            with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro', uri=True)) as db:
+                exists = db.execute("SELECT 1 FROM sqlite_master WHERE name='character_runs'").fetchone()
+                if exists and db.execute('SELECT 1 FROM character_runs WHERE locked=1 LIMIT 1').fetchone():
+                    return True
+                from character_prepare_api import update_blocked
+                return update_blocked(path, db)
+        except sqlite3.Error:
+            raise UpdateError('busy') from None
+
     def confirm_update_boot(self):
         for path, query in (
             (self.backend.DB_PATH, 'SELECT id, status FROM translations LIMIT 1'),
@@ -198,6 +213,16 @@ class DesktopServer:
         ):
             with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True)) as db:
                 db.execute(query).fetchone()
+                if path == self.backend.DB_PATH and db.execute("SELECT 1 FROM sqlite_master WHERE name='character_schema'").fetchone():
+                    from character_store import VERSION
+                    if db.execute('SELECT version FROM character_schema').fetchone() != (VERSION,):
+                        raise UpdateError('unavailable')
+                    db.execute('SELECT snapshot FROM character_runs LIMIT 1').fetchone()
+                    db.execute('SELECT snapshot FROM character_rechecks LIMIT 1').fetchone()
+                    db.execute('SELECT token FROM character_suggestions LIMIT 1').fetchone()
+                    db.execute('SELECT rules,source_hash FROM character_preparations LIMIT 1').fetchone()
+                    db.execute('SELECT signature,state FROM character_packets LIMIT 1').fetchone()
+                    db.execute('SELECT state,body FROM character_proposals LIMIT 1').fetchone()
         write_json(self.updates.folder / 'boot-ok', {})
 
     def prefs(self):

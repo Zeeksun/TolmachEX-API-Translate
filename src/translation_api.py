@@ -368,6 +368,7 @@ def call_model_api(
     validate=None,
     diagnostic=None,
     check_active=None,
+    single_attempt=False,
 ) -> Tuple[Any, Dict[str, int]]:
     """Use one attempt budget for transport, compatibility and output recovery."""
     responses = config['protocol'] == 'responses'
@@ -394,7 +395,7 @@ def call_model_api(
 
     # One initial request, three transport retries, one token-field fallback,
     # two format fallbacks and one corrective retry for structured jobs.
-    max_attempts = 8 if schema is not None else 5
+    max_attempts = 1 if single_attempt else (8 if schema is not None else 5)
     for attempt in range(1, max_attempts + 1):
         if check_active is not None:
             check_active()

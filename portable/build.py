@@ -120,6 +120,16 @@ def prepared_runtime():
     return runtime
 
 
+def runtime_exclusions(folder, names):
+    path = Path(folder)
+    if 'site-packages' not in path.parts:
+        return []
+    # The installer records absolute local wheel paths in direct_url.json.
+    return [name for name in names if name in ('tests', '__pycache__')
+            or name == 'direct_url.json' and path.name.endswith('.dist-info')
+            or path.name in ('_pyinstaller', '__pyinstaller') and name.startswith('test_')]
+
+
 def copy_sources(app):
     def exclude(folder, names):
         types = {'.py', '.md', '.html', '.css', '.js', '.svg', '.png', '.ico'}
@@ -159,8 +169,9 @@ def compile_native(stage, compiler):
              '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll',
              '/win32icon:' + str(REPO / 'src' / 'static' / 'assets' / 'tolmachex.ico')]
     shared = [str(PORTABLE / name) for name in ('Launcher.cs', 'UpdatePaths.cs')]
-    components = APP_VERSION.split('.')
-    file_version = '.'.join([*components, *(['0'] * (4 - len(components)))])
+    numeric, _, beta = APP_VERSION.partition('-beta.')
+    components = numeric.split('.')
+    file_version = '.'.join([*components, *(['0'] * (3 - len(components))), beta or '0'])
     metadata = (
         'using System.Reflection;\n'
         f'[assembly: AssemblyVersion("{file_version}")]\n'
@@ -196,7 +207,7 @@ def build(*, make_zip=False):
         stage = bundle / 'TolmachEX'
         runtime = stage / 'runtime'
         print('Сборка приложения из текущих исходников.', flush=True)
-        shutil.copytree(dependency_runtime, runtime)
+        shutil.copytree(dependency_runtime, runtime, ignore=runtime_exclusions)
         (runtime / 'pythonw.exe').rename(runtime / 'TolmachEX.Desktop.exe')
         shutil.copy2(PORTABLE / 'TolmachEX.Desktop.exe.config', runtime)
         copy_sources(runtime / 'app')
@@ -204,6 +215,8 @@ def build(*, make_zip=False):
         compile_native(stage, compiler)
         shutil.copy2(launcher, stage / 'Import Legacy Data.exe')
         shutil.copy2(PORTABLE / 'PORTABLE.md', stage / 'PORTABLE.md')
+        if '-beta.' in APP_VERSION:
+            shutil.copy2(PORTABLE / 'BETA_RU.md', stage / 'BETA_RU.md')
         shutil.copy2(REPO / 'LICENSE', stage / 'LICENSE')
         shutil.copy2(REPO / 'DISCLAIMER.md', stage / 'DISCLAIMER.md')
         (stage / 'THIRD-PARTY-NOTICES.txt').write_text(

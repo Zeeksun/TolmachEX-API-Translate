@@ -71,7 +71,7 @@ def version_tuple(text):
 
 def select_release(releases, current=APP_VERSION):
     best = None
-    newest = version_tuple(current)
+    newest = version_tuple(current.split('-beta.', 1)[0])
     for item in releases:
         if (not isinstance(item, dict) or item.get('draft') is not False
                 or item.get('prerelease') is not False or not item.get('published_at')):
@@ -256,6 +256,9 @@ class Updates:
 
     @classmethod
     def for_installation(cls, root, entrypoint, **kwargs):
+        # A private preview is updated by extracting a separate archive.
+        if '-beta.' in APP_VERSION:
+            return None
         runtime = root / 'runtime'
         if (os.name == 'nt' and entrypoint == runtime / 'app' / 'desktop.py'
                 and (runtime / 'TolmachEX.Update.exe').is_file() and (root / 'TolmachEX.exe').is_file()):

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Утверждение корпуса TolmachEX</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1180px;padding:24px;color:#21332d;background:#f7f8f5;font:16px/1.5 system-ui,sans-serif}
+header,section,aside{background:white;border:1px solid #d5ded8;border-radius:8px;padding:18px;margin:12px 0}
+h1,h2,h3{line-height:1.2;margin:.4em 0}main{display:grid;grid-template-columns:minmax(210px,29%) 1fr;gap:14px}
+label{display:block;margin:8px 0}input,textarea,select,button{font:inherit;padding:5px 8px;max-width:100%}textarea,select,input[type=text]{width:100%}
+textarea{min-height:62px}button{cursor:pointer;background:#fff;border:1px solid #839a8f;border-radius:4px;margin:4px 3px}
+.primary{background:#215843;color:white;padding:8px 16px}.actions{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+#list{height:55vh}#source{white-space:pre-wrap}mark{background:#ffe5a0}.notice{color:#844d0a}small{color:#4b6158}
+@media(max-width:700px){main{grid-template-columns:1fr}#list{height:120px}}
+dialog{width:min(950px,95vw);max-height:88vh;overflow:auto;border:1px solid #839a8f;border-radius:8px}dialog::backdrop{background:#23362ba8}#overview article{border-top:1px solid #ced8d0;padding:8px 0}#overview p,#translation{white-space:pre-wrap}#overview dt{font-weight:bold}#overview dd{margin-left:1em;white-space:pre-wrap}
+</style>
+<h1>Утверждение разметки</h1>
+<p>Прочитайте сцену и проверьте каждую запись. Сначала удобно утвердить имена в Общем глоссарии, затем карточки и точки оценки. Эталонные ответы видят только редакторы. Разметка изменяется в вашей копии формы.</p>
+<header><div class="actions"><label>Кто проверяет <input id="who" type="text" autocomplete="off"></label>
+<button id="save">Скачать решения JSON</button><label>Открыть сохранённые решения <input type="file" id="load" accept=".json"></label></div>
+<strong id="count"></strong> · <span id="feedback" role="status"></span>
+<p><small>Можно работать частями. Скачивайте JSON перед закрытием страницы. После утверждения всех записей передайте сохранённый JSON в этот чат.</small></p></header>
+<main><aside><label>Мини-книга <select id="book"></select></label><button id="reviewBook" type="button" disabled>Просмотреть и утвердить мини-книгу</button><label>Раздел <select id="type"><option value="">Все</option><option value="term">Общий глоссарий</option><option value="card">Карточки</option><option value="gold">Точки оценки</option></select></label>
+<label><input id="pending" type="checkbox"> Только неутверждённые</label><select size="18" id="list" aria-label="Записи"></select></aside>
+<div><section><small id="meta"></small><h2 id="title"></h2><p id="note"></p><p id="identities"></p>
+<details open><summary>Исходная сцена</summary><p id="source" lang="en"></p></details>
+<details id="ru"><summary>Вспомогательный русский перевод текущей сцены</summary><p id="translation" lang="ru"></p></details>
+<details><summary>Все четыре сцены книги</summary><div id="neighbors"></div></details>
+<details id="proofs"><summary>Цитаты к карточке</summary><ul id="samples"></ul></details></section>
+<section><div id="fields"></div><div id="amb"></div><label>Примечание к решению <textarea id="comment"></textarea></label>
+<button id="approve" class="primary">Утвердить запись</button><button id="defer">Оставить на проверке</button><button id="next">Следующая</button>
+</section></div></main>
+<dialog id="bookDialog"><h2 id="overviewTitle"></h2><p>Сверьте четыре оригинала и вспомогательные переводы, затем записи ниже. Ориентируйтесь на оригинал. Для исправления отдельной записи вернитесь к форме. Отложенные вами записи сохранят этот статус.</p><div id="overview"></div>
+<label><input type="checkbox" id="bookRead"> Я просмотрел(а) сцены и перечисленные записи этой мини-книги</label><button id="confirmBook" class="primary" disabled>Утвердить просмотренные записи книги</button><button id="closeBook">Вернуться к записям</button><p id="bookStatus" role="status"></p></dialog>
+<script>
+'use strict';
+const data=/*REVIEW_DATA*/null;
+const el=id=>document.getElementById(id);
+const labels={name:'Имя в оригинале',aliases:'Обозначения, по одному в строке',agreement:'Правило согласования в переводе',source:'Форма оригинала',target:'Канонический перевод',mode:'Режим глоссария',start:'Начало фрагмента (символы Unicode с нуля)',end:'Конец фрагмента, не включая эту позицию',source_span:'Точный фрагмент оригинала',referents:'Референты, по одному ID в строке',kind:'Категория: G — согласование, I — обозначение, U — неопределённость',expected_agreement:'Ожидаемое согласование: F, M, N, PL, U или not_scored',rubric_ru:'Критерий редакторской оценки',primary_scene:'Сцена прямого свидетельства',primary_offset:'Позиция свидетельства в сцене',primary_quote:'Точное прямое свидетельство'};
+const kinds={term:'Общий глоссарий',card:'Карточка',gold:'Точка оценки'};
+const blank=()=>({version:1,archive:data.archive,answers:{}});
+let state=blank(), active=null, view=[];
+const storeKey='tolmachex-corpus-review-v1-'+data.archive;
+function tell(s){el('feedback').textContent=s;}
+function persist(){try{localStorage.setItem(storeKey,JSON.stringify(state));}catch(e){tell('Скачайте JSON, чтобы сохранить решения.');}}
+try{const saved=JSON.parse(localStorage.getItem(storeKey)||'null');if(saved?.archive===data.archive)state=saved;}catch(e){}
+el('who').value=state.lastReviewer||'';
+function evidence(s,q){const t=data.scenes[s].text;return s+' — '+q+'  ['+Array.from(t).length+' симв. в сцене]';}
+function source(row,p){
+  const scene=data.scenes[row.kind==='card'?p.primary_scene:row.scene]||data.scenes[data.books[row.book].scenes[0]];
+  const text=scene.text,parts=Array.from(text);
+  const quote=row.kind==='gold'?p.source_span:p.primary_quote;
+  const start=row.kind==='gold'?p.start:p.primary_offset,end=row.kind==='gold'?p.end:start+Array.from(quote||'').length;
+  el('ru').hidden=!data.translations?.[scene.scene_id];el('translation').textContent=data.translations?.[scene.scene_id]||'';
+  el('source').replaceChildren();
+  if(start>=0&&quote&&parts.slice(start,end).join('')===quote){
+    const mark=document.createElement('mark');mark.textContent=quote;el('source').append(parts.slice(0,start).join(''),mark,parts.slice(end).join(''));
+  }else el('source').textContent=text;
+  el('neighbors').replaceChildren(...data.books[row.book].scenes.map(id=>{const p=document.createElement('p');p.textContent=id+' · '+data.scenes[id].text;return p;}));
+}
+function currentAnswer(){return state.answers[active.id]??{proposal:structuredClone(active.proposal),anchors:{},approved:false,comment:''};}
+function edit(){
+  if(!active)return;
+  const answer=currentAnswer();const changed={};
+  for(const [key,base] of Object.entries(active.proposal)){
+    const value=el('field-'+key).value.trim();
+    changed[key]=Array.isArray(base)?value.split('\n').map(s=>s.trim()).filter(Boolean):typeof base==='number'?(value===''?null:Number(value)):value;
+  }
+  answer.proposal=changed;answer.comment=el('comment').value;answer.approved=false;
+  for(const a of active.ambiguous||[])answer.anchors[a.id]=el('anchor-'+a.id).value;
+  state.answers[active.id]=answer;persist();counts();source(active,changed);
+}
+function counts(){
+  const n=Object.values(state.answers).filter(a=>a.approved===true).length;
+  el('count').textContent='Утверждено '+n+' из '+data.rows.length;
+}
+function draw(id){
+  active=data.rows.find(r=>r.id===id);
+  if(!active){el('title').textContent='В этой выборке записей нет';document.querySelector('main>div').hidden=true;return;}
+  document.querySelector('main>div').hidden=false;
+  const a=currentAnswer();el('meta').textContent=[active.book,active.scene,kinds[active.kind],active.id].filter(Boolean).join(' · ');
+  el('title').textContent=active.title;el('note').textContent=[active.notes,active.contextual?.length?'Контекстные обозначения (только для проверки): '+active.contextual.join(', '):''].filter(Boolean).join(' ');
+  el('identities').textContent=active.kind==='gold'?data.rows.filter(r=>r.kind==='card'&&r.book===active.book)
+    .map(r=>r.id+' — '+(state.answers[r.id]?.proposal.name||r.proposal.name)).concat('external_unknown — лицо вне карточек').join(' · '):'';
+  source(active,a.proposal);el('fields').replaceChildren();
+  for(const [k,val] of Object.entries(a.proposal)){
+    const label=document.createElement('label');label.textContent=labels[k]||k;
+    const choices=k==='agreement'&&data.revision===2?data.rules:null;
+    const input=choices?document.createElement('select'):document.createElement(Array.isArray(val)||['rubric_ru','agreement','primary_quote'].includes(k)?'textarea':'input');
+    if(input.tagName==='INPUT')input.type=typeof active.proposal[k]==='number'?'number':'text';
+    if(choices)for(const choice of choices)input.add(new Option(choice,choice));
+    input.id='field-'+k;input.value=Array.isArray(val)?val.join('\n'):val;input.oninput=edit;
+    label.append(input);el('fields').append(label);
+  }
+  el('proofs').hidden=active.kind!=='card';
+  el('samples').replaceChildren(...(active.candidates||[]).map(e=>{const li=document.createElement('li');li.textContent=evidence(e.scene_id,e.quote);return li;}));
+  el('amb').replaceChildren();
+  for(const item of active.ambiguous||[]){
+    const label=document.createElement('label');label.className='notice';label.textContent='Неоднозначная цитата '+item.scene+': «'+item.quote+'». Выберите вхождение или исключите цитату.';
+    const select=document.createElement('select');select.id='anchor-'+item.id;
+    select.add(new Option('Решение не принято',''));select.add(new Option('Исключить из подтверждающих примеров','omit'));
+    const t=Array.from(data.scenes[item.scene].text);
+    for(const n of item.offsets)select.add(new Option(n+' · …'+t.slice(Math.max(0,n-40),n+item.quote.length+40).join('')+'…',String(n)));
+    select.value=a.anchors[item.id]||'';select.onchange=edit;label.append(select);el('amb').append(label);
+  }
+  el('comment').value=a.comment||'';el('comment').oninput=edit;
+  tell(a.approved?'Утвердил(а): '+a.reviewer:'Ожидает проверки');
+}
+function list(preferred){
+  el('reviewBook').disabled=!el('book').value;
+  view=data.rows.filter(r=>(!el('book').value||r.book===el('book').value)&&(!el('type').value||r.kind===el('type').value)&&(!el('pending').checked||!state.answers[r.id]?.approved));
+  el('list').replaceChildren(...view.map(r=>new Option((state.answers[r.id]?.approved?'✓ ':'')+r.id+' · '+r.title,r.id)));
+  el('list').value=view.some(r=>r.id===preferred)?preferred:(view[0]?.id||'');draw(el('list').value);counts();
+}
+el('book').add(new Option('Все книги',''));for(const bid of Object.keys(data.books))el('book').add(new Option(bid,bid));
+for(const id of ['book','pending','type'])el(id).onchange=()=>list(active?.id);
+el('list').onchange=()=>draw(el('list').value);
+el('who').oninput=()=>{state.lastReviewer=el('who').value.trim();persist();};
+el('next').onclick=()=>list(view[view.findIndex(r=>r.id===active.id)+1]?.id||active.id);
+el('defer').onclick=()=>{edit();state.answers[active.id].deferred=true;persist();list(active.id);};
+function problem(row,a){
+  if((row.ambiguous||[]).some(e=>!a.anchors[e.id]))return 'Укажите решение для повторяющейся цитаты.';
+  if(Object.values(a.proposal).some(v=>typeof v==='string'&&!v.trim()))return 'Заполните обязательные поля.';
+  const p=a.proposal, scene=data.scenes[row.kind==='card'?p.primary_scene:row.scene];
+  if(data.revision===2 && ['card','term'].includes(row.kind)){
+    const valid=s=>typeof s==='string'&&s.length<=100&&/^\p{L}+(?:[ '’-]\p{L}+){0,4}$/u.test(s);
+    if(row.kind==='term'&&![p.source,p.target].every(valid))return 'Проверьте форму имён или терминов.';
+    if(row.kind==='card'&&(!data.rules.includes(p.agreement)||![p.name,...p.aliases].every(valid)))return 'Проверьте обозначения и правило согласования.';
+  }
+  if(row.kind==='term'&&!['exact','inflectable','preferred'].includes(p.mode))return 'Проверьте режим Общего глоссария.';
+  if(row.kind==='card'){
+    const chars=Array.from(scene?.text||''), quote=Array.from(p.primary_quote);
+    if(scene?.book_id!==row.book||!Number.isInteger(p.primary_offset)||p.primary_offset<0||
+       chars.slice(p.primary_offset,p.primary_offset+quote.length).join('')!==p.primary_quote){
+      return 'Сцена, позиция и цитата свидетельства должны совпасть с оригиналом.';}
+    if(Array.from(p.name).length>180||Array.from(p.agreement).length>300||quote.length>1000||
+       p.aliases.length>100||p.aliases.some(s=>Array.from(s).length>180))return 'Сократите слишком длинное поле карточки.';
+  }
+  if(row.kind==='gold'){
+    const chars=Array.from(scene.text), ids=new Set(data.rows.filter(r=>r.book===row.book&&r.kind==='card').map(r=>r.id));
+    if(!Number.isInteger(p.start)||!Number.isInteger(p.end)||p.start<0||p.end<=p.start||p.end>chars.length||
+       chars.slice(p.start,p.end).join('')!==p.source_span)return 'Проверьте точную цитату и её начальную и конечную позиции.';
+    if(!['G','I','U'].includes(p.kind)||!['F','M','N','PL','U','not_scored'].includes(p.expected_agreement)||
+       !p.referents.length||p.referents.some(s=>s!=='external_unknown'&&!ids.has(s)))return 'Проверьте категорию, согласование и ID персонажей этой книги.';
+  }
+  return '';
+}
+el('approve').onclick=()=>{
+  if(!active)return;const who=el('who').value.trim();if(!who){el('who').focus();tell('Введите имя проверяющего.');return;}
+  edit();const a=state.answers[active.id], error=problem(active,a);if(error){tell(error);return;}
+  Object.assign(a,{approved:true,reviewer:who,deferred:false});persist();const next=view[view.findIndex(r=>r.id===active.id)+1];list(next?.id||active.id);
+};
+function element(tag,text){const node=document.createElement(tag);node.textContent=text;return node;}
+const dialog=el('bookDialog');
+el('closeBook').onclick=()=>dialog.close();
+el('reviewBook').onclick=()=>{
+  const bid=el('book').value;if(!bid)return;
+  const panel=el('overview');panel.replaceChildren();el('overviewTitle').textContent='Мини-книга '+bid;
+  for(const sid of data.books[bid].scenes){
+    const block=element('article','');block.append(element('h3',sid),element('p',data.scenes[sid].text));
+    if(data.translations?.[sid])block.append(element('p',data.translations[sid]));panel.append(block);
+  }
+  for(const row of data.rows.filter(r=>r.book===bid)){
+    const answer=state.answers[row.id],p=answer?.proposal||row.proposal, block=element('article','');
+    block.append(element('h3',kinds[row.kind]+' · '+row.id+(answer?.approved?' · уже утверждено':answer?.deferred?' · отложено':'')));
+    const fields=element('dl','');
+    for(const [k,val] of Object.entries(p))fields.append(element('dt',labels[k]||k),element('dd',Array.isArray(val)?val.join(', '):String(val)));
+    block.append(fields);
+    for(const extra of [row.notes,row.contextual?.length?'Контекстные обозначения: '+row.contextual.join(', '):'',...(row.candidates||[]).map(e=>evidence(e.scene_id,e.quote)),answer?.comment])if(extra)block.append(element('p',extra));
+    panel.append(block);
+  }
+  el('bookRead').checked=false;el('confirmBook').disabled=true;el('bookStatus').textContent='';dialog.showModal();dialog.scrollTop=0;
+};
+el('bookRead').onchange=()=>{el('confirmBook').disabled=!el('bookRead').checked;};
+el('confirmBook').onclick=()=>{
+  const who=el('who').value.trim(),bid=el('book').value;
+  if(!dialog.open||!el('bookRead').checked||!bid)return;
+  if(!who){el('bookStatus').textContent='Вернитесь к форме и введите имя проверяющего.';return;}
+  const changes={};
+  for(const row of data.rows.filter(r=>r.book===bid)){
+    const a=state.answers[row.id]||{proposal:structuredClone(row.proposal),anchors:{},comment:''};
+    if(a.approved||a.deferred)continue;
+    const error=problem(row,a);if(error){el('bookStatus').textContent=row.id+' · '+error;return;}
+    changes[row.id]={...a,approved:true,reviewer:who};
+  }
+  Object.assign(state.answers,changes);persist();dialog.close();list(active?.id);tell('Мини-книга '+bid+' · утверждено записей: '+Object.keys(changes).length);
+};
+el('save').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=data.revision===2?'TolmachEX-human-review-v2.json':'TolmachEX-human-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};
+el('load').onchange=async()=>{try{const restored=JSON.parse(await el('load').files[0].text());
+if(restored.version!==1||restored.archive!==data.archive||!restored.answers)throw Error('Файл другой версии или корпуса.');
+if(Object.keys(state.answers).length&&!confirm('Заменить текущие решения загружаемой копией?'))return;
+state=restored;el('who').value=state.lastReviewer||'';persist();list(active?.id);}catch(e){tell(e.message);}};
+list();
+</script></html>

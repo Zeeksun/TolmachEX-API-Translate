@@ -51,6 +51,22 @@ def test_stable_release_selection_uses_numeric_versions_and_exact_assets():
     assert updates.version_tuple('v1.1') < updates.version_tuple('v1.1.1')
 
 
+def test_private_beta_isolated_from_stable_updates(tmp_path, monkeypatch):
+    from app_version import read_version
+    version = tmp_path / 'version.js'
+    version.write_text("const TOLMACHEX_VERSION = '1.3.0-beta.1';", encoding='ascii')
+    beta = read_version(version)
+    assert beta == '1.3.0-beta.1'
+    assert updates.archive_name(beta) == 'TolmachEX-v1.3.0-beta.1-Windows-x64-Portable'
+    assert updates.select_release([release('v'+beta)], '1.2.1') is None
+    monkeypatch.setattr(updates, 'APP_VERSION', beta)
+    runtime = tmp_path / 'runtime'
+    runtime.mkdir()
+    (runtime/'TolmachEX.Update.exe').touch()
+    (tmp_path/'TolmachEX.exe').touch()
+    assert updates.Updates.for_installation(tmp_path, runtime/'app'/'desktop.py') is None
+
+
 def test_release_api_is_public_and_paginates_without_following_external_urls():
     calls = []
 
@@ -197,6 +213,15 @@ def test_active_jobs_block_the_install_and_recheck_after_finishing(tmp_path, mon
         service.components.installing = 'example'
         assert client.post(endpoint, json={'confirmed': True}, **base).json == {'error': 'busy'}
         service.components.installing = None
+        # A waiting character-assisted draft still owns its records after the
+        # worker exits. Installing can be retried after refinement or Skip.
+        backend.DB_PATH = tmp_path / 'translations.db'
+        with sqlite3.connect(backend.DB_PATH) as db:
+            db.execute('CREATE TABLE character_runs(locked INTEGER)')
+            db.execute('INSERT INTO character_runs VALUES (1)')
+        assert client.post(endpoint, json={'confirmed': True}, **base).json == {'error':'busy'}
+        with sqlite3.connect(backend.DB_PATH) as db:
+            db.execute('UPDATE character_runs SET locked=0')
         assert client.post(endpoint, json={'confirmed': True}, **base).status_code == 200
         assert handoff and service.update_restart.is_set()
         assert client.post('/api/portable/preferences', json={'theme': 'dark'}, **base).status_code == 503
@@ -232,6 +257,22 @@ def test_trial_boot_requires_readable_application_databases(tmp_path, monkeypatc
         assert not (manager.folder / 'boot-ok').exists()
         with closing(sqlite3.connect(backend.CACHE_DB_PATH)) as db:
             db.execute('CREATE TABLE translation_cache (id INTEGER)')
+        with sqlite3.connect(backend.DB_PATH) as db:
+            db.execute('CREATE TABLE character_schema(version INTEGER)')
+            db.execute('INSERT INTO character_schema VALUES (3)')
+        assert client.post(boot, json={}, **base).status_code == 409
+        assert not (manager.folder / 'boot-ok').exists()
+        from character_store import VERSION
+        with sqlite3.connect(backend.DB_PATH) as db:
+            db.execute('UPDATE character_schema SET version=?',(VERSION,))
+            db.execute('CREATE TABLE character_runs(snapshot TEXT)')
+            db.execute('CREATE TABLE character_rechecks(snapshot TEXT)')
+            db.execute('CREATE TABLE character_suggestions(token TEXT)')
+        assert client.post(boot, json={}, **base).status_code == 500
+        assert not (manager.folder / 'boot-ok').exists()
+        from character_prepare import add_schema as add_preparation_schema
+        with sqlite3.connect(backend.DB_PATH) as db:
+            add_preparation_schema(db)
         assert client.post(boot, json={}, **base).status_code == 200
         assert (manager.folder / 'boot-ok').is_file()
         (manager.folder / 'committed').touch()

@@ -4,6 +4,7 @@ import csv
 from dataclasses import asdict
 from io import StringIO
 
+import character_store
 import shared_glossary
 from languages import LANG_NAMES
 from terminology import GlossaryTerm, TerminologyManager
@@ -152,7 +153,9 @@ def change_glossary(conn, action, scope, body):
         if body.get('merge') is True:
             shared_glossary.store(conn, scope, terms)
         else:
-            shared_glossary.clear_terms(conn, scope)
+            keep = {t.source.casefold() for t in terms}
+            conn.executemany('DELETE FROM shared_glossary_terms WHERE name=? AND source_lang=? AND target_lang=? AND source_key=?',
+                [(*scope,t.source.casefold()) for t in shared_glossary.load(conn,scope) if t.source.casefold() not in keep])
             if not shared_glossary.store(conn, scope, terms):
                 shared_glossary.touch(conn, scope)
     else:
@@ -165,10 +168,13 @@ def change_glossary(conn, action, scope, body):
                    WHERE name = ? AND source_lang = ? AND target_lang = ?''',
                 (destination[0], *scope),
             )
-            shared_glossary.delete(conn, scope)
+            conn.execute('UPDATE shared_glossaries SET name=? WHERE name=? AND source_lang=? AND target_lang=?',
+                         (destination[0], *scope))
             shared_glossary.touch(conn, destination)
         elif not shared_glossary.store(conn, destination, shared_glossary.load(conn, scope)):
             shared_glossary.touch(conn, destination)
+        if action == 'copy':
+            character_store.copy_collection(conn, scope, destination, body.get('copyCharacters') is True)
         scope = destination
     return glossary_details(conn, scope)
 

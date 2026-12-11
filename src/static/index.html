@@ -5,6 +5,7 @@
     <script src="/portable.js"></script>
     <script src="/i18n.js"></script>
     <script src="/update.js" defer></script>
+    <script src="/character-recheck.js" defer></script>
     <link rel="stylesheet" href="/i18n.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -870,6 +871,9 @@
                         <label for="sharedGlossaryName" data-i18n="home.shared_glossary">Shared glossary</label>
                         <input type="text" id="sharedGlossaryName" list="sharedGlossaryNames" maxlength="80" autocomplete="off" spellcheck="false" placeholder="none — type a name" data-i18n-placeholder="home.none_type_a_name">
                         <datalist id="sharedGlossaryNames"></datalist>
+                        <label><input id="useCharacterCards" type="checkbox"> <span data-i18n="characters.use">Use character cards</span></label>
+                        <span id="characterRevisionNotice" class="form-hint" role="status" hidden></span>
+                        <a id="openCharacterCards" href="/glossary-manager.html#characters" data-i18n="characters.tab">Characters</a>
                     </div>
                     <div class="form-group glossary-group">
                         <textarea id="glossary" aria-label="Glossary" spellcheck="false" placeholder="Use: source =&gt; target | mode" data-i18n-aria-label="home.glossary_2" data-i18n-placeholder="home.use_source_target_mode" dir="auto"></textarea>
@@ -1258,6 +1262,12 @@
                 </div>
             </header>
 
+            <section id="cc-panel" class="review-editor-content" hidden>
+                <button type="button" class="header-action" id="cc-prepare" data-i18n="characters.check">Check affected chunks</button>
+                <p id="cc-feedback" role="status"></p><div id="cc-scope"></div>
+                <button type="button" class="header-action" id="cc-run" hidden data-i18n="characters.check_selected">Check selected chunks</button>
+                <div id="cc-results"></div>
+            </section>
             <div class="review-desk-body" id="reviewDeskBody">
                 <div class="review-workbench">
                     <nav class="review-nav" aria-label="Translation chunks" data-i18n-aria-label="home.translation_chunks">
@@ -1469,6 +1479,8 @@
             workspaceLoadToken += 1;
             draftReadyForRefine = false;
             currentTranslationId = null;
+            document.getElementById('characterRevisionNotice').hidden = true;
+            window.characterRecheck?.show(null);
             currentTranslationBackend = 'ollama';
             currentTranslationApiBaseUrl = '';
             updateApiUsageInfo(null, 'ollama');
@@ -2037,6 +2049,23 @@
             return document.getElementById('sharedGlossaryName').value.trim();
         }
 
+        document.getElementById('openCharacterCards').addEventListener('click', async event => {
+            const q = new URLSearchParams({...sharedGlossaryPair(), name: sharedGlossaryName(),
+                fingerprint: selectedDocumentFingerprint || ''});
+            const link = event.currentTarget;
+            link.href = '/glossary-manager.html?' + q + '#characters';
+            if (!selectedFile || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault();
+            try {
+                const form = new FormData();
+                form.append('file', selectedFile);
+                for (const [key,value] of Object.entries(sharedGlossaryPair())) form.append(key,value);
+                const response = await fetch('/api/characters/books', {method:'POST',body:form});
+                if (!response.ok) throw new Error(i18n.t('characters.invalid'));
+                q.set('book',(await response.json()).id);
+                location.assign('/glossary-manager.html?' + q + '#characters');
+            } catch (error) { alert(error.message); }
+        });
         function sharedGlossaryScope() {
             return {name: sharedGlossaryName(), ...sharedGlossaryPair()};
         }
@@ -5142,6 +5171,15 @@
                 selectedDocumentFingerprint = fingerprintForJob;
                 formData.append('documentFingerprint', fingerprintForJob);
             }
+            if (document.getElementById('useCharacterCards').checked) {
+                try {
+                    const q = new URLSearchParams({fingerprint: fingerprintForJob || '', ...sharedGlossaryPair(), shared: formData.get('sharedGlossary') || ''});
+                    const response = await fetch('/api/characters/selection?' + q);
+                    if (!response.ok) throw new Error(i18n.t('characters.stale'));
+                    formData.append('useCharacters','true');
+                    formData.append('characterSelection',(await response.json()).token);
+                } catch (e) { alert(e.message); return; }
+            }
 
             const refineHeaderBtn = document.getElementById('refineHeaderBtn');
             const progressSection = document.getElementById('progressSection');
@@ -5711,6 +5749,11 @@
                 // in flight — applying would re-disable CONTINUE from a stale
                 // snapshot that still lacked draft_chunks.
                 if (loadToken !== workspaceLoadToken) return;
+                const notice = document.getElementById('characterRevisionNotice');
+                const characterStatus = t.character_status;
+                window.characterRecheck?.show(t);
+                notice.hidden = !characterStatus || !(characterStatus.changed || characterStatus.archived);
+                if (!notice.hidden) notice.textContent = i18n.t(characterStatus.archived?'characters.archived_snapshot':'characters.changed_since', {count:characterStatus.changed});
                 currentTranslationBackend = t.translation_backend || 'ollama';
                 currentTranslationApiBaseUrl = t.translation_api_base_url || '';
                 updateApiUsageInfo({

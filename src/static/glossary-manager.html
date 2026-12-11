@@ -19,6 +19,7 @@
         } catch (error) {}
     </script>
     <script src="/glossary-manager.js" defer></script>
+    <script src="/character-editor.js" defer></script>
 </head>
 <body>
     <div class="container">
@@ -35,6 +36,7 @@
         </header>
         <h1 data-i18n="nav.glossary_manager">Glossary Manager</h1>
         <p id="status" role="status" class="status"></p>
+        <div class="toolbar section"><button type="button" id="char-terms" aria-pressed="true" data-i18n="characters.terms">Terminology</button><button type="button" id="char-tab" aria-pressed="false" data-i18n="characters.tab">Characters</button></div>
         <main id="workspace">
             <aside class="card" aria-labelledby="library-title">
                 <div class="toolbar between">
@@ -108,11 +110,49 @@
                 </div>
             </section>
             <section id="welcome" class="card muted" data-i18n="glossary.open_a_shared_glossary_or_create">Open a shared glossary or create one to edit its terms.</section>
+            <section id="character-panel" class="card" hidden>
+                <h2 id="char-scope"></h2><div id="char-locks" role="status"></div>
+                <details id="char-preparation" hidden><summary data-i18n="characters.prep_title">Prepare from source</summary>
+                    <div class="toolbar section"><button type="button" id="char-prep-start" data-i18n="characters.prep_start">Start or resume</button>
+                        <button type="button" id="char-prep-pause" hidden data-i18n="characters.prep_pause">Pause</button>
+                        <span id="char-prep-progress" role="status"></span></div>
+                    <details><summary data-i18n="characters.prep_coverage">Source coverage</summary><pre id="char-prep-coverage"></pre></details>
+                    <div id="char-prep-results"></div><button id="char-prep-back" type="button" hidden data-i18n="characters.prep_previous">Previous</button>
+                    <button id="char-prep-next" type="button" hidden data-i18n="characters.prep_next">Next</button>
+                </details>
+                <div class="toolbar section"><label><span data-i18n="characters.book">Book</span> <select id="char-book"></select></label> <button type="button" id="char-local" data-i18n="characters.local">Book only</button> <button type="button" id="char-refresh" data-i18n="characters.refresh">Reload cards</button></div>
+                <details><summary><span data-i18n="characters.open">Open book</span></summary>
+                    <form id="char-upload" class="toolbar section"><input id="char-file" aria-label="Book" data-i18n-aria-label="characters.book" type="file" accept=".txt,.epub,.pdf,.docx" required>
+                        <label><span data-i18n="characters.source">Source language</span> <select id="char-source"></select></label> <label><span data-i18n="characters.target">Target language</span> <select id="char-target"></select></label>
+                        <button data-i18n="characters.open">Open book</button></form></details>
+                <div class="toolbar section"><label><span data-i18n="characters.find">Find a character or alias</span> <input id="char-find" type="search"></label><button type="button" id="char-new" data-i18n="characters.add">Add character</button></div>
+                <details id="char-exchange"><summary data-i18n="characters.exchange">Import and export</summary>
+                    <button id="char-exchange-export" type="button" data-i18n="characters.preview_export">Preview export</button>
+                    <label><span data-i18n="characters.preview_import">Preview import</span> <input type="file" id="char-exchange-file" accept=".json,application/json"></label>
+                    <div id="char-exchange-view"></div>
+                    <label id="char-exchange-cross" hidden><input type="checkbox" id="char-copy-ok"> <span data-i18n="characters.cross_copy">Create independent copies in the selected glossary</span></label>
+                    <button type="button" id="char-exchange-action" hidden></button>
+                </details>
+                <ul id="char-list" class="library-list"></ul>
+                <form id="char-form" hidden>
+                    <label><span data-i18n="characters.name">Original name</span> <input id="char-name" required maxlength="180" dir="auto"></label>
+                    <label><span data-i18n="characters.aliases">Aliases, one per line</span> <textarea id="char-aliases" dir="auto"></textarea></label>
+                    <div id="char-facts"></div>
+                    <details id="char-sources"><summary><span data-i18n="characters.quote">Evidence in the source</span></summary>
+                        <label><span data-i18n="characters.from">From chapter</span> <input id="char-chapter" type="number" min="1" value="1"></label>
+                        <textarea id="char-source-text" aria-label="Evidence in the source" data-i18n-aria-label="characters.quote" rows="8" readonly dir="auto"></textarea>
+                        <select id="char-field" aria-label="Field" data-i18n-aria-label="characters.field_label"></select><button type="button" id="char-anchor" data-i18n="characters.anchor">Attach selected passage</button>
+                        <ul id="char-evidence"></ul></details>
+                    <div class="toolbar section"><button class="primary" data-i18n="glossary.save">Save</button>
+                        <select id="char-parent" aria-label="Merge with selected character" data-i18n-aria-label="characters.merge"></select><button type="button" id="char-merge" data-i18n="characters.merge">Merge with selected character</button><button type="button" id="char-split" data-i18n="characters.split">Separate this record</button><label><input type="checkbox" id="char-sync-notes"> <span data-i18n="characters.share_notes">Include book-wide user notes</span></label><button type="button" id="char-sync" data-i18n="characters.sync">Review transfer to glossary</button></div>
+                </form>
+            </section>
         </main>
     </div>
 
     <dialog id="name-dialog" aria-labelledby="name-title">
         <form id="name-form">
+            <label id="char-copy-label" hidden><input type="checkbox" id="char-copy"> <span data-i18n="characters.copy">Copy shared characters</span></label>
             <h2 id="name-title"></h2>
             <label class="field"><span data-i18n="glossary.name">Name</span> <input id="name" required maxlength="80" dir="auto"></label>
             <div id="language-fields" class="toolbar">

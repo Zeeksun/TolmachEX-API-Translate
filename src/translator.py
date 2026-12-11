@@ -116,6 +116,10 @@ from translation_cache import TranslationCache  # noqa: E402
 from terminology import GlossaryTerm, TerminologyManager  # noqa: E402,F401
 import shared_glossary  # noqa: E402
 import glossary_manager  # noqa: E402
+import character_api  # noqa: E402
+import character_context  # noqa: E402
+import character_recheck  # noqa: E402
+import character_store  # noqa: E402
 
 cache = TranslationCache(CACHE_DB_PATH)
 
@@ -305,10 +309,11 @@ def _start_detached_job(translation_id: int, updates: Iterator[Dict], *, publish
     return stream
 
 
-def _effective_status(translation_id: int, status: str) -> str:
+def _effective_status(translation_id: int, status: str, conn) -> str:
     """Map abandoned in_progress rows to interrupted for the UI."""
     if status == 'in_progress' and not is_run_active(translation_id):
-        return 'interrupted'
+        if not character_context.worker_busy(conn, DB_PATH, translation_id):
+            return 'interrupted'
     return status
 
 
@@ -319,8 +324,12 @@ def _heal_orphaned_runs() -> None:
             rows = conn.execute(
                 "SELECT id FROM translations WHERE status = 'in_progress'"
             ).fetchall()
+            if rows:
+                # A worker may have restarted while this request was opening.
+                # Serialize its status update with the liveness check below.
+                conn.execute('BEGIN IMMEDIATE')
             for (translation_id,) in rows:
-                if not is_run_active(translation_id):
+                if not is_run_active(translation_id) and not character_context.worker_busy(conn, DB_PATH, translation_id):
                     conn.execute(
                         '''UPDATE translations
                            SET status = 'interrupted',
@@ -379,6 +388,12 @@ def with_error_handling(f: Callable):
     def wrapper(*args, **kwargs):
         try:
             return f(*args, **kwargs)
+        except character_store.CharacterError as e:
+            return jsonify(error_code=e.code, error={
+                'none': 'No character cards are ready. Disable character cards to translate without them.',
+                'stale': 'Character references changed. Review the current selection and start again.',
+                'locked': 'An active translation is using these character references.',
+            }.get(e.code, 'Character references are unavailable. Check the character editor.')), e.status
         except requests.Timeout as e:
             logger.app_logger.error(f"Timeout error: {str(e)}")
             raise TranslationError("Translation service timeout")
@@ -386,6 +401,8 @@ def with_error_handling(f: Callable):
             logger.app_logger.error(f"Request error: {str(e)}")
             raise TranslationError("Translation service unavailable")
         except sqlite3.Error as e:
+            if str(e) == 'character_locked':
+                return jsonify(error_code='locked', error='Character references are in use.'), 409
             logger.app_logger.error(f"Database error: {str(e)}")
             raise TranslationError("Database error occurred")
         except Exception as e:
@@ -576,6 +593,11 @@ def init_db():
             )
 
 init_db()
+try:
+    with character_store.connection(DB_PATH):
+        pass
+except (sqlite3.Error, OSError, character_store.CharacterError) as exc:
+    logger.app_logger.warning("Character database unavailable: %s", type(exc).__name__)
 
 
 def save_chunk_review(
@@ -671,6 +693,8 @@ class BookTranslator(QualityTests):
         # local Ollama paths unless they are explicitly skipped.
         self.translation_api_config = translation_api_config
         self.glossary_api_config = glossary_api_config
+        self.character_snapshot = None
+        self.character_review_hint = ""
         self.glossary_progress = None
         self.glossary_check_active = None
         self.glossary_api_usage_totals = {
@@ -1903,7 +1927,11 @@ class BookTranslator(QualityTests):
         """
         start_time = time.time()
         success = False
-
+        worker_guard = None
+        if self.character_snapshot:
+            worker_guard = character_context.claim_translation_worker(DB_PATH, translation_id)
+            if worker_guard is None:
+                raise character_store.CharacterError('missing', 409)
         try:
             self.terminology = terminology or TerminologyManager()
             glossary_fingerprint = self.terminology.fingerprint()
@@ -1959,6 +1987,15 @@ class BookTranslator(QualityTests):
                 start_index = 0
 
             total_chunks = len(chunks)
+            scenes = None
+            if self.character_snapshot:
+                if resume:
+                    with sqlite3.connect(DB_PATH) as conn:
+                        original = conn.execute('SELECT chapters FROM character_books WHERE id=?',(self.character_snapshot['book'],)).fetchone()
+                    scene_chapters = json.loads(original[0])
+                else:
+                    scene_chapters = chapters or [text]
+                scenes = character_context.Scenes(self.character_snapshot, scene_chapters, chunks, chunk_chapter_map)
 
             logger.translation_logger.info(
                 "Starting stage 1 for translation %s with %s chunks (genre: %s, resume=%s, from=%s)",
@@ -2043,6 +2080,14 @@ class BookTranslator(QualityTests):
                         'output_tokens': 0,
                         'cached_input_tokens': 0,
                     }
+                    references = []
+                    if scenes:
+                        previous = draft_translations[-1] if draft_translations else ""
+                        hints, references = scenes.select(i, chunk, previous, terminology_context)
+                        if hints:
+                            terminology_context = '\n\n'.join(filter(None, (terminology_context, hints)))
+                        stage1_cache_model += '_characters_' + character_store.digest(
+                            [self.character_snapshot['rules'], genre, previous, terminology_context])
                     # Check cache
                     cached_result = cache.get_cached_translation(
                         chunk, source_lang, target_lang, stage1_cache_model
@@ -2100,6 +2145,9 @@ class BookTranslator(QualityTests):
                     self.translation_api_usage_totals['output_tokens'] += api_usage['output_tokens']
                     self.translation_api_usage_totals['cached_input_tokens'] += api_usage['cached_input_tokens']
                     with sqlite3.connect(DB_PATH) as conn:
+                        if scenes:
+                            conn.execute('INSERT OR REPLACE INTO character_chunk_context VALUES (?,?,?)',
+                                         (translation_id, i, character_store.dump(references)))
                         conn.execute(
                             "UPDATE translations "
                             "SET progress = ?, machine_translation = ?, draft_chunks = ?, "
@@ -2196,6 +2244,8 @@ class BookTranslator(QualityTests):
                 )
             raise
         finally:
+            if worker_guard is not None:
+                worker_guard.release()
             release_run(translation_id)
             translation_time = time.time() - start_time
             monitor.record_translation_attempt(success, translation_time)
@@ -2240,6 +2290,7 @@ class BookTranslator(QualityTests):
         `mode` is one of REFINEMENT_MODES."""
         if mode not in REFINEMENT_MODES:
             raise ValueError(f'Unknown refinement mode: {mode}')
+        worker = character_context.claim_translation_worker(DB_PATH, translation_id)
         start_time = time.time()
         success = False
 
@@ -2253,6 +2304,7 @@ class BookTranslator(QualityTests):
                     (translation_id,)
                 ).fetchone()
 
+                recorded = character_context.frozen_hints(conn, translation_id) if worker is not None and mode != 'skip' else {}
             if not row or not row['draft_chunks']:
                 raise ValueError('No draft translation found to refine — run Start first.')
 
@@ -2334,6 +2386,9 @@ class BookTranslator(QualityTests):
                         continue
 
                     terminology_context = self.terminology.prompt_context(original_chunk)
+                    self.character_review_hint = recorded.get(i - 1, '')
+                    if self.character_review_hint:
+                        terminology_context = '\n\n'.join(filter(None, (terminology_context, self.character_review_hint)))
                     # Match Stage 1's progress contract: "used" means an
                     # approved term is relevant to a source chunk processed
                     # by this stage, not that the model happened to emit a
@@ -2347,6 +2402,8 @@ class BookTranslator(QualityTests):
                     stage2_cache_model = self._stage2_cache_model(
                         glossary_fingerprint
                     )
+                    if worker is not None:
+                        stage2_cache_model += '_character_draft_' + character_store.digest([draft_chunk, self.character_review_hint])
                     # Check cache. Only 'auto' reads it: a cached result is a
                     # patched text with no findings attached, which is exactly
                     # what the other two modes exist to avoid.
@@ -2589,14 +2646,16 @@ class BookTranslator(QualityTests):
             with sqlite3.connect(DB_PATH) as conn:
                 conn.execute('''
                     UPDATE translations
-                    SET status = 'error',
+                    SET status = ?,
                         error_message = ?,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
-                ''', (str(e), translation_id))
+                ''', ('stage1_completed' if worker is not None else 'error', str(e), translation_id))
             raise
         finally:
             release_run(translation_id)
+            if worker is not None:
+                worker.release()
             translation_time = time.time() - start_time
             monitor.record_translation_attempt(success, translation_time)
 
@@ -3017,6 +3076,8 @@ class BookTranslator(QualityTests):
             candidates=candidate_text,
             candidate_count=len(candidates),
         )
+        if self.character_review_hint:
+            prompt = self.character_review_hint + '\n' + prompt
         raw = self._call_model(prompt, temperature=0.0, read_timeout=600)
         verdict = self._parse_json_object(raw)
         try:
@@ -3880,6 +3941,8 @@ class BookTranslator(QualityTests):
                 source_name=source_name, target_name=target_name,
                 original_text=original_text, version_a=version_a, version_b=version_b,
             )
+            if self.character_review_hint:
+                prompt = self.character_review_hint + '\n' + prompt
             raw = verifier._call_model(
                 prompt, temperature=0.0, read_timeout=self.VERIFY_READ_TIMEOUT,
             )
@@ -3966,6 +4029,8 @@ class BookTranslator(QualityTests):
             draft_translation=draft_translation,
             edits=edits,
         )
+        if self.character_review_hint:
+            prompt = self.character_review_hint + '\n' + prompt
         raw = self.verifier._call_model(
             prompt, temperature=0.0, read_timeout=self.VERIFY_READ_TIMEOUT,
         )
@@ -4653,6 +4718,8 @@ def manage_glossary(action):
     try:
         with sqlite3.connect(DB_PATH) as conn:
             result = glossary_manager.run(conn, action, request.get_json(silent=True))
+    except character_store.CharacterError as error:
+        return jsonify(error_code=error.code, error='Character references are in use.'), error.status
     except glossary_manager.ManagerError as error:
         return jsonify({'error': str(error)}), error.status
     except ValueError as error:
@@ -4735,7 +4802,7 @@ def get_translations():
         translations = []
         for row in cur.fetchall():
             item = dict(row)
-            item['status'] = _effective_status(item['id'], item['status'])
+            item['status'] = _effective_status(item['id'], item['status'], conn)
             item['running'] = is_run_active(item['id'])
             item['paused'] = item['running'] and is_run_paused(item['id'])
             translations.append(item)
@@ -4766,7 +4833,7 @@ def get_translation(translation_id):
         ).fetchall()
 
         data = dict(translation)
-        data['status'] = _effective_status(translation_id, data['status'])
+        data['status'] = _effective_status(translation_id, data['status'], conn)
         data['running'] = is_run_active(translation_id)
         data['paused'] = data['running'] and is_run_paused(translation_id)
         # The glossary this job actually ran under, in the textarea's own
@@ -4778,6 +4845,9 @@ def get_translation(translation_id):
             )
             for r in term_rows
         )
+        character_status = character_context.changes_since_draft(conn, translation_id)
+        if character_status is not None:
+            data['character_status'] = character_status
         data['evaluation_results'] = {
             r['test_name']: {
                 'judge_model': r['judge_model'],
@@ -4880,6 +4950,7 @@ def _review_chunks_payload(conn, translation_row) -> Dict:
     if not final_chunks and translation_row['translated_text']:
         final_chunks = (translation_row['translated_text'] or '').split('\n\n')
 
+    character_hints = character_context.frozen_hints(conn, translation_row['id'])
     review_rows = {
         row['chunk_index']: row
         for row in conn.execute(
@@ -5030,6 +5101,7 @@ def _review_chunks_payload(conn, translation_row) -> Dict:
             'selected_candidate': stored['selected_candidate'] if stored else None,
             'revision': stored['revision'] if stored else 0,
             'alternatives': alternatives,
+            **({'character_hint':character_hints[index]} if index in character_hints else {}),
         })
 
     return {
@@ -5066,6 +5138,41 @@ def get_review_chunks(translation_id):
                 'error': 'No aligned chunks yet — run Start first',
             }), 400
         return jsonify(_review_chunks_payload(conn, row))
+
+
+@app.post('/translations/<int:translation_id>/character-checks')
+@with_error_handling
+def prepare_character_check(translation_id):
+    with character_store.connection(DB_PATH) as conn:
+        return jsonify(character_recheck.prepare(conn,translation_id))
+
+
+@app.post('/translations/<int:translation_id>/character-checks/<stamp>/<int:index>')
+@with_error_handling
+def check_character_chunk(translation_id, stamp, index):
+    payload = request.get_json(silent=True) or {}
+    model = payload.get('model') if isinstance(payload,dict) else None
+    if not isinstance(model,str) or not model.strip() or model.endswith(':cloud') or is_translategemma(model):
+        raise character_store.CharacterError('local_reviewer',400)
+    with character_store.connection(DB_PATH) as conn:
+        item = character_recheck.inspect_chunk(conn,translation_id,stamp,index)
+    try:
+        info = requests.post('http://localhost:11434/api/show', json={'model':model}, timeout=(2,10), allow_redirects=False)
+        details = info.json()
+        if info.status_code != 200 or not isinstance(details,dict) or not details or details.get('remote_model') or details.get('remote_host'):
+            raise character_store.CharacterError('local_reviewer',400)
+    except (requests.RequestException, ValueError) as error:
+        raise character_store.CharacterError('local_reviewer',400) from error
+    engine = BookTranslator(model_name=model)
+    guidance = '\n\n'.join(filter(None,[item['terms'],item['hint'],
+        'Check only character reference and grammatical agreement against the original. Preserve uncertainty and the visible designation.']))
+    errors,warning = engine.stage2_estimate(item['source'],item['text'],item['source_lang'],item['target_lang'],guidance)
+    if warning:
+        return jsonify(error=warning),502
+    ambiguous = list(dict.fromkeys(e['span'] for e in errors if item['text'].count(e['span']) > 1))
+    candidate, applied = engine.stage2_patch(item['text'],[e for e in errors if e['span'] not in ambiguous])
+    with character_store.connection(DB_PATH) as conn:
+        return jsonify(character_recheck.save_suggestion(conn,translation_id,stamp,index,item,candidate,applied,model,ambiguous))
 
 
 def _frontier_review_case(chunk: Dict, translation_row) -> Optional[Dict]:
@@ -5110,6 +5217,7 @@ def _frontier_review_case(chunk: Dict, translation_row) -> Optional[Dict]:
         'draft': chunk.get('draft') or '',
         'final': final,
         'issues': issues,
+        **({'character_hint':chunk['character_hint']} if chunk.get('character_hint') else {}),
     }
 
 
@@ -5331,6 +5439,12 @@ def update_review_chunk(translation_id, chunk_index):
             }), 409
 
         resolution_kind = 'manual'
+        if 'character_check' in payload:
+            if candidate_id or requested_text is not None:
+                raise character_store.CharacterError('invalid')
+            requested_text = character_recheck.accepted_text(conn,translation_id,chunk_index,
+                payload['character_check'],final_chunks[chunk_index],current_revision)
+            resolution_kind = 'character_check'
         if candidate_id:
             review = conn.execute(
                 '''SELECT alternatives FROM chunk_reviews
@@ -5492,6 +5606,7 @@ def generate_review_chunk_alternatives(translation_id, chunk_index):
             (translation_id,),
         ).fetchall()
 
+        recorded_hint = character_context.frozen_hints(conn, translation_id, chunk_index).get(chunk_index, '')
     candidate_model = str(payload.get('model') or row['model']).strip()
     judge_model = str(payload.get('judge_model') or '').strip()
     if not candidate_model:
@@ -5521,6 +5636,8 @@ def generate_review_chunk_alternatives(translation_id, chunk_index):
     translator = BookTranslator(model_name=candidate_model)
     translator.terminology = terminology
     context = terminology.prompt_context(source)
+    if recorded_hint:
+        context = '\n\n'.join(filter(None, (context, recorded_hint)))
     temperatures = (
         [0.25, 0.35, 0.45, 0.55, 0.65, 0.75]
         if is_translategemma(candidate_model)
@@ -5578,6 +5695,7 @@ def generate_review_chunk_alternatives(translation_id, chunk_index):
     recommended_id = judge_reason = judge_error = None
     if judge_model:
         judge = BookTranslator(model_name=judge_model)
+        judge.character_review_hint = recorded_hint
         best, judge_reason, judge_error = judge.judge_translation_candidates(
             source,
             [option['text'] for option in options],
@@ -5641,12 +5759,17 @@ def generate_review_chunk_alternatives(translation_id, chunk_index):
 def delete_translation(translation_id):
     """Remove a saved translation task and its chunk-level records."""
     with sqlite3.connect(DB_PATH) as conn:
+        conn.execute('BEGIN IMMEDIATE')
         row = conn.execute(
             'SELECT id FROM translations WHERE id = ?', (translation_id,)
         ).fetchone()
         if not row:
             return jsonify({'error': 'Translation not found'}), 404
 
+        if character_store.exists(conn) and conn.execute(
+            'SELECT 1 FROM character_runs WHERE translation_id=? AND locked=1', (translation_id,)
+        ).fetchone():
+            raise character_store.CharacterError('locked',409)
         # Delete children explicitly: SQLite foreign keys are not enabled for
         # every connection, so relying on the schema alone leaves orphan rows.
         conn.execute('DELETE FROM chunks WHERE translation_id = ?', (translation_id,))
@@ -5789,6 +5912,9 @@ def read_uploaded_book(file, source_lang: Optional[str] = None, *, upload_folder
         except OSError as e:
             logger.app_logger.error('Failed to clean up a rejected upload: %s', e)
         raise
+
+
+character_api.register(app, lambda: DB_PATH, lambda: UPLOAD_FOLDER, read_uploaded_book, UploadError, _request_api_key, SHUTDOWN_REQUESTED)
 
 
 @app.route('/source-preview', methods=['POST'])
@@ -6343,11 +6469,26 @@ def translate():
         except UploadError as e:
             return jsonify({'error': str(e)}), 400
         filename = secure_filename(file.filename)
-
+        characters_enabled = request.form.get('useCharacters') == 'true'
+        snapshot = None
+        if characters_enabled:
+            with open(filepath, 'rb') as uploaded:
+                h = hashlib.sha256()
+                for block in iter(partial(uploaded.read, 1024 * 1024), b''):
+                    h.update(block)
+                document_fingerprint = h.hexdigest()
         with sqlite3.connect(DB_PATH) as conn:
+            if characters_enabled:
+                conn.row_factory = sqlite3.Row
+                character_store.migrate(conn, DB_PATH)
+                conn.execute('BEGIN IMMEDIATE')
+                expected = character_context.selection(conn,document_fingerprint,source_lang,target_lang,shared)
+                if request.form.get('characterSelection') != expected:
+                    raise character_store.CharacterError('stale',409)
             if shared:
                 # Resolve and save the job's terminology in one transaction.
-                conn.execute('BEGIN IMMEDIATE')
+                if not conn.in_transaction:
+                    conn.execute('BEGIN IMMEDIATE')
                 glossary_source = '\n\n'.join(chapters) if chapters else text
                 terminology, preview = _resolve_shared_terminology(conn, shared, terminology, glossary_source)
                 reviewed = request.form.get('sharedTerminologyReview')
@@ -6371,6 +6512,9 @@ def translate():
                   translation_api_config['api_format'] if translation_api_config else 'chat_completions',
                   translation_api_config['reasoning_effort'] if translation_api_config else 'none'))
             translation_id = cur.lastrowid
+            if characters_enabled:
+                snapshot = character_context.freeze(conn, translation_id, document_fingerprint, source_lang,
+                    target_lang, book_title or filename, chapters or [text], shared, terminology.terms)
             conn.executemany(
                 '''
                 INSERT INTO translation_terms (
@@ -6407,6 +6551,7 @@ def translate():
             translation_api_config=translation_api_config,
         )
 
+        translator.character_snapshot = snapshot
         # Work runs in a daemon thread. The SSE response only observes the
         # progress queue — closing the browser no longer kills the overnight run.
         _emit_progress(translation_id, {
@@ -6522,6 +6667,8 @@ def resume_translation(translation_id):
             return jsonify({
                 'error': 'Draft is already complete — press Continue to refine.',
             }), 400
+        if character_context.worker_busy(conn, DB_PATH, translation_id):
+            return jsonify({'error': 'This translation is already running'}), 409
         if row['status'] not in (
             'interrupted', 'error', 'in_progress', 'pending',
         ):
@@ -6565,6 +6712,8 @@ def resume_translation(translation_id):
         translation_api_config=translation_api_config,
     )
 
+    with sqlite3.connect(DB_PATH) as conn:
+        translator.character_snapshot = character_context.resume_snapshot(conn, translation_id)
     _clear_progress_queue(translation_id)
     _emit_progress(translation_id, {
         'progress': max(1, int(100 * len(draft_chunks) / max(len(original_chunks), 1))),
@@ -6618,11 +6767,12 @@ def stream_translation_progress(translation_id):
                 'SELECT status, progress, error_message FROM translations WHERE id = ?',
                 (translation_id,),
             ).fetchone()
-        if not row:
-            return jsonify({'error': 'Translation not found'}), 404
+            if not row:
+                return jsonify({'error': 'Translation not found'}), 404
+            status = _effective_status(translation_id, row['status'], conn)
         payload = {
             'translation_id': translation_id,
-            'status': _effective_status(translation_id, row['status']),
+            'status': status,
             'progress': row['progress'] or 0,
         }
         if row['error_message']:
@@ -6678,6 +6828,8 @@ def refine(translation_id):
 
         if not row:
             return jsonify({'error': 'Translation not found'}), 404
+        if row['status'] == 'cancelled':
+            return jsonify(error='This translation was stopped.', error_code='cancelled'), 409
         if not row['draft_chunks']:
             return jsonify({'error': 'No draft translation to refine yet — run Start first'}), 400
         original_chunks = _json_list(row['original_chunks'])
@@ -6690,7 +6842,7 @@ def refine(translation_id):
             # Only this process's own live streams count as running. A row left
             # 'in_progress' by a closed tab or by a server restart is a leftover,
             # and refusing to run it again locked the draft out permanently.
-            if is_run_active(translation_id):
+            if is_run_active(translation_id) or character_context.worker_busy(conn, DB_PATH, translation_id):
                 return jsonify({'error': 'This translation is already running'}), 409
             logger.translation_logger.warning(
                 "Translation %s was left 'in_progress' by an earlier run that is "
