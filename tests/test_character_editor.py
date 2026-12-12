@@ -45,6 +45,147 @@ def test_manual_character_card_in_edge(project, tmp_path):
     exercise_page(html, tmp_path, edge)
 
 
+def test_home_character_controls_follow_the_glossary_in_edge(project, tmp_path):
+    client, _ = project
+    from test_character_database import create, publish
+    book = enroll(client)
+    card = create(client, book, 'Ren')
+    manager(client, 'create', 'Series A')
+    manager(client, 'create', 'Series B')
+    publish(client, book, card, 'Series A')
+    html = """<meta charset=utf-8><iframe src="/"></iframe><script>
+    const frame=document.querySelector('iframe');
+    async function run(){
+      const d=frame.contentDocument, w=frame.contentWindow, get=id=>d.getElementById(id);
+      const wait=async(f)=>{for(let n=0;n<100;n++){if(f())return;await new Promise(r=>setTimeout(r,45));}throw Error('Missing: '+f);};
+      const field=get('sharedGlossaryName'), prepare=get('prepareCharacters');
+      frame.width=915;
+      get('glossaryOptionsBtn').click();
+      get('targetLanguage').value='ru';
+      get('targetLanguage').dispatchEvent(new Event('change'));
+      await w.i18n.setLocale('ru');
+      for(const [name,count] of [['Series A',1],['Series B',0],['',0]]){
+        field.value=name;field.dispatchEvent(new Event('input',{bubbles:true}));
+        await wait(()=>get('characterCounts').textContent.replace(/[\\u2068\\u2069]/g,'').includes('карточек: '+count));
+        if(field.getBoundingClientRect().width<100 || get('useCharacterCards').checked || !prepare.disabled)throw Error('Home controls');
+        if(!get('characterCollection').textContent.includes(name || 'Только книга'))throw Error('Collection');
+      }
+    }
+    frame.onload=()=>run().then(()=>fetch('/result',{method:'POST',body:'ok'})).catch(e=>fetch('/result',{method:'POST',body:String(e)}));
+    </script>"""
+    exercise_page(html, tmp_path)
+
+
+def test_home_prepares_characters_only_after_explicit_confirmation(project, tmp_path, monkeypatch):
+    import json
+    import threading
+    import character_prepare_api as preparation_api
+
+    client, _ = project
+    manager(client, 'create', 'North')
+    manager(client, 'create', 'South')
+    arrived = threading.Event()
+    calls = []
+    def provider(settings, key_lookup):
+        assert settings['provider'] == 'custom_api' and settings['confirmExternal'] is True
+        def generate(prompt):
+            calls.append(prompt)
+            assert arrived.wait(10)
+            return json.dumps({'entries': [{'name':'Ren','mention':'Ren','field':'mention','value':'',
+                                            'basis':'direct','quote':'Ren spoke.','offset':None}]})
+        return {'model':'fixture', 'provider':'custom_api'}, generate
+    monkeypatch.setattr(preparation_api, 'provider', provider)
+    html = r"""<meta charset=utf-8><iframe src="/"></iframe><script>
+    const fr=document.querySelector('iframe'), win=()=>fr.contentWindow, get=id=>fr.contentDocument.getElementById(id);
+    const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+    const wait=async(test)=>{for(let n=0;n<160;n++){if(await test())return;await sleep(50);}
+      throw Error('Timed out: '+test+' / '+(get('characterCounts')?.textContent || get('status')?.textContent));};
+    const set=(id,value)=>{const e=get(id);e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));};
+    function upload(name,text){const dt=new DataTransfer();dt.items.add(new File([text],name));get('fileInput').files=dt.files;get('fileInput').dispatchEvent(new Event('change',{bubbles:true}));}
+    const counts=(cards,pending)=>new RegExp('Confirmed cards: '+cards+' .*Awaiting review: '+pending).test((get('characterCounts')?.textContent||'').replace(/[\u2068\u2069]/g,''));
+    async function run(){
+
+      win().eval("tolmachPrefs.setItem('glossaryBackend','custom_api');tolmachPrefs.setItem('glossaryApiModel','fixture')");
+      get('glossaryOptionsBtn').click();set('targetLanguage','ru');upload('First.txt','Ren spoke.');
+      await wait(()=>win().eval('!!selectedDocumentFingerprint'));set('sharedGlossaryName','North');
+      await wait(()=>counts(0,0)&&!get('prepareCharacters').disabled);
+      get('useCharacterCards').click();get('useCharacterCards').click();
+      if(get('acceptCharacterRequest'))throw Error('Toggle requested preparation');
+      win().dispatchEvent(new Event('focus'));
+      get('prepareCharacters').click();await wait(()=>get('cancelCharacterRequest'));get('cancelCharacterRequest').click();
+      await wait(()=>counts(0,0)&&!get('prepareCharacters').disabled);
+      get('prepareCharacters').click();await wait(()=>get('acceptCharacterRequest'));
+      if(!get('characterConfirmMessage').textContent.includes('fixture'))throw Error('Missing provider model');
+      get('acceptCharacterRequest').click();
+      await wait(()=>get('characterCounts').textContent.includes('Scanning'));
+      await fetch('/fixture-release',{method:'POST'});
+      await wait(()=>counts(0,1)&&get('prepareCharacters').disabled);
+      get('openCharacterCards').click();await wait(()=>get('char-prep-results')?.querySelector('fieldset'));
+      const row=get('char-prep-results').querySelector('fieldset');
+      if(!get('char-preparation').open || get('char-scope').textContent!=='North')throw Error('Review target');
+      row.querySelector('select').value='new';row.querySelector('button').click();
+      await wait(()=>get('char-list').innerText.includes('Ren'));
+      get('char-list').querySelector('button').click();win().confirm=()=>true;get('char-sync').click();
+      await wait(()=>get('char-form').hidden);
+      fr.src='/';await wait(()=>get('openCharacterCards') && win().eval('!!selectedDocumentFingerprint') && counts(1,0));
+      get('glossaryOptionsBtn').click();set('sharedGlossaryName','South');await wait(()=>counts(1,0)&&get('characterCounts').textContent.includes('Not started'));
+      upload('Next.txt','Ren returned.');await wait(()=>win().eval("selectedFile?.name==='Next.txt' && !!selectedDocumentFingerprint") && counts(0,0));
+      set('sharedGlossaryName','North');await wait(()=>counts(1,0));set('sharedGlossaryName','');await wait(()=>counts(0,0));
+      if(get('useCharacterCards').checked)throw Error('Consent or translation setting');
+    }
+    fr.addEventListener('load',()=>run().then(()=>fetch('/result',{method:'POST',body:'ok'})).catch(e=>fetch('/result',{method:'POST',body:String(e)})),{once:true});
+    </script>"""
+    with monkeypatch.context() as m:
+        original = translator.app.wsgi_app
+        def app(env, start):
+            if env['PATH_INFO'] == '/fixture-release':
+                arrived.set()
+                start('204 No Content', [])
+                return []
+            return original(env,start)
+        m.setattr(translator.app, 'wsgi_app', app)
+        exercise_page(html,tmp_path)
+    assert len(calls) == 1
+
+
+def test_home_sync_and_update_shared_terms_in_edge(project, tmp_path):
+    import shared_glossary
+    from terminology import GlossaryTerm
+    from character_store import connection
+
+    client, database = project
+    manager(client, 'create', 'North')
+    with connection(database) as db:
+        shared_glossary.store(db, ('North','en','ru'), [GlossaryTerm('Harbor','Гавань','exact')])
+    html = r"""<meta charset=utf-8><iframe src="/"></iframe><script>
+    async function run(){
+      const fr=document.querySelector('iframe'), w=fr.contentWindow, d=fr.contentDocument, get=id=>d.getElementById(id);
+      const wait=async(f)=>{for(let n=0;n<150;n++){if(f())return;await new Promise(r=>setTimeout(r,40));}throw Error('Missing: '+f);};
+      const set=(id,value)=>{const e=get(id);e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));};
+      get('glossaryOptionsBtn').click();get('targetLanguage').value='ru';get('targetLanguage').dispatchEvent(new Event('change'));
+      set('sharedGlossaryName','North');set('glossary','Harbor => Порт | exact\nSignal => Сигнал | exact');
+      get('syncSharedGlossaryBtn').click();await wait(()=>get('glossary').value.includes('Harbor => Гавань'));
+      if(!get('glossary').value.includes('Signal => Сигнал'))throw Error('New term lost on sync');
+      get('updateSharedGlossaryBtn').click();await wait(()=>!get('sharedGlossaryReview').hidden);
+      if(!get('sharedGlossaryChangeList').textContent.includes('Signal'))throw Error('Update preview missing');
+      get('saveSharedGlossaryChanges').click();await wait(()=>get('sharedGlossaryReview').hidden);
+      for(const lc of ['ru','es','fr','zh-CN','ar','en']){
+        await w.i18n.setLocale(lc);
+        const catalog=await (await fetch('/locales/'+lc+'.json')).json();
+        for(const [id,key] of [['prepareBtn','home.prepare'],['prepareCharacters','characters.home_prepare'],['openCharacterCards','characters.home_review']])
+          if(get(id).textContent!==catalog[key])throw Error(lc+' '+key);
+        if(get('useCharacterCards').parentElement.innerText.trim()!==catalog['characters.use'])throw Error('Translation option '+lc);
+        if(get('sharedGlossaryName').getBoundingClientRect().width<100 || (d.documentElement.dir==='rtl')!==(lc==='ar'))throw Error('Layout '+lc);
+      }
+    }
+    const fr=document.querySelector('iframe');fr.width=915;
+    fr.onload=()=>run().then(()=>fetch('/result',{method:'POST',body:'ok'})).catch(e=>fetch('/result',{method:'POST',body:String(e)}));
+    </script>"""
+    exercise_page(html,tmp_path)
+    saved=manager(client,'open','North')['entries']
+    assert {(t['source'],t['target']) for t in saved} == {('Harbor','Гавань'),('Signal','Сигнал')}
+
+
 def exercise_page(html, tmp_path, edge=None):
     if edge is None:
         edge = Path(os.environ.get('ProgramFiles(x86)', '')) / 'Microsoft/Edge/Application/msedge.exe'

@@ -1,3 +1,8 @@
+.character-confirm { width: min(28rem, calc(100vw - 3rem)); margin: auto; padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); }
+.character-confirm::backdrop { background: #11182780; }
+.character-confirm p { margin: 0 0 1rem; white-space: pre-line; }
+.character-confirm button { margin-inline-end: .6rem; padding: .4rem .7rem; font: inherit; cursor: pointer; }
+
 .app-topbar {
     flex-wrap: wrap;
     column-gap: 18px;

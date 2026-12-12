@@ -68,6 +68,31 @@ def routes(api,db_path,key_lookup,shutdown):
             raise store.CharacterError('invalid')
         return data
 
+    @api.get('/overview')
+    def overview():
+        source, target = request.args.get('sourceLanguage'), request.args.get('targetLanguage')
+        shared = request.args.get('shared')
+        with store.connection(db_path()) as conn:
+            conn.execute('BEGIN')
+            coll = store.collection(conn, (shared, source, target)) if shared else None
+            cid = coll['id'] if coll else ''
+            row = conn.execute('SELECT id FROM character_books WHERE fingerprint=? AND source_lang=? AND target_lang=?',
+                               (request.args.get('fingerprint'), source, target)).fetchone()
+            book = row['id'] if row else None
+            local = conn.execute('SELECT count(*) FROM character_cards WHERE book_id=? AND parent IS NULL',
+                                 (book,)).fetchone()[0]
+            inherited = conn.execute(
+                '''SELECT count(*) FROM character_shared_cards
+                   WHERE collection_id=? AND (? IS NULL OR origin_book IS NOT ?)''', (cid, book, book),
+            ).fetchone()[0]
+            job = conn.execute('SELECT id,state FROM character_preparations WHERE book=? AND collection=?',
+                               (book, cid)).fetchone()
+            pending = conn.execute("SELECT count(*) FROM character_proposals WHERE job=? AND state='pending'",
+                                   (job['id'],)).fetchone()[0] if job else 0
+            locked = conn.execute('SELECT 1 FROM character_runs WHERE book_id=? AND locked=1', (book,)).fetchone()
+            return jsonify(book=book, collection=cid, cards=local+inherited, pending=pending, locked=bool(locked),
+                           state=preparation.effective_state(db_path(), book, job))
+
     @api.get(path)
     def preparation_status(book_id):
         page=request.args.get('page',0,type=int)

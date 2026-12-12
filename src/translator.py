@@ -574,6 +574,8 @@ def init_db():
             WHERE translation_api_base_url LIKE '%/responses'
               AND COALESCE(translation_api_format, 'chat_completions') = 'chat_completions'
         """)
+        if 'revision' not in {row[1] for row in conn.execute('PRAGMA table_info(workspace_glossaries)')}:
+            conn.execute('ALTER TABLE workspace_glossaries ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
         review_columns = {
             row[1] for row in conn.execute('PRAGMA table_info(chunk_reviews)')
         }
@@ -4605,7 +4607,8 @@ def _store_workspace_glossary(conn, context, glossary: str) -> None:
             document_fingerprint, source_lang, target_lang, glossary, updated_at
         ) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(document_fingerprint, source_lang, target_lang)
-        DO UPDATE SET glossary = excluded.glossary, updated_at = CURRENT_TIMESTAMP
+        DO UPDATE SET glossary = excluded.glossary, updated_at = CURRENT_TIMESTAMP,
+                      revision = workspace_glossaries.revision + 1
         ''',
         (*context, glossary),
     )
@@ -6279,6 +6282,7 @@ def prepare():
                 }
                 yield jobs.complete_preparation(
                     prepare_id, context, result, checkpoint.signature if checkpoint else None,
+                    empty_revision=initial.get('empty_draft_revision'),
                 )
             except GeneratorExit:
                 event = {'progress': last_progress, 'stage': current_stage, 'backend': glossary_backend,

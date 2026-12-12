@@ -102,10 +102,9 @@ def reservation(path, book_id):
         guard.release()
 
 
-def view(path, conn, book_id, shared, page=0):
-    _,_,job = find(conn, book_id, shared)
+def effective_state(path, book_id, job):
     if not job:
-        return {'state':'idle'}
+        return 'idle'
     state=job['state']
     if state in ('running','pausing'):
         try:
@@ -113,6 +112,14 @@ def view(path, conn, book_id, shared, page=0):
                 state='interrupted'
         except store.CharacterError:
             pass
+    return state
+
+
+def view(path, conn, book_id, shared, page=0):
+    _,_,job = find(conn, book_id, shared)
+    state = effective_state(path, book_id, job)
+    if not job:
+        return {'state': state}
     packets=[dict(r) for r in conn.execute(
         """SELECT seq,chapter,start,stop,state,(SELECT count(*) FROM character_proposals s WHERE s.job=p.job
            AND s.seq=p.seq AND s.state='invalid') AS rejected FROM character_packets p WHERE job=? ORDER BY chapter,start""",(job['id'],))]

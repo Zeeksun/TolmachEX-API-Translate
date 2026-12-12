@@ -119,6 +119,30 @@ def test_detached_preparation_keeps_the_result_and_existing_draft(workspace, mon
         assert conn.execute('SELECT count(*) FROM workspace_jobs').fetchone() == (1,)
 
 
+@pytest.mark.parametrize(('initial', 'edit', 'applied'), [
+    ('', None, True), ('  \n', None, True), ('', '', False),
+    ('', 'Darcy => Hand edit', False), ('Darcy => Original', None, False),
+])
+def test_preparation_fills_only_an_unchanged_empty_draft(workspace, monkeypatch, initial, edit, applied):
+    client, database = workspace
+    url = '/workspace-glossary/' + FINGERPRINT
+    def save(text):
+        assert client.put(url, json={'sourceLanguage':'en', 'targetLanguage':'ru', 'glossary':text}).status_code == 200
+    save(initial)
+    provider = ControlledProvider()
+    monkeypatch.setattr(requests, 'post', provider.post)
+    assert client.post('/prepare', data=_form()).status_code == 202
+    if edit is not None:
+        save(edit)
+    provider.released.set()
+    result = _await_result(client)
+    assert result['draft_applied'] is applied
+    want = result['glossary'] if applied else (initial if edit is None else edit)
+    assert 'Meryton => Меритон' in result['glossary']
+    assert client.get(url + '?sourceLanguage=en&targetLanguage=ru').json['glossary'] == want
+    assert len(provider.calls) == 2
+
+
 def test_restart_sees_an_abandoned_job_and_a_completed_result_independently(workspace, monkeypatch):
     client, database = workspace
     jobs = WorkspaceJobs(database)
@@ -208,6 +232,10 @@ def test_logs_navigation_shows_running_and_finished_preparation_in_edge(workspac
     if not edge.is_file():
         pytest.skip('Microsoft Edge is unavailable')
 
+    client, _ = workspace
+    assert client.put('/workspace-glossary/' + FINGERPRINT, json={
+        'sourceLanguage': 'en', 'targetLanguage': 'ru', 'glossary': '',
+    }).status_code == 200
     provider = ControlledProvider()
     monkeypatch.setattr(requests, 'post', provider.post)
     done = threading.Event()
@@ -242,6 +270,12 @@ async function main() {
     id('fileInput').files = files.files;
     id('fileInput').dispatchEvent(new Event('change', {bubbles:true}));
     await until(() => !id('prepareBtn').disabled, 'Prepare did not become available');
+    id('glossary').value = 'Darcy => My temporary wording';
+    id('glossary').dispatchEvent(new Event('input',{bubbles:true}));
+    await until(async () => (await (await fetch('__DRAFT__')).json()).glossary.includes('temporary wording'),
+                'Manual glossary did not save');
+    id('glossary').value = '';
+    id('glossary').dispatchEvent(new Event('input',{bubbles:true}));
     id('prepareBtn').click();
     await until(() => id('progressSection').style.display === 'block' && !id('stopPrepare').hidden, 'Job did not start');
     for (const page of ['/logs.html','/settings.html','/logs.html']) {

@@ -163,19 +163,9 @@
     });
     by('prep-start').onclick=run(async()=>{
         if(!book || !mayLeave())return;
-        const provider=tolmachPrefs.getItem('glossaryBackend') || 'ollama';
-        const body={provider,collection:prepScope(),model:tolmachPrefs.getItem('generalInstructModel')};
-        if(provider==='custom_api'){
-            const base=tolmachPrefs.getItem('glossaryApiBaseUrl') || defaultApiBase, format=tolmachPrefs.getItem('glossaryApiFormat') || 'chat_completions';
-            body.model=tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna';
-            if(!base || !body.model)throw Error(tr('provider'));
-            const pending=prepState?.packets?.find(p=>p.state==='sent');
-            if(!confirm((pending?tr('retry_decision')+'\n':'')+tr('confirm_external')+' · '+body.model))return;
-            Object.assign(body,{baseUrl:base,format,effort:tolmachPrefs.getItem('glossaryApiReasoningEffort') || 'auto',
-                key:browserApiKey('glossary',base,format),confirmExternal:true});
-            if(pending)body.retry=[prepState.job,pending.seq];
-        }
-        if(!body.model)throw Error(tr('provider'));
+        const seq = serial;
+        const body = await characterPreparationRequest(prepScope(), prepState);
+        if (!body || seq !== serial) return;
         await fetchData(prepUrl('/start'),post(body));await refreshPreparation();
     });
     async function reload(preferred = by('book').value) {
@@ -404,8 +394,14 @@
         const q=new URLSearchParams(location.search);
         if(q.get('name')) {
             const selectedGlossary=await api('open',{name:q.get('name'),sourceLanguage:q.get('sourceLanguage'),targetLanguage:q.get('targetLanguage')});
+            if (q.has('collection')) {
+                const info = await fetchData(root + '/overview?' + new URLSearchParams({
+                    ...scope(selectedGlossary), shared:selectedGlossary.name}));
+                if (info.collection !== q.get('collection')) throw Error(tr('stale'));
+            }
             loadDraft(selectedGlossary);
         }
+        if (q.get('review') === '1') prepBox.open = true;
         tab(true);
     })();
 })();
