@@ -108,8 +108,9 @@ def decode_entity(entity, idx, job, seq, known, text, chapter, start, lang, reje
         raise ValueError('invalid entity')
     name = store.clean(entity['name'], 180, True)
     kind, relation, ref = entity['kind'], entity['relation'], entity['reference']
+    catalog_name=relation in ('same','uncertain') and any(c['id']==ref and key(c['name'])==key(name) for c in known)
     if (kind not in KINDS or relation not in ('new','same','uncertain','distinct')
-            or not isinstance(ref, str) or not surface_in(name,text)
+            or not isinstance(ref, str) or not (surface_in(name,text) or catalog_name)
             or not isinstance(entity['facts'], list) or not 1 <= len(entity['facts']) <= 100):
         raise ValueError('invalid identity')
     # A bare office without a named referent stays in individual review even when
@@ -126,15 +127,16 @@ def decode_entity(entity, idx, job, seq, known, text, chapter, start, lang, reje
             if span not in ('passage','chapter','book'):
                 raise ValueError('invalid scope')
             row = anchored({k:v for k,v in fact.items() if k != 'scope'} | {'name':name},
-                           text,chapter,start,lang)
+                           text,chapter,start,lang,catalog_name=catalog_name)
             row.update(unit=ident, scope=span)
-            if row['field'] in ('role','title','speaker','address'):
+            if row['field'] in ('role','title','speaker','address') or context_only(row['mention'],lang) and row['field'] not in store.GRAMMAR:
                 row['scope']='passage'
             if row['field'] in ('alias','surname','callsign','title','role') and row['basis']=='direct':
                 forms.append(row['mention'])
             facts.append(row)
-        except (ValueError,TypeError):
-            rejected.append({'entry':f'{idx}.{n}', 'reason':'invalid evidence'})
+        except (ValueError,TypeError) as exc:
+            reason=str(exc) if isinstance(exc,ValueError) and type(exc) is ValueError else 'invalid fields'
+            rejected.append({'entry':f'{idx}.{n}', 'reason':reason})
     if not facts:
         raise ValueError('no anchored evidence')
     # A model reference is necessary but insufficient. A shared surname or rank
@@ -148,7 +150,7 @@ def decode_entity(entity, idx, job, seq, known, text, chapter, start, lang, reje
             matches.append(item)
     strong = [item['id'] for item in matches if item['kind'] not in WEAK and
               (key(item['name']) in direct or direct.intersection(key(f) for f in item.get('distinctive',[])))]
-    target = ref if relation=='same' and strong==[ref] else None
+    target = ref if relation=='same' and surface_in(name,text) and strong==[ref] else None
     bridge=entity.get('bridge')
     verified=None
     if relation=='same' and isinstance(bridge,dict) and set(bridge)=={'previous','current','clue','reason'}:
@@ -173,7 +175,7 @@ def decode_entity(entity, idx, job, seq, known, text, chapter, start, lang, reje
     proof=next(({k:r[k] for k in ('chapter','offset','quote')} for r in facts
                 if r['basis']=='direct' and len(r['quote'])<=350 and surface_in(name,r['quote'])),None)
     disputed = not target and (relation in ('same','uncertain') or kind in WEAK or (matches and relation!='distinct'))
-    unit = dict(name=name, kind=kind, forms=list(dict.fromkeys(forms)), target=target,
+    unit = dict(name=name, kind=kind, distinctFrom=ref if relation=='distinct' and any(c['id']==ref for c in known) else '', forms=list(dict.fromkeys(forms)), target=target,
                 distinctive=sorted({r['mention'] for r in facts if r['field'] in ('alias','callsign') and r['basis']=='direct' and r['scope']=='book'}),
                 proof=proof,bridge=verified,disputed=bool(disputed), candidates=[item['id'] for item in matches])
     return ident,unit,facts
@@ -267,11 +269,16 @@ def project(conn, book, shared, job, detail):
             u['disputed']=True
             u['candidates']=sorted(set(u['candidates']) | others)
     result = []
-    previously_accepted = dict(conn.execute("""SELECT json_extract(body,'$.unit'),card FROM character_proposals
-        WHERE job=? AND state='accepted' AND card IS NOT NULL""",(job,)))
+    accepted_by_unit=defaultdict(set)
+    for uid,card in conn.execute("""SELECT json_extract(body,'$.unit'),card FROM character_proposals
+        WHERE job=? AND state='accepted' AND card IS NOT NULL""",(job,)):
+        accepted_by_unit[uid].add(card)
+    previously_accepted={uid:next(iter(ids)) for uid,ids in accepted_by_unit.items() if len(ids)==1}
     for root,rows in pending.items():
         unit = units.get(root,units[rows[0][2]])
-        existing = cards.get(root) or cards.get(previously_accepted.get(root))
+        resolved={card for _,_,uid in rows for card in accepted_by_unit[uid]}
+        existing=(cards.get(root) or cards.get(previously_accepted.get(root)) or
+                  (cards.get(next(iter(resolved))) if len(resolved)==1 else None)) if len(resolved)<=1 else None
         names=[units[uid]['name'] for _,_,uid in rows if units[uid]['kind']=='name']
         name = existing['name'] if existing else max([unit['name'],*names],key=lambda n:(len(n.split()),len(n)))
         facts, aliases, evidence, scoped = {}, [], [], []
@@ -279,6 +286,8 @@ def project(conn, book, shared, job, detail):
         differences=[]
         unstable = any(units[uid]['disputed'] for _,_,uid in rows) or (root not in units and root not in cards)
         targets = {i for _,_,uid in rows for i in units[uid]['candidates']}
+        if len(resolved)>1:
+            targets.update(resolved);unstable=True
         choices = [{'id':i,'name':cards[i]['name'] if i in cards else units[i]['name']}
                    for i in sorted(targets) if i in cards or i in units]
         contextual = unit['kind'] in ('role','title','speaker') or context_only(name,detail['sourceLanguage'])

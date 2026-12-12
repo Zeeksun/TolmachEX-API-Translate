@@ -1362,5 +1362,9 @@
   "characters.review_pending": "Consultez le rapport pour les faits en suspens.",
   "characters.legacy_invalid": "La version précédente n’a pas conservé la réponse originale de ce lot.",
   "characters.no_response": "Aucune décision enregistrée. Ce fait peut être revu séparément.",
-  "characters.nothing_saved": "Aucune décision enregistrée pour cette version. Actualisez l’aperçu."
+  "characters.nothing_saved": "Aucune décision enregistrée pour cette version. Actualisez l’aperçu.",
+  "cards.noGrammar": "Nom établi. Les données grammaticales restent à confirmer.",
+  "cards.pendingAdditions": "Compléments à vérifier",
+  "cards.appliedFacts": "Informations approuvées",
+  "cards.grammarCounts": "Grammaire confirmée · {withGrammar}. Identité seule · {identityOnly}."
 }

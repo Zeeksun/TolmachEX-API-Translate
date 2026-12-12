@@ -11,10 +11,18 @@ from frontier_glossary import PROVIDERS, _api_key, _model_id, FrontierGlossaryEr
 import frontier_review
 from translation_api import build_translation_api_config, call_model_api, TranslationAPIError
 
-FIELDS=('id','action','name','target','value','proof','reason')
-SCHEMA={'type':'object','additionalProperties':False,'required':['decisions'],'properties':{
-    'decisions':{'type':'array','items':{'type':'object','additionalProperties':False,'required':list(FIELDS),
-        'properties':{k:({'type':'string','enum':list(verify.OPS)} if k=='action' else {'type':'string'}) for k in FIELDS}}}}}
+def schema_object(fields):
+    return dict(type='object',additionalProperties=False,required=list(fields),properties=fields)
+
+
+STRING={'type':'string'}
+PROOF={'type':'array','items':STRING}
+ATTRIBUTION=dict(proof=PROOF,reason=STRING,support={'type':'string','enum':list(verify.protocol.SUPPORT)})
+DECISION=schema_object(dict(id=STRING,action={'type':'string','enum':list(verify.OPS)},name=STRING,target=STRING,value=STRING,**ATTRIBUTION))
+GRAMMAR=schema_object(dict(row=STRING,field={'type':'string','enum':['pronouns','number','agreement']},value=STRING,
+                           scope={'type':'string','enum':['passage','chapter','book']},**ATTRIBUTION))
+LINK=schema_object(dict(source=STRING,target=STRING,**ATTRIBUTION))
+SCHEMA=schema_object(dict(decisions={'type':'array','items':DECISION},links={'type':'array','items':LINK},grammar={'type':'array','items':GRAMMAR}))
 
 
 def profile(body):

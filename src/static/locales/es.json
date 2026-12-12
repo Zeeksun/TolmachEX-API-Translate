@@ -1362,5 +1362,9 @@
   "characters.review_pending": "Consulte el informe para los datos pendientes.",
   "characters.legacy_invalid": "La versión anterior no conservó la respuesta original de este lote.",
   "characters.no_response": "Sin decisión guardada. Puede revisar este dato por separado.",
-  "characters.nothing_saved": "No hay decisiones guardadas para esta revisión. Actualice la vista previa."
+  "characters.nothing_saved": "No hay decisiones guardadas para esta revisión. Actualice la vista previa.",
+  "cards.noGrammar": "Nombre identificado. Los datos gramaticales siguen sin confirmar.",
+  "cards.pendingAdditions": "Adiciones pendientes",
+  "cards.appliedFacts": "Datos aprobados",
+  "cards.grammarCounts": "Con gramática confirmada · {withGrammar}. Solo identidad · {identityOnly}."
 }

@@ -1358,5 +1358,9 @@
   "characters.review_pending": "请在核查报告中查看待定事实。",
   "characters.legacy_invalid": "旧版未保留此批次的原始回复。",
   "characters.no_response": "此事实没有已保存的决定，可单独核查。",
-  "characters.nothing_saved": "当前修订没有可用的已保存决定，请刷新预览。"
+  "characters.nothing_saved": "当前修订没有可用的已保存决定，请刷新预览。",
+  "cards.noGrammar": "姓名已确认，语法信息尚待核实。",
+  "cards.pendingAdditions": "待审核补充信息",
+  "cards.appliedFacts": "已确认的信息",
+  "cards.grammarCounts": "语法已确认 · {withGrammar}。仅确认身份 · {identityOnly}。"
 }

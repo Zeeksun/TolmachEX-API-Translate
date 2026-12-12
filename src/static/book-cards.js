@@ -76,7 +76,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         }
         detail.append(box);
     }
-    function show(group,card) {
+    function show(group,card,pending=[]) {
         open([card.name,group?.translation || card.translations?.[card.name]].filter(Boolean).join(' · '));
         detail.append(el('p',tags(group,card).map(tr).join(' · ')));
         const locked=overview.locked;
@@ -109,7 +109,17 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             detail.append(el('p',(group.choices.find(c=>c.id===a.target)?.name || tr('unresolved'))+' · '+a.reason));
             a.quotes.forEach(q=>detail.append(el('blockquote',q)));
         }
+        if(!group && !['agreement','pronouns','number'].some(k=>card.facts[k]))detail.append(el('p',tr('noGrammar')));
         evidence(card);
+        if(pending.length){
+            detail.append(el('h3',tr('pendingAdditions')));
+            for(const g of pending){
+                const summary=[...new Set([...Object.keys(g.card.facts),...g.differences.map(x=>x.field)])].map(k=>character(k));
+                const button=el('button',[g.name,...summary].join(' · '));
+                button.type='button';button.onclick=()=>{show(g,g.card);action(tr('appliedFacts'),()=>show(null,card,pending));};
+                detail.append(button);
+            }
+        }
         if(group) {
             const candidates=group.contextual && !group.choices.length
                 ? page.cards.filter(c=>!c.parent && !c.bindingConflict) : group.choices;
@@ -145,17 +155,29 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         filter.replaceChildren(...filters.map(k=>new Option(tr(k),k)));filter.value=saved || 'all';
         const list=by('bookCardList'), query=by('cardQuery').value.toLocaleLowerCase();
         list.replaceChildren();
-        const all=[...(page?.groups || []).map(g=>[g,g.card]),...(page?.cards || []).map(c=>[null,c])];
-        for(const [g,c] of all){
-            const status=tags(g,c),translated=g?.translation || c.translations?.[c.name];
-            const forms=[...new Set([...c.aliases,...(c.scopedForms || []).map(s=>s.form)])];
-            if(filter.value!=='all' && !status.includes(filter.value) || ![c.name,translated,...forms].join(' ').toLocaleLowerCase().includes(query))continue;
+        const groups=page?.groups || [];
+        const cards=page?.cards || [];
+        const identities=new Set(cards.map(c=>c.id)), attached=new Map(), all=[];
+        for(const g of groups){
+            const id=g.target;
+            if(identities.has(id)){
+                if(!attached.has(id))attached.set(id,[]);
+                attached.get(id).push(g);
+            } else all.push({group:g,card:g.card,pending:[]});
+        }
+        for(const card of cards)all.push({group:null,card,pending:attached.get(card.id)||[]});
+        for(const {group:g,card:c,pending} of all){
+            const status=[...new Set([...tags(g,c),...pending.flatMap(p=>tags(p,p.card))])];
+            const translated=g?.translation || c.translations?.[c.name];
+            const forms=[...new Set([c,...pending.map(p=>p.card)].flatMap(x=>[...x.aliases,...(x.scopedForms||[]).map(s=>s.form)]))];
+            const names=[c.name,translated,...pending.flatMap(p=>[p.name,p.translation]),...forms];
+            if(filter.value!=='all' && !status.includes(filter.value) || !names.join(' ').toLocaleLowerCase().includes(query))continue;
             const button=el('button',[c.name,translated].filter(Boolean).join(' → '));button.type='button';
-            button.append(el('small',[...status.map(tr),displayFact('agreement',c.facts.agreement?.value),...forms.slice(0,3)].filter(Boolean).join(' · ')));
-            button.onclick=()=>show(g,c);list.append(button);
+            const grammar=['agreement','pronouns','number'].filter(k=>c.facts[k]).map(k=>displayFact(k,c.facts[k].value));
+            button.append(el('small',[...status.map(tr),...grammar,...forms.slice(0,3)].filter(Boolean).join(' · ')));
+            button.onclick=()=>show(g,c,pending);list.append(button);
         }
         if(!list.children.length)list.append(el('p',tr(all.length?'noMatch':'empty')));
-        const groups=page?.groups || [];
         by('acceptBookCards').disabled=overview?.locked || !groups.some(g=>!g.issues.length);
         by('verifyBookCards').disabled=!groups.length || overview?.locked || overview?.busy;
         by('verificationReports').hidden=!page?.reports?.length;
@@ -235,6 +257,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             const report=item.report,box=el('details','');
             box.append(el('summary',i18n.t('cards.verifyCounts',report)));
             for(const [code,count] of Object.entries(report.issues||{}))box.append(el('p',characterPreparationReason(code)+' · '+count));
+            if(report.withGrammar!=null)box.append(el('p',i18n.t('cards.grammarCounts',report)));
             if(item.state==='undone')box.append(el('p',tr('undone')));
             if(report.input!=null || report.output!=null)box.append(el('p',i18n.t('home.glossary_api_usage',{input:report.input??'—',output:report.output??'—'})));
             const log=el('section','');
@@ -252,6 +275,8 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                         log.append(el('p',[d.name,tr('decision_'+d.action),'§ '+d.chapter,change,
                             d.technical?characterPreparationReason(d.technical):d.reason==='identity_link'?character('identity_link'):d.reason==='evidence'?character('evidence'):d.reason==='conflict'?tr('conflict'):d.reason].filter(Boolean).join(' · ')));
                         if(d.proof)log.append(el('blockquote',d.proof));
+                        for(const fact of d.grammar||[])log.append(el('p',[character(fact.field),displayFact(fact.field,fact.value),
+                            fact.applied?tr('appliedFacts'):tr('attention'),fact.applied?fact.reason:characterPreparationReason(fact.reason)].join(' · ')));
                     }
                     loaded=true;
                 } catch(error){log.textContent=error.message;} finally{loading=false;}

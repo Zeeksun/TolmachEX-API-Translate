@@ -7,6 +7,7 @@ import time
 import uuid
 
 import character_review_packet as protocol
+import character_semantics as semantics
 import character_drafts as drafts
 import character_prepare as prep
 import character_store as store
@@ -116,6 +117,7 @@ def plan(conn,book,shared,only=None):
     people,index=index_people(detail,groups)
     seen=dict(conn.execute('SELECT proposal,signature FROM character_verify_seen WHERE job=?',(job['id'],)))
     edits=set(r[0] for r in conn.execute('SELECT root FROM character_draft_edits WHERE job=?',(job['id'],)))
+    distinct={uid:json.loads(body).get('distinctFrom') for uid,body in conn.execute('SELECT id,body FROM character_units WHERE job=?',(job['id'],))}
     packets=[]; group_count=0; disputes=0; signatures={}
     # Index extracted proof and one sentence on either side once for the complete book.
     passages=defaultdict(list)
@@ -143,9 +145,15 @@ def plan(conn,book,shared,only=None):
             if ident not in people:
                 continue
             p=people[ident]; card=p['card']
+            proofs=card['evidence']
+            located=[]
+            for e in [*proofs[:1],*proofs[-1:],*proofs]:
+                a={k:e[k] for k in ('chapter','offset','quote')}
+                if a not in located:located.append(a)
+                if len(located)==3:break
             related.append(dict(id=ident,name=p['name'],aliases=card['aliases'][:12],canonical=p['canonical'],
                                 shared=p['shared'],facts={k:v['value'] for k,v in card['facts'].items()},
-                                evidence=card['evidence'][:2]))
+                                evidence=located))
         # Oversized candidate neighbourhoods cannot be safely resolved by truncating to the first match.
         crowded=len(related)>12
         if crowded:
@@ -153,6 +161,7 @@ def plan(conn,book,shared,only=None):
         manifest=dict(project=root,name=group['name'],canonical=group['translation'],target=group['target'],
                       contextual=group['contextual'],issues=group['issues'],related=related,crowded=crowded,
                       language=detail['targetLanguage'],terminology=[canon[k] for k in sorted({drafts.key(f) for f in spellings}) if k in canon][:32])
+        manifest['distinct']=sorted({distinct[uid] for rid in group['rows'] if (uid:=raw[rid].get('unit')) and distinct.get(uid)})
         base=approved.get(group['target'])
         if base:
             manifest['approved']=dict(name=base['name'],aliases=base['aliases'][:20],shared=bool(base.get('inherited')),
@@ -173,7 +182,7 @@ def plan(conn,book,shared,only=None):
             fact=raw[ident]; ch=fact['chapter']; pos=fact['offset']
             item={k:fact[k] for k in ('name','mention','field','value','basis','chapter','offset','quote')}
             item.update(id=ident,scope=fact.get('scope','passage'),
-                        context=chapters[ch-1][max(0,pos-140):pos+len(fact['quote'])+140])
+                        contextStart=max(0,pos-360),context=chapters[ch-1][max(0,pos-360):pos+len(fact['quote'])+360])
             signature=store.digest([item,manifest])
             if not only and signature==seen.get(ident):
                 continue
@@ -239,13 +248,35 @@ def apply_answers(conn,book,shared,run,packets,original):
             old=conn.execute(sql,args).fetchone()
             journal[table][ident]=list(old) if old else None
     # Establish terminal destinations from the complete answer graph before applying either side of an edge.
+    distinct_targets={p['project']:set(p.get('distinct',[])) for p,_ in packets}
+    links=defaultdict(dict)
+    for project,answers in packets:
+        for d in answers.values():
+            if d.get('link'):
+                links[project['project']][d['target']]=d['link']
+    for project,answers in packets:
+        candidates=links[project['project']]
+        for ident,d in list(answers.items()):
+            if not candidates or d['action'] in ('defer','reject','split'):continue
+            if len(candidates)!=1 or d['target'] and d['target'] not in candidates:
+                answers[ident]=protocol.deferred(d,'identity_link')
+            elif not d.get('link'):
+                d['target'],d['link']=next(iter(candidates.items()))
     destinations=defaultdict(set)
     for p,answers in packets:
         for d in answers.values():
             if d['action'] not in ('defer','reject'):
                 destinations[p['project']].add(d['target'] or p['project'])
-    incomplete_identities={p['project'] for p,answers in packets for r in p['rows']
-                           if answers[r['id']].get('issue') and r['field'] in ('mention','surname','alias','callsign','title','role')}
+    # Complementary abbreviated designations may both point to the same full-name anchor.
+    # A different full personal name remains a competing identity even if the model nominates it too.
+    companions=defaultdict(set)
+    for src,targets in destinations.items():
+        if len(targets)!=1 or src not in groupmap:continue
+        dst=next(iter(targets))
+        if dst==src or dst not in people or src in existing:continue
+        words={w for w in drafts.key(groupmap[src]['name']).split() if not drafts.context_only(w,detail['sourceLanguage'])}
+        if words and words<=set(drafts.key(people[dst]['name']).split()):
+            companions[dst].add(src)
     competing=defaultdict(set)
     for packet,answers in packets:
         for r in packet['rows']:
@@ -254,6 +285,11 @@ def apply_answers(conn,book,shared,run,packets,original):
                 destination=d['target'] or packet['target'] or packet['project']
                 person=d['name'] if d['action']=='split' else ''
                 competing[destination,person,r['field']].add(d['value'])
+    for packet,answers in packets:
+        for d in answers.values():
+            if d['action'] not in ('defer','reject'):
+                for extra in d.get('grammar',[]):
+                    competing[d['target'] or packet['target'] or packet['project'],d['name'] if d['action']=='split' else '',extra['field']].add(extra['value'])
     confirmed=set(); merged=set(); corrected=set(); rejected=set(); held=set()
     assigned={}; splits={}
     # Resolve row-local approvals first; an edge may only attach to a real, validated terminal.
@@ -283,18 +319,33 @@ def apply_answers(conn,book,shared,run,packets,original):
                 ch,pos=matches.pop()
                 link_anchor=dict(chapter=ch,offset=pos,quote=proof,field='source')
                 anchored=True
+        anchors=semantics.source_anchors(d,chapters)
+        actor=people[dest]['name'] if dest in people else name
+        semantic=semantics.attributable(d,anchors,actor,fact['mention'])
+        local_proof=any(a['chapter']==r['chapter'] and a['offset']<r['offset']+len(quote)
+                        and r['offset']<a['offset']+len(a['quote']) for a in anchors)
+        if semantic and local_proof:
+            anchored=True
+        relation=d.get('link') or d
+        identity_anchors=semantics.source_anchors(relation,chapters)
+        same_cast={i for i in companions[dest] if drafts.key(people[i]['name'])!=drafts.key(packet['name'])}
+        edge=dest in people and semantics.contextual_link(relation,identity_anchors,packet['name'],actor,people,{root,dest}|same_cast)
+        if edge and local_proof and any(semantics.contains(fact['mention'],a['quote']) for a in anchors):
+            semantic=bool(d.get('support') and d['support']!='uncertain' and d['reason'].strip())
+            anchored=True
         if op not in ('reject','defer'):
             conflict=len(competing[target,name if op=='split' else '',field])>1
-            safe=not conflict and anchored and not packet['crowded'] and bool(name) and len(name)<=180
+            safe=d.get('support')!='uncertain' and not conflict and anchored and not packet['crowded'] and bool(name) and len(name)<=180
             attested_form=field in ('mention','surname','alias','callsign','title','role') and dest in people and link_anchor and identity_proof(fact['mention'],people[dest]['name'],proof)
-            safe=safe and (fact['basis']=='direct' or attested_form or op=='correct' or op=='split' and name==fact['mention']) and not fact.get('original')
+            safe=safe and (fact['basis']=='direct' or attested_form or semantic and local_proof or op=='correct' or op=='split' and name==fact['mention']) and not fact.get('original')
             if root in existing and dest and dest!=root:
                 # Reviewing an extracted project must never reassign an already approved identity.
                 safe=False
             if op in ('merge','supplement') or dest and dest!=root:
+                safe=safe and dest not in packet.get('distinct',[]) and root not in distinct_targets.get(dest,set())
                 safe=safe and dest in choices and destinations[root]=={dest} and not destinations.get(dest,set())-{dest}
-                safe=safe and root not in incomplete_identities and (dest in existing or dest in confirmed and dest not in incomplete_identities)
-                safe=safe and dest in people and identity_proof(fact['name'],people[dest]['name'],proof)
+                safe=safe and (dest in existing or dest in confirmed)
+                safe=safe and dest in people and (edge or any(identity_proof(fact['name'],actor,a['quote']) for a in identity_anchors) or identity_proof(fact['name'],actor,proof))
                 safe=safe and not any(pid!=dest and p['name']==people[dest]['name'] for pid,p in people.items())
                 name=people[dest]['name'] if dest in people else name
             elif op=='split':
@@ -307,18 +358,23 @@ def apply_answers(conn,book,shared,run,packets,original):
                     drafts.key(c['name'])!=drafts.key(name) for c in group['choices'] if c['id']!=root)
                 safe=safe and name==group['name'] and not group['contextual'] and (
                     not group['choices'] or bool(group['target']) or full_anchor)
-                safe=safe and (prep.surface_in(name,quote) or bool(group['links']))
+                safe=safe and (prep.surface_in(name,quote) or bool(group['links']) or semantic and local_proof)
             safe=safe and not drafts.context_only(name,detail['sourceLanguage'])
+            if field in ('mention','title','role','address','alias') and drafts.context_only(fact['mention'],detail['sourceLanguage']):
+                safe=safe and len(re.findall(r'(?<!\w)'+re.escape(fact['mention'])+r'(?!\w)',quote,re.I))==1
             if field in ('alias','callsign') and r['scope']=='book':
                 other_owners={i for i,c in existing.items() if drafts.key(fact['mention']) in
                               {drafts.key(f) for f in (c['name'],*c['aliases'])}}
                 safe=safe and not other_owners-{target}
             if field in ('alias','callsign','surname','role','title') and fact['mention']!=name:
-                safe=safe and (identity_proof(name,fact['mention'],proof) or
+                safe=safe and (semantic and local_proof or identity_proof(name,fact['mention'],proof) or
                     any(link['current']['quote']==quote and link['previous']['quote'] in proof for link in group['links']))
             if field=='mention' and op not in ('split','merge','supplement') and fact['mention']!=name:
-                safe=safe and identity_proof(name,fact['mention'],proof)
-            if value!=old_value:
+                safe=safe and (semantic and local_proof or identity_proof(name,fact['mention'],proof))
+            supported_grammar=semantic and local_proof and semantics.grammar_supported(field,value,d,anchors,actor,detail['sourceLanguage'])
+            if value!=old_value and supported_grammar:
+                safe=safe and op=='correct'
+            elif value!=old_value:
                 safe=safe and op=='correct' and field in store.GRAMMAR
                 try:
                     validated=prep.anchored(dict(name=fact['name'],mention=fact['mention'],field=field,value=value,
@@ -327,11 +383,11 @@ def apply_answers(conn,book,shared,run,packets,original):
                 except (ValueError,TypeError):
                     safe=False
             # A co-occurring gender marker about another person cannot justify an automatic decision.
-            if field in ('identity','agreement') and value in ('female','male','man','woman','masculine','feminine','nonbinary'):
+            if (field=='identity' or field=='agreement' and not supported_grammar) and value in ('female','male','man','woman','masculine','feminine','nonbinary'):
                 marker={'man':'man|male|boy','masculine':'man|male|boy','woman':'woman|female|girl',
                         'feminine':'woman|female|girl','nonbinary':'nonbinary|non-binary'}.get(value,re.escape(value))
                 safe=safe and bool(re.search(re.escape(fact['name'])+r'\s*(?:,|\bis\b|\bwas\b)\s*(?:an?\s+)?(?:'+marker+r')\b',quote,re.I))
-            if field=='pronouns' and detail['sourceLanguage']=='en':
+            if field=='pronouns' and not supported_grammar and detail['sourceLanguage']=='en':
                 # Require attribution to the person: an object pronoun after the name may describe someone else.
                 forms=r'\s*/\s*'.join(re.escape(f.strip()) for f in value.split('/'))
                 subject=re.escape(fact['name'])
@@ -341,9 +397,10 @@ def apply_answers(conn,book,shared,run,packets,original):
                 reason='conflict' if conflict else ('foreign_target' if dest and dest not in choices
                        else 'identity_link' if op in ('merge','supplement') else 'evidence')
                 op='defer'
-        if op=='reject' and (not anchored or fact.get('original')):
+        if op=='reject' and (not anchored or d.get('support')=='uncertain' or fact.get('original')):
             op='defer';reason='evidence'
         card_id=None
+        additions=[]
         if op not in ('reject','defer'):
             base=existing.get(target)
             if base and base.get('inherited'):
@@ -362,26 +419,62 @@ def apply_answers(conn,book,shared,run,packets,original):
                 if not bookwide and r['scope']!='chapter':
                     newfact['spans']=[anchor]
                 old=body['facts'].get(field) or (base or {}).get('facts',{}).get(field)
-                if old and (old['value']!=newval or old.get('spans') and anchor not in old['spans']
-                            or not old.get('from',1)<=r['chapter']<=old.get('to',len(chapters))):
+                if old and old['value']==newval and old.get('author')=='verification' and old.get('spans') and newfact.get('spans'):
+                    # Do not widen a user-authored or inherited fact.
+                    if field in body['facts'] and anchor not in old['spans']:
+                        old['spans'].append(anchor)
+                        old['from']=min(old['from'],r['chapter']);old['to']=max(old['to'],r['chapter'])
+                elif old and (old['value']!=newval or old.get('spans') and anchor not in old['spans']
+                              or not old.get('from',1)<=r['chapter']<=old.get('to',len(chapters))):
                     op='defer';reason='conflict'
                 elif not old:
                     body['facts'][field]=newfact
             if op!='defer':
                 evidence={**anchor,'field':field if field in store.FIELDS else ('mention' if quote==fact['mention'] else 'source')}
-                for source in (evidence,link_anchor):
+                for source in (evidence,link_anchor,*({**a,'field':'source'} for a in [*anchors,*identity_anchors])):
                     if source and source not in body['evidence']:
                         body['evidence'].append(source)
                 form=fact['mention']
                 if form!=body['name'] and prep.surface_in(form,quote):
                     kind=field if field in drafts.KINDS and field!='name' else 'alias'
-                    if kind in ('alias','callsign') and r['scope']=='book' and not drafts.context_only(form,detail['sourceLanguage']):
+                    if kind in ('alias','callsign') and field in ('alias','callsign') and r['scope']=='book' and not drafts.context_only(form,detail['sourceLanguage']):
                         if form not in body['aliases']:
                             body['aliases'].append(form)
                     else:
                         scoped=dict(**anchor,form=form,kind=kind,scope='passage')
+                        if quote.count(form)==1:
+                            scoped.update(offset=r['offset']+quote.index(form),quote=form)
                         if scoped not in body.setdefault('scopedForms',[]):
                             body['scopedForms'].append(scoped)
+                for extra in d.get('grammar',[]):
+                    k,v=extra['field'],extra['value']
+                    refs=semantics.source_anchors(extra,chapters)
+                    actual=prep.AGREEMENT.get(v,v) if k=='agreement' else v
+                    old=body['facts'].get(k) or (base or {}).get('facts',{}).get(k)
+                    ok=semantics.grammar_supported(k,v,extra,refs,name,detail['sourceLanguage'])
+                    ok=ok and len(competing[target,name if op=='split' else '',k])==1 and (not old or old['value']==actual)
+                    if old and ok:
+                        local_refs=[a for a in refs if a['chapter']==r['chapter']]
+                        whole=extra['scope']=='book' and k in ('agreement','number')
+                        start,end=(1,len(chapters)) if whole else (r['chapter'],r['chapter'])
+                        ok=(old.get('from',1)<=start and end<=old.get('to',len(chapters))
+                            and (not old.get('spans') or not whole and extra['scope']=='passage' and
+                                 local_refs and all(a in old['spans'] for a in local_refs)))
+                    additions.append(dict(field=k,value=v,applied=bool(ok),reason=extra['reason'] if ok else 'evidence',
+                                          evidence=[protocol.eid(a) for a in refs]))
+                    if not ok or old:continue
+                    whole=extra['scope']=='book' and k in ('number','agreement')
+                    at=[a for a in refs if a['chapter']==r['chapter']]
+                    if not whole and not at:
+                        additions[-1].update(applied=False,reason='evidence')
+                        continue
+                    grammar_fact={'value':actual,'from':1 if whole else r['chapter'],'to':len(chapters) if whole else r['chapter']}
+                    if not whole and extra['scope']!='chapter':
+                        grammar_fact['spans']=at
+                    body['facts'][k]=grammar_fact
+                    for a in refs:
+                        source={**a,'field':k}
+                        if source not in body['evidence']:body['evidence'].append(source)
                 try:
                     record=store.validate(body,chapters)
                 except store.CharacterError as exc:
@@ -416,9 +509,12 @@ def apply_answers(conn,book,shared,run,packets,original):
         remember('seen','SELECT * FROM character_verify_seen WHERE job=? AND proposal=?',ident,(job['id'],ident))
         conn.execute('INSERT OR REPLACE INTO character_verify_seen VALUES(?,?,?,?)',(job['id'],ident,original[ident],run))
         report['decisions'].append(dict(project=root,name=group['name'],row=ident,field=field,action=op,target=card_id,
-                                        reason=reason,chapter=r['chapter'],offset=r['offset'],evidence=d.get('evidence_id') or protocol.eid(r),technical=d.get('issue'),proof=proof if anchored else '',before=old_value,after=value if op!='defer' else old_value))
+                                        reason=reason,grammar=additions if card_id else [],chapter=r['chapter'],offset=r['offset'],evidence=d.get('evidence_id') or protocol.eid(r),technical=d.get('issue'),proof=proof if anchored else '',before=old_value,after=value if op!='defer' else old_value))
     report.update(created=sum(value is None for value in journal['cards'].values()),merged=len(merged),corrected=len(corrected),
                   rejected=len(rejected),approved=len(confirmed),unresolved=len(held))
+    report['withGrammar']=sum(bool(set(json.loads(conn.execute('SELECT body FROM character_cards WHERE book_id=? AND id=?',
+                        (book,ident)).fetchone()[0])['facts']) & {'agreement','pronouns','number'}) for ident in confirmed)
+    report['identityOnly']=len(confirmed)-report['withGrammar']
     totals=[json.loads(r[0]) for r in conn.execute('SELECT usage FROM character_verify_packets WHERE run=? AND usage IS NOT NULL',(run,))]
     for key in ('input','output','reasoning'):
         values=[u[key+'_tokens'] for u in totals if type(u.get(key+'_tokens')) is int]
@@ -448,8 +544,9 @@ def apply_answers(conn,book,shared,run,packets,original):
         problems.setdefault(code,sum(d['technical']==code for d in report['decisions']))
     report['issues']=dict(problems)
     report['rows']={op:sum(d['action']==op for d in report['decisions']) for op in OPS if any(d['action']==op for d in report['decisions'])}
-    state='completed_with_issues' if held or problems else 'completed'
-    reason=next(iter(problems),'') or ('review_pending' if held else '')
+    extra_held=any(not f['applied'] for d in report['decisions'] for f in d['grammar'])
+    state='completed_with_issues' if held or problems or extra_held else 'completed'
+    reason=next(iter(problems),'') or ('review_pending' if held or extra_held else '')
     for decision in report['decisions']:
         if decision['action'] in ('reject','defer'):
             prep.LOG.info('Character verification decision run=%s project=%s row=%s evidence=%s action=%s reason=%s',

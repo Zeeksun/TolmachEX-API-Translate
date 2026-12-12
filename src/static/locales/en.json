@@ -1362,5 +1362,9 @@
   "characters.review_pending": "See the review report for unresolved facts.",
   "characters.legacy_invalid": "The previous version did not retain this batch’s original response.",
   "characters.no_response": "No saved decision for this fact. It can be reviewed separately.",
-  "characters.nothing_saved": "No saved decisions for this revision. Refresh the preview."
+  "characters.nothing_saved": "No saved decisions for this revision. Refresh the preview.",
+  "cards.noGrammar": "Name established. Grammar has yet to be confirmed.",
+  "cards.pendingAdditions": "Pending additions",
+  "cards.appliedFacts": "Approved facts",
+  "cards.grammarCounts": "With confirmed grammar · {withGrammar}. Identity only · {identityOnly}."
 }

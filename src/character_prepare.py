@@ -60,7 +60,7 @@ def stop_reason(job, state):
     return job['reason']
 
 
-RULES = 4
+RULES = 5
 LIMIT = 3200
 AGREEMENT = {
     'feminine': 'Use feminine grammatical agreement where expressed.',
@@ -218,7 +218,7 @@ def schedule(path, book_id, shared, selected_id, profile, generate, retry_job=No
         with store.connection(path) as conn:
             book,cid,done=find(conn,book_id,shared)
             if (done and cid==selected_id and done['state']=='completed' and done['source_hash']==book['text_hash']
-                    and done['profile']==store.dump(profile) and done['rules'] in (3,RULES)):
+                    and done['profile']==store.dump(profile) and done['rules'] in (3,4,RULES)):
                 return done['id']
         raise store.CharacterError('busy',409) from None
     try:
@@ -231,7 +231,7 @@ def schedule(path, book_id, shared, selected_id, profile, generate, retry_job=No
                 raise store.CharacterError('locked',409)
             if job:
                 jid=job['id']
-                if job['source_hash']!=book['text_hash'] or job['rules'] not in (3,RULES):
+                if job['source_hash']!=book['text_hash'] or job['rules'] not in (3,4,RULES):
                     raise store.CharacterError('incompatible',409)
                 if job['profile']!=store.dump(profile):
                     raise store.CharacterError('incompatible',409)
@@ -327,6 +327,10 @@ def prompt_for(text,names,source,target,people=(),terms=()):
             'use uncertain for plausible competing links, distinct for positively distinguished namesakes, new otherwise. '
             'Prefer the fullest original name actually present. Keep pronouns, ordinary nouns and generic roles contextual; never identify them as independent people. Do not equate '
             'people by a surname, title, grammatical gender or proximity alone. New entities use an empty reference. '
+            'Extract useful grammatical number, literal pronouns and target agreement where supported by narration, '
+            'including continuous action or dialogue across sentences. Record contextual attribution as inferred. '
+            'Keep biological identity independent. Pick a literal mention in each quote, which can be a pronoun. '
+            'For a pronoun set include only forms actually present in this quote. '
             'Return {"entities":[{"name":"visible original name","kind":"name","relation":"new","reference":"",'
             '"facts":[{"field":"mention","mention":"visible original name","value":"","basis":"direct",'
             '"scope":"passage","quote":"verbatim evidence","offset":null}]}]}. '
@@ -392,25 +396,52 @@ def surface_in(form,text):
     return bool(re.search(pattern,text))
 
 
-def anchored(row,text,chapter,start,source_language):
+def anchored(row,text,chapter,start,source_language,*,catalog_name=False):
     if not isinstance(row,dict) or set(row)!={'name','mention','field','value','basis','quote','offset'}:
         raise ValueError('invalid fields')
     name=store.clean(row['name'],180,True)
     mention=store.clean(row['mention'],180,True)
     quote=row['quote']; pos=row['offset']; field=row['field']; value=store.clean(row['value'],300)
-    if (not isinstance(quote,str) or not quote.strip() or len(quote)>1000 or not surface_in(mention,quote)
-            or row['basis'] not in ('direct','inferred') or field not in (*store.FIELDS,'mention','alias','surname','callsign','role','title')):
-        raise ValueError('invalid evidence')
+    if not isinstance(quote,str) or not quote.strip() or len(quote)>1000:
+        raise ValueError('invalid quote')
+    if row['basis'] not in ('direct','inferred') or field not in (*store.FIELDS,'mention','alias','surname','callsign','role','title'):
+        raise ValueError('invalid field')
     if pos is not None and (type(pos)!=int or pos<0):
         raise ValueError('invalid offset')
     if pos is None or not text.startswith(quote,pos):
         pos=text.find(quote)
-        if pos<0 or text.find(quote,pos+1)>=0:
+        if pos<0:
+            # Whitespace/line endings in the assistant's rendition may differ from the original.
+            pattern=r'\s+'.join(re.escape(w) for w in quote.split())
+            matches=list(re.finditer(pattern,text))
+            if len(matches)!=1:
+                raise ValueError('missing or ambiguous evidence')
+            pos=matches[0].start();quote=matches[0].group()
+        elif text.find(quote,pos+1)>=0:
             raise ValueError('missing or ambiguous evidence')
+    if len(quote)>1000:
+        raise ValueError('invalid quote')
+    inferred=False
+    if field in ('surname','callsign','role','title','address') and value!=mention and surface_in(value,quote):
+        inferred=not surface_in(mention,quote)
+        mention=value
+    if field=='pronouns' and source_language=='en':
+        forms=[p.strip().casefold() for p in value.split('/')]
+        if any(f not in {'he','him','his','she','her','hers','they','them','their','theirs','it','its'} for f in forms):
+            raise ValueError('invalid pronoun')
+        witnessed=list(dict.fromkeys(f for f in forms if surface_in(f,quote.casefold())))
+        if not witnessed:raise ValueError('unverified pronoun')
+        if not surface_in(mention,quote):
+            m=re.search(r'(?<!\w)'+re.escape(witnessed[0])+r'(?!\w)',quote,re.I)
+            if m:mention=m.group();inferred=True
+        inferred=inferred or len(witnessed)!=len(forms)
+        value='/'.join(witnessed)
+    if not surface_in(mention,quote):
+        raise ValueError('mention outside quote')
     if (field=='mention' and value or field!='mention' and not value
             or field in ('alias','surname','callsign','role','title') and value!=mention or field=='alias' and name==mention or field=='agreement' and value not in AGREEMENT):
         raise ValueError('invalid value')
-    if not surface_in(name,text):
+    if not catalog_name and not surface_in(name,text):
         raise ValueError('unanchored name')
     if field=='identity' and value not in ('woman','man','nonbinary','unspecified','device','collective'):
         raise ValueError('invalid identity')
@@ -418,12 +449,7 @@ def anchored(row,text,chapter,start,source_language):
         raise ValueError('invalid number')
     if field=='address' and not surface_in(value, quote):
         raise ValueError('unverified address')
-    if field=='pronouns' and source_language=='en':
-        forms=[p.strip().casefold() for p in value.split('/')]
-        if any(f not in {'he','him','his','she','her','hers','they','them','their','theirs','it','its'}
-               or not surface_in(f,quote.casefold()) for f in forms):
-            raise ValueError('unverified pronoun')
-    basis=row['basis'] if surface_in(name,quote) else 'inferred'
+    basis=row['basis'] if not inferred and surface_in(name,quote) else 'inferred'
     # Direct is still a proposal. A title, a name or an unrelated nearby pronoun cannot establish gender.
     if field in ('identity','agreement'):
         markers={'woman':r'woman|female|girl','man':r'man|male|boy','nonbinary':r'nonbinary|non-binary',
@@ -548,6 +574,12 @@ def work(path,book_id,jid,generate,guard,shutdown):
             rejected=[]
             units=[]
             rows=validate(raw,text,ch,start,book['source_lang'],rejected,packet=(jid,idx),units=units,known=known)
+            if rejected:
+                reasons={}
+                for item in rejected:
+                    code=item['reason']
+                    reasons[code]=reasons.get(code,0)+1
+                LOG.info('Characters excluded job=%s packet=%d reasons=%s',jid,idx+1,store.dump(reasons))
             with store.connection(path) as conn:
                 conn.execute('BEGIN IMMEDIATE')
                 for uid,unit in units:

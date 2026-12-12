@@ -1368,5 +1368,9 @@
   "characters.review_pending": "راجع التقرير للاطلاع على المعلومات غير المحسومة.",
   "characters.legacy_invalid": "لم يحتفظ الإصدار السابق بالرد الأصلي لهذه الدفعة.",
   "characters.no_response": "لا يوجد قرار محفوظ لهذه المعلومة. يمكن مراجعتها على حدة.",
-  "characters.nothing_saved": "لا توجد قرارات محفوظة لهذه المراجعة. حدّث المعاينة."
+  "characters.nothing_saved": "لا توجد قرارات محفوظة لهذه المراجعة. حدّث المعاينة.",
+  "cards.noGrammar": "تم تحديد الاسم. ما زالت المعلومات النحوية بحاجة إلى تأكيد.",
+  "cards.pendingAdditions": "إضافات قيد المراجعة",
+  "cards.appliedFacts": "المعلومات المعتمدة",
+  "cards.grammarCounts": "نحو مؤكّد · {withGrammar}. هوية فقط · {identityOnly}."
 }
