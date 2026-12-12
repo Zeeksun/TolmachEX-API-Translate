@@ -33,6 +33,21 @@ def add_schema(conn):
         PRIMARY KEY(book,collection,shared), UNIQUE(local))""")
 
 
+# Closed-class pronouns and bare offices can anchor observations, never a new identity.
+CONTEXT_WORDS = set("""i me my mine myself you your yours yourself he him his himself she her hers herself it its itself
+we us our ours they them their theirs themselves someone somebody everyone nobody man woman child stranger guard
+captain commander admiral officer doctor professor chief sir madam pilot lieutenant president general
+он она оно они его её ее их я мы вы ты капитан адмирал офицер il elle ils elles lui on
+er sie es él ella ellos ellas هو هي هم""".split())
+
+
+def context_only(name, language):
+    words = key(name).split()
+    if words and words[0] in ('a','an','the'):
+        words = words[1:]
+    return len(words) == 1 and words[0] in CONTEXT_WORDS
+
+
 def key(value):
     return ' '.join(value.casefold().split())
 
@@ -99,7 +114,7 @@ def decode_entity(entity, idx, job, seq, known, text, chapter, start, lang, reje
         raise ValueError('invalid identity')
     # A bare office without a named referent stays in individual review even when
     # a model mistakenly labels the office as a proper name.
-    if lang=='en' and re.fullmatch(r'(?:the )?(?:captain|commander|admiral|officer|doctor|professor|chief|sir|madam|pilot|guard|lieutenant|president|general)',name,re.I):
+    if context_only(name,lang):
         kind='role'
     ident = store.digest([job,seq,idx,name])[:32]
     facts, forms = [], []
@@ -113,7 +128,7 @@ def decode_entity(entity, idx, job, seq, known, text, chapter, start, lang, reje
             row = anchored({k:v for k,v in fact.items() if k != 'scope'} | {'name':name},
                            text,chapter,start,lang)
             row.update(unit=ident, scope=span)
-            if row['field'] in ('role','title','speaker'):
+            if row['field'] in ('role','title','speaker','address'):
                 row['scope']='passage'
             if row['field'] in ('alias','surname','callsign','title','role') and row['basis']=='direct':
                 forms.append(row['mention'])
@@ -178,7 +193,13 @@ def review(conn, book, shared, job, *, save=False):
         if save:
             conn.execute('INSERT OR REPLACE INTO character_draft_views VALUES(?,?,?)',(job,stamp,store.dump(groups)))
     edits={r[0]:(r[1],r[2]) for r in conn.execute('SELECT root,signature,body FROM character_draft_edits WHERE job=?',(job,))}
+    reviewed=dict(conn.execute("""SELECT s.proposal,s.run FROM character_verify_seen s
+        JOIN character_proposals p ON p.job=s.job AND p.id=s.proposal WHERE s.job=? AND p.state='pending'""",(job,)))
     for group in groups:
+        outstanding=[(ident,reviewed[ident]) for ident in group['rows'] if ident in reviewed]
+        if outstanding:
+            group['issues']=sorted(set(group['issues'])|{'unresolved'})
+            group['etag']=store.digest([group['etag'],outstanding])
         group['sourceRevision']=store.digest([group['card'],group['differences'],group['choices'],group['translation']])
         if group['id'] in edits:
             original,body=edits[group['id']]
@@ -260,6 +281,9 @@ def project(conn, book, shared, job, detail):
         targets = {i for _,_,uid in rows for i in units[uid]['candidates']}
         choices = [{'id':i,'name':cards[i]['name'] if i in cards else units[i]['name']}
                    for i in sorted(targets) if i in cards or i in units]
+        contextual = unit['kind'] in ('role','title','speaker') or context_only(name,detail['sourceLanguage'])
+        if contextual and not existing:
+            unstable = True
         if unstable:
             issues.append('ambiguous')
         for ident,row,uid in rows:
@@ -320,7 +344,7 @@ def project(conn, book, shared, job, detail):
                     evidence.append(item)
         ids=[r[0] for r in rows]
         etag=store.digest([cid,detail['revision'],detail['collection'],rows,body,existing,choices])
-        result.append(dict(id=root,name=name,card=body,issues=sorted(set(issues)),choices=choices,
+        result.append(dict(id=root,name=name,card=body,contextual=contextual and not existing,issues=sorted(set(issues)),choices=choices,
                            etag=etag,rows=ids,differences=differences,links=links,target=existing and existing['id'],
                            translation=(existing or {}).get('translations',{}).get(name,'')))
     # Resolve canonical spellings for new cards too.
@@ -374,9 +398,14 @@ def decide(conn, book, shared, request):
             if len(selected)!=1 or request.get('resolve') is not True:
                 raise store.CharacterError('protected',409)
             target=request.get('target') or target
-            if target and target not in {group['target'],*(c['id'] for c in group['choices'])}:
+            choices={group['target'],*(c['id'] for c in group['choices'])}
+            if group['contextual'] and not group['choices']:
+                choices.update(c['id'] for c in detail['cards'] if not c.get('parent') and not c.get('bindingConflict'))
+            if target and target not in choices:
                 raise store.CharacterError('invalid')
         if action=='accept':
+            if group['contextual'] and not target:
+                raise store.CharacterError('unresolved',409)
             proposed=request.get('card',group['card']) if len(selected)==1 else group['card']
             proposed=store.validate(proposed,json.loads(store.book_row(conn,book)['chapters']))
             base=next((c for c in detail['cards'] if c['id']==target),None)

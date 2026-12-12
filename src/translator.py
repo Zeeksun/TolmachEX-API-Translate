@@ -390,6 +390,7 @@ def with_error_handling(f: Callable):
             return f(*args, **kwargs)
         except character_store.CharacterError as e:
             return jsonify(error_code=e.code, error={
+                'legacy_snapshot': 'This beta snapshot contains retired descriptions. Keep the existing translation and start a new job from its source, or continue in the previous beta with its pre-migration backup.',
                 'none': 'No character cards are ready. Disable character cards to translate without them.',
                 'stale': 'Character references changed. Review the current selection and start again.',
                 'locked': 'An active translation is using these character references.',

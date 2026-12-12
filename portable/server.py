@@ -142,7 +142,7 @@ class DesktopServer:
     def busy(self):
         with self.lock, self.backend.RUN_PAUSE_LOCK:
             return bool(self.active_requests or self.backend.RUN_PAUSE_EVENTS or
-                        any(t.name == 'tolmachex-character-preparation' for t in threading.enumerate()))
+                        any(t.name in ('tolmachex-character-preparation','tolmachex-character-verification') for t in threading.enumerate()))
 
     def begin_shutdown(self):
         with self.lock, self.backend.RUN_PAUSE_LOCK:
@@ -225,6 +225,8 @@ class DesktopServer:
                     db.execute('SELECT rules,source_hash FROM character_preparations LIMIT 1').fetchone()
                     db.execute('SELECT signature,state FROM character_packets LIMIT 1').fetchone()
                     db.execute('SELECT state,body FROM character_proposals LIMIT 1').fetchone()
+                    db.execute('SELECT state,report,post_stamp FROM character_verifications LIMIT 1').fetchone()
+                    db.execute('SELECT state,answer FROM character_verify_packets LIMIT 1').fetchone()
         write_json(self.updates.folder / 'boot-ok', {})
 
     def prefs(self):

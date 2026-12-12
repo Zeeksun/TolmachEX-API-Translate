@@ -12,10 +12,10 @@ import shared_glossary
 from terminology import TerminologyManager
 
 
-VERSION = 6
+VERSION = 7
 GRAMMAR = ('identity', 'pronouns', 'agreement', 'number')
-NOTES = ('character', 'voice', 'address')
-FIELDS = (*GRAMMAR, *NOTES)
+FIELDS = (*GRAMMAR, 'address')
+RETIRED = {'character', 'voice'}
 SCHEMA = (
     "CREATE TABLE character_schema(version INTEGER NOT NULL)",
     """CREATE TABLE character_books(
@@ -63,6 +63,28 @@ def exists(conn):
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_schema'").fetchone() is not None
 
 
+def without_descriptions(card):
+    clean_card = dict(card)
+    if isinstance(card.get('facts'), dict):
+        clean_card['facts'] = {k:v for k,v in card['facts'].items() if k not in RETIRED}
+    if isinstance(card.get('evidence'), list):
+        clean_card['evidence'] = [e for e in card['evidence'] if not isinstance(e, dict) or e.get('field') not in RETIRED]
+    return clean_card
+
+
+def retire_descriptions(conn):
+    for table in ('character_cards', 'character_shared_cards', 'character_draft_edits'):
+        for rowid, body in conn.execute(f'SELECT rowid,body FROM {table}'):
+            original = json.loads(body)
+            revised = without_descriptions(original)
+            if original != revised:
+                conn.execute(f'UPDATE {table} SET body=? WHERE rowid=?', (dump(revised), rowid))
+    conn.execute("DELETE FROM character_proposals WHERE json_extract(body,'$.field') IN ('character','voice')")
+    conn.execute("""UPDATE character_proposals SET body=json_remove(body,'$.original')
+                    WHERE json_extract(body,'$.original.field') IN ('character','voice')""")
+    conn.execute('DELETE FROM character_draft_views')
+
+
 def migrate(conn, path):
     from character_context import add_schema, extend_draft_locks
     from character_recheck import add_schema as add_recheck_schema
@@ -74,7 +96,7 @@ def migrate(conn, path):
     conn.execute('BEGIN IMMEDIATE')
     try:
         previous = current()
-        if previous not in (0,1,2,3,4,5,VERSION):
+        if previous not in (0,1,2,3,4,5,6,VERSION):
             raise CharacterError('schema',503)
         if previous < VERSION:
             # The write reservation serializes migrations. A separate reader backs
@@ -104,6 +126,10 @@ def migrate(conn, path):
             if previous < 4:
                 add_recheck_schema(conn)
             add_preparation_schema(conn)
+            from character_verification import add_schema as add_verification_schema
+            add_verification_schema(conn)
+            if previous:
+                retire_descriptions(conn)
             conn.execute('UPDATE character_schema SET version=?',(VERSION,))
         conn.commit()
     except BaseException:
@@ -373,11 +399,11 @@ def sync(conn, book_id, target, payload, apply):
     facts = {k: {'value': f['value'], 'author': 'user', 'protected': True}
              for k, f in card['facts'].items() if k in GRAMMAR and not f.get('spans') and f['from'] == 1 and f['to'] == len(json.loads(book['chapters']))}
     if current:
-        facts.update((k,f) for k,f in current['facts'].items() if k in NOTES)
+        facts.update((k,f) for k,f in current['facts'].items() if k == 'address')
     if payload.get('publishNotes') is True:
         chapters = len(json.loads(book['chapters']))
         facts.update((k,{'value':f['value'],'author':'user','protected':True})
-                     for k,f in card['facts'].items() if k in NOTES and not f.get('spans') and f['from']==1 and f['to']==chapters)
+                     for k,f in card['facts'].items() if k == 'address' and not f.get('spans') and f['from']==1 and f['to']==chapters)
     body = {'name': card['name'], 'aliases': card['aliases'], 'facts': facts, 'evidence': []}
     if overlay:
         body['facts']={**current['facts'],**body['facts']}

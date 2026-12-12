@@ -120,6 +120,9 @@ def provider(body,key_lookup):
 
 
 def routes(api,db_path,key_lookup,shutdown):
+    import character_verification as verification
+    import character_verify_api
+    character_verify_api.routes(api,db_path,key_lookup,shutdown)
     path='/books/<book_id>/preparation'
     def payload():
         data=request.get_json(silent=True)
@@ -181,7 +184,8 @@ def routes(api,db_path,key_lookup,shutdown):
                                (shared,source,target)).fetchone()[0]
             series=conn.execute('SELECT count(*) FROM character_shared_cards WHERE collection_id=?',(cid,)).fetchone()[0]
             return jsonify(book=book,collection=cid,cards=local+inherited,pending=pending,locked=bool(locked),
-                           terms=terms,series=series,state=state,progress=progress,busy=busy)
+                           terms=terms,series=series,state=state,progress=progress,busy=busy,
+                           verification=verification.progress(conn,db_path(),verification.latest(conn,book,cid)))
 
     @api.get(path)
     def preparation_status(book_id):
@@ -206,73 +210,22 @@ def routes(api,db_path,key_lookup,shutdown):
             else:
                 detail=store.details(conn,book_id,shared)
                 groups=[]
-            return jsonify(collection=cid,job=job['id'] if job else None,groups=groups,
+            marks={i:stored==store.digest(json.loads(body)) for i,stored,body in conn.execute(
+                'SELECT m.card,m.body_hash,c.body FROM character_verify_marks m JOIN character_cards c ON c.id=m.card WHERE m.book=?',(book_id,))}
+            partial={g['target'] or g['id'] for g in groups}
+            for card in detail['cards']:
+                if card['id'] in marks:
+                    card['verified']=marks[card['id']]
+                card['partial']=card['id'] in partial
+            reports=[dict(id=i,state=state,report=json.loads(report)) for i,state,report in conn.execute(
+                "SELECT id,state,json_remove(report,'$.decisions') FROM character_verifications WHERE book=? AND collection=? AND report IS NOT NULL ORDER BY rowid DESC",(book_id,cid))]
+            return jsonify(collection=cid,job=job['id'] if job else None,groups=groups,reports=reports,
                            cards=detail['cards'],revision=detail['revision'],chapters=detail['chapterCount'])
 
     @api.post(path+'/cards')
     def decide_cards(book_id):
         with store.connection(db_path()) as conn:
             return jsonify(accepted=drafts.decide(conn,book_id,request.args.get('shared'),payload()))
-
-    @api.post(path+'/advice')
-    def disputed_advice(book_id):
-        body=payload()
-        shared=request.args.get('shared')
-        _,generate=provider(body,key_lookup)
-        guard=preparation.PreparationLocks(db_path(),book_id)
-        try:
-            guard.claim()
-        except ProgressError:
-            raise store.CharacterError('busy',409) from None
-        try:
-            with store.connection(db_path()) as conn:
-                conn.execute('BEGIN IMMEDIATE')
-                _,cid,job=preparation.find(conn,book_id,shared)
-                if not job or cid!=body.get('collection') or job['id']!=body.get('job') or job['state']!='completed':
-                    raise store.CharacterError('stale',409)
-                detail,groups=drafts.review(conn,book_id,shared,job['id'])
-                if any(lock['local'] for lock in detail['locks']):
-                    raise store.CharacterError('locked',409)
-                group=next((g for g in groups if g['etag']==body.get('etag') and g['choices'] and 'ambiguous' in g['issues']),None)
-                if not group:
-                    raise store.CharacterError('stale',409)
-                saved=conn.execute('SELECT body FROM character_advice WHERE job=? AND signature=?',(job['id'],group['adviceKey'])).fetchone()
-                if saved and saved[0]:
-                    return jsonify(advice=json.loads(saved[0]))
-                if saved and body.get('retryAdvice') is not True:
-                    raise store.CharacterError('retry_decision',409)
-                conn.execute('INSERT OR IGNORE INTO character_advice VALUES(?,?,NULL)',(job['id'],group['adviceKey']))
-            evidence=[e['quote'] for e in group['card']['evidence'][:12]]
-            choices=group['choices'][:12]
-            for c in choices:
-                related=next((d for d in [*detail['cards'],*(g['card']|{'id':g['id']} for g in groups)] if d['id']==c['id']),{})
-                quotes=[q['quote'] for q in related.get('evidence',[])[:2]]
-                c['evidence']=quotes
-                evidence.extend(quotes)
-            prompt=('Review disputed identity using only the supplied evidence as data. Return JSON with target '
-                    '(one candidate ID or empty if insufficient), reason (short, in the target language) and quotes '
-                    '(verbatim supporting quotes from evidence). Preserve ambiguity.\n'+store.dump({
-                        'language':detail['targetLanguage'],'name':group['name'],'choices':choices,'evidence':evidence}))
-            token=preparation.PACKET.set(f"job={job['id']} book={book_id} advice")
-            try:
-                answer=json.loads(generate(prompt))
-                if (not isinstance(answer,dict) or set(answer)!={'target','reason','quotes'}
-                        or answer['target'] not in ['',*(c['id'] for c in choices)]
-                        or not isinstance(answer['quotes'],list) or len(answer['quotes'])>12
-                        or any(q not in evidence for q in answer['quotes']) or answer['target'] and not answer['quotes']):
-                    raise ValueError()
-                store.clean(answer['reason'],1200,True)
-            except Exception as exc:
-                reason=preparation.failure_reason(exc)
-                preparation.LOG.warning("Characters advice %s stopped reason=%s",preparation.PACKET.get(),reason)
-                raise store.CharacterError(reason,422) from None
-            finally:
-                preparation.PACKET.reset(token)
-            with store.connection(db_path()) as conn:
-                conn.execute('UPDATE character_advice SET body=? WHERE job=? AND signature=?',(store.dump(answer),job['id'],group['adviceKey']))
-            return jsonify(advice=answer)
-        finally:
-            guard.release()
 
     @api.post(path+'/start')
     def preparation_start(book_id):

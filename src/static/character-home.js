@@ -34,7 +34,8 @@
         i18n.write(by('characterCollection'), shared ? i18n.message('characters.home_collection',{name:shared})
             : i18n.message('characters.local'));
         const state = current?.state;
-        const running = state === 'running' || state === 'pausing';
+        const verification=current?.verification;
+        const running = [state,verification?.state].some(s=>s==='running' || s==='pausing');
         const lockedTranslation=loaded?.id===currentTranslationId && (loaded.running || ['paused','stage1_completed','in_progress'].includes(loaded.status));
         toggle.disabled=disconnected || submitting || liveStreamAttached || lockedTranslation || !!current?.locked || running || !current;
         toggle.checked=lockedTranslation ? Boolean(loaded.character_status) : Boolean(current?.locked || savedMode);
@@ -52,13 +53,14 @@
         } else by('seriesCounts').textContent='';
         const terms=watchedPreparation?.state==='running';
         start.disabled=start.disabled || terms || !!current?.busy;
-        const p=current?.progress;
+        const p=verification || current?.progress;
+        const operationState=verification?.state || state;
         const show=terms || p?.job;
         by('bookOperation').hidden=!show;
         by('pauseBookCards').hidden=!running || terms;
         if(show) {
             const meter=by('operationMeter'),parts=[];
-            by('operationName').textContent=terms?i18n.t('prepare.stage.'+watchedPreparation.stage):i18n.t('cards.title');
+            by('operationName').textContent=terms?i18n.t('prepare.stage.'+watchedPreparation.stage):i18n.t(verification?'cards.verify':'cards.title');
             if(terms && Number.isFinite(watchedPreparation.progress)) meter.value=watchedPreparation.progress;
             else if(!terms && p.total) meter.value=100*p.done/p.total;
             else meter.removeAttribute('value');
@@ -71,8 +73,9 @@
                 }
                 if(usage)parts.push(i18n.t('home.glossary_api_usage',{input:usage.input_tokens,output:usage.output_tokens}));
             } else {
-                parts.push(i18n.t('characters.prep_'+state),p.done+' / '+p.total);
-                if(state==='running' && p.stage)parts.push(i18n.t('cards.'+p.stage));
+                parts.push(verification && operationState==='undone'?i18n.t('cards.undone'):i18n.t('characters.prep_'+operationState),p.done+' / '+p.total);
+                if(verification)parts.push(i18n.t('cards.checked',{count:p.checked}));
+                if(operationState==='running' && p.stage)parts.push(i18n.t('cards.'+p.stage));
                 if(p.reason)parts.push(characterPreparationReason(p.reason));
                 if(p.uncertain)parts.push(i18n.t('characters.retry_decision'));
                 if(disconnected)parts.push(i18n.t('log.reconnecting'));
@@ -129,9 +132,10 @@
     });
     window.characterHome = {changed,render,loadedTranslation(t){loaded=t;render();},busy:()=>Boolean(current?.busy && watchedPreparation?.state!=='running')};
     by('pauseBookCards').onclick=async()=>{
-        if(!current?.progress?.job)return;
-        try{await request('/api/characters/books/'+current.book+'/preparation/pause?'+new URLSearchParams({shared:sharedGlossaryName()}),
-            {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({collection:current.collection,job:current.progress.job})});changed();}
+        const op=current?.verification || current?.progress;
+        if(!op?.job)return;
+        try{await request('/api/characters/books/'+current.book+'/preparation/'+(current.verification?'verification/':'')+'pause?'+new URLSearchParams({shared:sharedGlossaryName()}),
+            {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({collection:current.collection,job:op.job})});changed();}
         catch(e){alert(e.message);}
     };
     by('sharedGlossaryName').addEventListener('input',changed);

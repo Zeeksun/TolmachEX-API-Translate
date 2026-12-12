@@ -8,7 +8,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
     let page=null, overview=null, key='', operation=false;
     const url=(suffix='')=>'/api/characters/books/'+encodeURIComponent(overview.book)+'/preparation'+suffix+
         '?'+new URLSearchParams({shared:sharedGlossaryName()});
-    const filters=['all','confirmed','pending','inherited','conflict','attention'];
+    const filters=['all','confirmed','pending','inherited','aiApproved','partial','conflict','attention'];
     const agreementNames=new Map([
         ['Use feminine grammatical agreement where expressed.','feminine'],
         ['Use masculine grammatical agreement where expressed.','masculine'],
@@ -52,7 +52,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
     }
     function tags(group,card) {
         if(group) return ['pending',...(group.issues.length?['attention']:[]),...(group.issues.includes('conflict')?['conflict']:[])];
-        return [card.inherited?'inherited':'confirmed',...(card.bindingConflict?['conflict','attention']:[])];
+        return [card.inherited?'inherited':card.verified?'aiApproved':'confirmed',...(card.partial?['partial']:[]),...(card.bindingConflict?['conflict','attention']:[])];
     }
     async function submit(groups,kind,extra={}) {
         if(key!==scope() || !page)throw Error(character('stale'));
@@ -111,8 +111,10 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         }
         evidence(card);
         if(group) {
-            const choice=group.issues.includes('ambiguous')?select(character('prep_target'),[
-                ['','—'],['new',character('new')],...group.choices.map(c=>[c.id,c.name+' · '+c.id.slice(0,8)])]):null;
+            const candidates=group.contextual && !group.choices.length
+                ? page.cards.filter(c=>!c.parent && !c.bindingConflict) : group.choices;
+            const choice=group.issues.includes('ambiguous') && candidates.length?select(character('prep_target'),[
+                ['','—'],...(group.contextual?[]:[['new',character('new')]]),...candidates.map(c=>[c.id,c.name+' · '+c.id.slice(0,8)])]):null;
             function editedCard() {
                 const revised={...card,name:name.value.trim(),aliases:aliases.value.split('\n').map(s=>s.trim()).filter(Boolean),
                     scopedForms:scoped.filter(([f,check])=>check.checked).map(([f])=>f),nameScoped:card.nameScoped && name.value.trim()===card.name,facts:{}};
@@ -126,7 +128,8 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             action(character('accept_proposal'),async()=>{
                 if(choice && !choice.value)throw Error(character('prep_target'));
                 await submit([group],'accept',{card:editedCard(),resolve:true,target:choice?.value==='new'?null:choice?.value});
-            },locked);
+            },locked || group.contextual && !candidates.length);
+            if(group.issues.length)action(tr('verifyOne'),()=>verify(group.id),locked || overview.busy);
             action(character('prep_reject'),()=>submit([group],'reject'),locked);
         } else if(!card.inherited) {
             action(i18n.t('characters.home_review'),()=>edit({card:card.id}));
@@ -154,7 +157,8 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         if(!list.children.length)list.append(el('p',tr(all.length?'noMatch':'empty')));
         const groups=page?.groups || [];
         by('acceptBookCards').disabled=overview?.locked || !groups.some(g=>!g.issues.length);
-        by('resolveBookLinks').hidden=!groups.some(g=>g.issues.includes('ambiguous') && g.choices.length && !g.advice);
+        by('verifyBookCards').disabled=!groups.length || overview?.locked || overview?.busy;
+        by('verificationReports').hidden=!page?.reports?.length;
         for(const id of ['compareBookCards','pullBookCards','publishBookCards'])by(id).disabled=!page?.collection;
         by('addBookCard').disabled=overview?.locked || !(overview?.book || selectedFile || by('textInput')?.value.trim());
     }
@@ -202,20 +206,59 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         const chosen=select(character('name'),options.map(c=>[c.id,c.name]));
         action(character('sync'),()=>edit({card:chosen.value,sync:'1'}));
     });
-    by('resolveBookLinks').onclick=run(async()=>{
-        const groups=page.groups.filter(g=>g.issues.includes('ambiguous') && g.choices.length && !g.advice);
-        open(tr('resolve'));detail.append(el('p',i18n.t('cards.estimate',{cases:groups.length,requests:groups.length})));
-        if(groups.some(g=>g.uncertainRequest))detail.append(el('p',character('retry_decision')));
-        action(character('prep_start'),async()=>{
-            const initial=key, config=await characterPreparationRequest(page.collection,null,by('generalInstructModel').value);
-            if(!config || initial!==scope())return;
-            const job=page.job;
-            for(const g of groups){
-                if(initial!==scope() || !dialog.open)break;
-                await request(url('/advice'),post({...config,job,etag:g.etag,retryAdvice:g.uncertainRequest}));
-            }
+    async function verify(only=null) {
+        const initial=key, expectedJob=page?.job;
+        const config=frontierReviewSettings('frontier');
+        const {apiKey,...settings}=config;
+        const preview=await request(url('/verification/preview'),post({...settings,only}));
+        if(initial!==scope() || expectedJob!==page?.job)return;
+        open(tr('verify'));
+        detail.append(el('p',preview.provider+' · '+preview.model),el('p',i18n.t('cards.verifyPlan',preview)));
+        if(preview.retry)detail.append(el('p',character('retry_decision')));
+        action(tr('verify'),async()=>{
+            if(initial!==scope() || expectedJob!==page?.job)throw Error(character('stale'));
+            await request(url('/verification/start'),post({...config,only,stamp:preview.stamp,collection:preview.collection,
+                confirmExternal:true,retry:preview.retry}));
             dialog.close();refresh();
-        });
-    });
+        },!preview.count).id='confirmBookVerification';
+    }
+    by('verifyBookCards').onclick=run(()=>verify());
+    by('verificationReports').onclick=()=>{
+        open(tr('reports'));
+        for(const item of page.reports){
+            const report=item.report,box=el('details','');
+            box.append(el('summary',i18n.t('cards.verifyCounts',report)));
+            if(item.state==='undone')box.append(el('p',tr('undone')));
+            if(report.input!=null || report.output!=null)box.append(el('p',i18n.t('home.glossary_api_usage',{input:report.input??'—',output:report.output??'—'})));
+            const log=el('section','');
+            box.append(log);
+            let loading=false,loaded=false;
+            const reportUrl=url('/verification/'+encodeURIComponent(item.id)+'/report');
+            box.ontoggle=async()=>{
+                if(!box.open || loading || loaded)return;
+                loading=true;
+                try {
+                    const data=await request(reportUrl);
+                    log.replaceChildren();
+                    for(const d of data.decisions){
+                        const change=d.before!==d.after?displayFact(d.field,d.before)+' → '+displayFact(d.field,d.after):'';
+                        log.append(el('p',[d.name,tr('decision_'+d.action),'§ '+d.chapter,change,
+                            d.reason==='evidence'?character('evidence'):d.reason==='conflict'?tr('conflict'):d.reason].filter(Boolean).join(' · ')));
+                        if(d.proof)log.append(el('blockquote',d.proof));
+                    }
+                    loaded=true;
+                } catch(error){log.textContent=error.message;} finally{loading=false;}
+            };
+            if(item.state==='completed'){
+                const undo=el('button',tr('undo'));undo.disabled=overview.locked || overview.busy;
+                undo.onclick=run(async()=>{
+                    if(!confirm(tr('undo')+'?'))return;
+                    await request(url('/verification/undo'),post({job:item.id}));
+                    dialog.close();refresh();
+                });box.append(undo);
+            }
+            detail.append(box);
+        }
+    };
     return {load,clear,render,counts:()=>({groups:page?.groups?.length??0,conflicts:page?.groups.filter(g=>g.issues.includes('conflict')).length??0})};
 }

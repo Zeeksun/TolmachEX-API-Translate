@@ -97,7 +97,7 @@
             <div class="settings-columns">
             <section class="card">
                 <h2 data-i18n="settings.glossary_preparation">Glossary and character preparation</h2>
-                <p data-i18n="settings.choose_how_tolmachex_prepares_book_terminology">Terminology extraction, character cards and AI review of disputed links use these settings.</p>
+                <p data-i18n="settings.choose_how_tolmachex_prepares_book_terminology">Use these settings to extract terminology and prepare character drafts.</p>
                 <p data-i18n-rich="settings.tolmachex_loads_these_lists_automatically_from">TolmachEX loads these lists automatically from your local Ollama server.<br data-i18n-slot="1">To add a model, pull it in <a href="https://ollama.com" target="_blank" rel="noopener noreferrer" data-i18n-slot="2">Ollama</a> and reload this page; it will appear in the lists. A separate model choice is saved for each role.</p>
                 <p data-i18n-rich="settings.example_model_configuration_glossary_preparation_32">Example model configuration: Glossary preparation <code data-i18n-slot="1">gemma4:31b-cloud</code> (32.7B), Translation <code data-i18n-slot="2">translategemma:27b</code> (27.4B), Refinement <code data-i18n-slot="3">gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code data-i18n-slot="4">mistral-large-4:cloud</code>.</p>
                 <div class="form-group">
@@ -106,9 +106,9 @@
                         <option value="ollama" data-i18n="settings.local_ollama">Local Ollama</option>
                         <option value="custom_api" data-i18n="settings.custom_api">Custom API</option>
                     </select>
-                    <p class="hint" data-i18n="settings.external_api_mode_sends_the_book">The custom API receives excerpts and supporting evidence when you start preparation or request advice. Local terminology extraction also uses GLiNER and BGE-M3.</p>
+                    <p class="hint" data-i18n="settings.external_api_mode_sends_the_book">The custom API receives excerpts and supporting evidence when you start preparation. Local terminology extraction also uses GLiNER and BGE-M3.</p>
                 </div>
-                <div class="form-group" id="localGlossaryModelGroup"><label class="role-heading" for="generalInstructModel" data-i18n="settings.local_glossary_model">Local preparation model</label><select id="generalInstructModel" disabled data-i18n-tech><option data-i18n="home.loading_models" value="Loading models…">Loading models…</option></select><p class="hint" data-i18n="settings.used_only_with_local_ollama_runs">Select an installed general instruct model for preparation and advice. Character preparation requires a local Ollama model.</p></div>
+                <div class="form-group" id="localGlossaryModelGroup"><label class="role-heading" for="generalInstructModel" data-i18n="settings.local_glossary_model">Local preparation model</label><select id="generalInstructModel" disabled data-i18n-tech><option data-i18n="home.loading_models" value="Loading models…">Loading models…</option></select><p class="hint" data-i18n="settings.used_only_with_local_ollama_runs">Select an installed general instruct model for preparation. Character preparation requires a local Ollama model.</p></div>
                 <div id="externalGlossarySettings" hidden>
                     <div class="form-group"><label class="role-heading" for="glossaryApiBaseUrl" data-i18n="settings.api_base_url">API Base URL</label><input id="glossaryApiBaseUrl" type="url" spellcheck="false" placeholder="https://api.openai.com/v1" data-i18n-tech><p class="hint" data-i18n="settings.enter_the_api_root_the_selected">Enter the API root. The selected format determines the request path. Remote endpoints use HTTPS.</p></div>
                     <div class="form-group"><label class="role-heading" for="glossaryApiFormat" data-i18n="settings.api_format">API Format</label><select id="glossaryApiFormat"><option value="chat_completions" data-i18n="settings.openai_chat_completions_api">OpenAI Chat Completions API</option><option value="responses" data-i18n="settings.openai_responses_api">OpenAI Responses API</option></select></div>
@@ -170,6 +170,7 @@
             <section class="card" aria-label="Frontier verification" data-i18n-aria-label="home.frontier_verification">
                 <h2 data-i18n="settings.glossary_verification_review_desk">Glossary Verification &amp; Review Desk</h2>
                 <p data-i18n-rich="settings.used_by_verify_automatically_in_the">Used by <strong data-i18n-slot="1">Verify automatically</strong> in the Glossary and <strong data-i18n-slot="2">Review automatically</strong> in Review desk. Glossary verification uses web search and waits for your approval. Review desk sends Source, Draft, Final, and the proposed fixes; the provider chooses apply or keep and Tolmach saves those decisions automatically.</p>
+                <p data-i18n="cards.verifySettings"></p>
                 <div class="form-group">
                     <label class="role-heading" for="frontierProvider" data-i18n="settings.provider">Provider</label>
                     <select id="frontierProvider" disabled><option value="" data-i18n="settings.loading_providers">Loading providers…</option></select>

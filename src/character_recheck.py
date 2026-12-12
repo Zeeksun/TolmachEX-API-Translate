@@ -26,6 +26,8 @@ def completed(conn, job):
     if (not row or row['status'] != 'completed' or not row['final_chunks'] or not context.has_run(conn, job)
             or conn.execute('SELECT locked FROM character_runs WHERE translation_id=?',(job,)).fetchone()[0]):
         raise store.CharacterError('locked',409)
+    encoded=conn.execute('SELECT snapshot FROM character_runs WHERE translation_id=?',(job,)).fetchone()[0]
+    context.compatible(json.loads(encoded))
     return row
 
 
@@ -87,7 +89,9 @@ def inspect_chunk(conn, job, stamp, index):
     found = conn.execute('SELECT snapshot FROM character_rechecks WHERE translation_id=? AND stamp=?',(job,stamp)).fetchone()
     if not found:
         raise store.CharacterError('missing',404)
-    item = json.loads(found[0])['affected'].get(str(index))
+    packet=json.loads(found[0])
+    context.compatible(packet['snapshot'])
+    item = packet['affected'].get(str(index))
     if item is None:
         raise store.CharacterError('range',400)
     state = conn.execute('SELECT revision FROM chunk_reviews WHERE translation_id=? AND chunk_index=?',(job,index)).fetchone()

@@ -109,7 +109,7 @@ def test_scopes_copy_switch_archive_and_recreate(project):
     idb = view(client, one, 'B')['collection']['id']
     assert ida != idb
     assert view(client, one, 'A')['cards'] == []
-    local = create(client, one, facts={'agreement':{'value':'женский род'},'voice':{'value':'Сдержанная речь'}})
+    local = create(client, one, facts={'agreement':{'value':'женский род'},'address':{'value':'Captain'}})
     publish(client, one, local, 'A')
     assert len(view(client, one)['cards']) == 1
     assert [c['name'] for c in view(client, two, 'A')['cards']] == ['Ren']

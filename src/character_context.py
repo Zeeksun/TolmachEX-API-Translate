@@ -8,7 +8,7 @@ from glossary_progress import GlossaryProgress, ProgressError
 
 from character_store import attach_overlays, CharacterError, book_row, collection, digest, dump, load_cards, register, shared_cards
 
-RULE_VERSION = 4
+RULE_VERSION = 5
 REFERENCE_HEADER = 'Character references for agreement. Preserve the visible designation and the speaker’s wording. Do not reveal identities.\n'
 
 SCHEMA = (
@@ -155,11 +155,19 @@ def claim_translation_worker(path, job):
                 row = conn.execute('SELECT status FROM translations WHERE id=?', (job,)).fetchone()
                 if not row or row[0] == 'cancelled':
                     raise CharacterError('cancelled', 409)
+                compatible(json.loads(conn.execute('SELECT snapshot FROM character_runs WHERE translation_id=?', (job,)).fetchone()[0]))
                 conn.execute('UPDATE character_runs SET locked=1 WHERE translation_id=?', (job,))
         except BaseException:
             guard.release()
             raise
         return guard
+
+
+def compatible(snapshot):
+    from character_store import RETIRED
+    if any(RETIRED.intersection(card['facts']) for card in snapshot['cards']):
+        raise CharacterError('legacy_snapshot', 409)
+    return snapshot
 
 
 def resume_snapshot(conn, job):
@@ -168,18 +176,20 @@ def resume_snapshot(conn, job):
     row = conn.execute('SELECT snapshot FROM character_runs WHERE translation_id=?',(job,)).fetchone()
     if not row:
         return None
+    snapshot = compatible(json.loads(row[0]))
     updated = conn.execute("""UPDATE translations SET status='in_progress' WHERE id=?
                               AND status IN ('interrupted','error','in_progress','pending')""", (job,))
     if not updated.rowcount:
         raise CharacterError('locked', 409)
     conn.execute('UPDATE character_runs SET locked=1 WHERE translation_id=?', (job,))
-    return json.loads(row[0])
+    return snapshot
 
 
 def frozen_hints(conn, job, index=None):
     if not has_run(conn, job):
         return {}
     snapshot = json.loads(conn.execute('SELECT snapshot FROM character_runs WHERE translation_id=?', (job,)).fetchone()[0])
+    compatible(snapshot)
     cards = {card['id']:card for card in snapshot['cards']}
     sql = 'SELECT chunk_index, context FROM character_chunk_context WHERE translation_id=?'
     args = (job,) if index is None else (job, index)
@@ -223,7 +233,8 @@ def card_changes(conn, frozen):
 
 class Scenes:
     def __init__(self, snapshot, chapters, chunks, chapter_map):
-        if snapshot['rules'] not in (1, 2, 3, RULE_VERSION) or digest(chapters) != snapshot['textHash']:
+        compatible(snapshot)
+        if snapshot['rules'] not in (1, 2, 3, 4, RULE_VERSION) or digest(chapters) != snapshot['textHash']:
             raise CharacterError('source_changed',409)
         self.snapshot = snapshot
         self.cards = {c['id']:c for c in snapshot['cards']}
@@ -334,6 +345,9 @@ class Scenes:
             sources = defaultdict(list)
             for card in self.groups[root]:
                 for field, fact in card['facts'].items():
+                    if field=='address' and self.snapshot['rules']>=5 and not re.search(
+                            r'(?<!\w)'+re.escape(fact['value'])+r'(?!\w)',text,re.I):
+                        continue
                     spans=fact.get('spans')
                     if spans and not any(q['chapter']==chapter and start>=0 and start<=q['offset'] and q['offset']+len(q['quote'])<=end for q in spans):
                         continue
@@ -343,10 +357,10 @@ class Scenes:
             candidates.append((root, forms, values, sources, {}))
 
         # Give all grounded speakers their agreement information before
-        # spending the remaining space on tone or forms of address.
+        # spending the remaining space on forms of address.
         fields = ['agreement', 'pronouns', 'number']
         if dialogue:
-            fields.extend(('address', 'voice', 'character'))
+            fields.append('address')
         for field in fields:
             limit = budget
             if self.snapshot['rules'] >= 2 and field in ('agreement', 'pronouns', 'number'):

@@ -238,19 +238,19 @@ def test_later_evidence_only_supplies_early_grammar():
     chapters=['The courier looked up.', 'The courier took off her mask. It was Lysa Thorn.']
     card={'id':'courier','name':'Lysa Thorn','aliases':['the courier'],'parent':None,
           'facts':{'agreement':{'value':'feminine','from':1,'to':2},
-                   'identity':{'value':'Lysa Thorn'},'voice':{'value':'late behaviour','from':2,'to':2}},
+                   'identity':{'value':'Lysa Thorn'},'address':{'value':'Your Majesty','from':2,'to':2}},
           'evidence':[{'field':'agreement','chapter':2,'offset':chapters[1].index('her mask'),'quote':'her mask'}]}
     snap={'rules':context.RULE_VERSION,'textHash':store.digest(chapters),'cards':[card],'canonical':{}}
     early,refs=context.Scenes(snap,chapters,chapters,[0,1]).select(0,chapters[0],'','')
     assert refs[0]['facts']==[('courier','agreement')]
     assert 'feminine' in early and 'The courier' in early
-    assert all(hidden not in early for hidden in ('Lysa','Thorn','mask','late behaviour'))
+    assert all(hidden not in early for hidden in ('Lysa','Thorn','mask','Your Majesty'))
 
 
 def test_dense_scene_and_pronoun_evidence_do_not_reveal_names():
     text='“I agreed,” came the reply. Neri, Vale, Dora, Lex, Wren and Tao waited.'
     cards=[{'id':str(i),'parent':None,'name':name,'aliases':[],
-            'facts':{'agreement':{'value':'feminine'},'voice':{'value':'quiet'*30}},
+            'facts':{'agreement':{'value':'feminine'},'address':{'value':'Your Excellency'}},
             'evidence':[]} for i,name in enumerate(('Secret Identity','Neri','Vale','Dora','Lex','Wren','Tao'))]
     cards[0]['evidence']=[{'field':'mention','chapter':1,'offset':1,'quote':'I'}]
     snap={'rules':1,'textHash':store.digest([text]),'cards':cards,'canonical':{}}

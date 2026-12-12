@@ -2,7 +2,7 @@
 (() => {
     const by = id => document.getElementById('char-' + id);
     const tr = key => i18n.t('characters.' + key);
-    const fields = ['identity', 'pronouns', 'agreement', 'number', 'character', 'voice', 'address'];
+    const fields = ['identity', 'pronouns', 'agreement', 'number', 'address'];
     let book = null, active = null, quotes = [], serial = 0, edited = false;
     let chapterRequest = 0, loadedChapter = 0, writing = false;
     const visible = () => !document.getElementById('character-panel').hidden;

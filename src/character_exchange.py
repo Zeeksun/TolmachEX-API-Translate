@@ -59,7 +59,7 @@ def checked_packet(packet, scope, chapters):
             raise store.CharacterError('invalid')
         # Shared facts are book independent. The common validator verifies their
         # type and length without accepting source citations from another book.
-        body=store.validate(record,chapters if chapters is not None else [''])
+        body=store.validate(store.without_descriptions(record),chapters if chapters is not None else [''])
         if scope['kind']=='shared':
             for fact in body['facts'].values():
                 fact.pop('from');fact.pop('to')

@@ -93,14 +93,9 @@ def test_namesakes_advice_and_shared_book_overlay(project,monkeypatch):
     assert len(disputed['choices'])==2 and len(calls)==1
     common=dict(job=run,collection=cid)
     assert post('/cards',{**common,'action':'accept','items':{g['id']:g['etag'] for g in groups()}}).status_code==409
-    advice={**common,'etag':disputed['etag']}
-    for _ in range(2):
-        assert post('/advice',advice).json['advice']['target']==''
-    assert len(calls)==2
     assert post('/cards',{**common,'action':'accept','items':{ready['id']:ready['etag']}}).status_code==200
     remaining=groups()
     assert len(remaining)==2 and all('ambiguous' in g['issues'] for g in remaining)
-    assert next(g for g in remaining if g['name']=='Vale')['advice']
     local,=view(client,book,'B')['cards']
     assert local['aliases']==['Copper'] and not local.get('inherited')
     collection=client.get('/api/characters/shared?name=A&sourceLanguage=en&targetLanguage=ru').json['cards']
@@ -108,9 +103,9 @@ def test_namesakes_advice_and_shared_book_overlay(project,monkeypatch):
     assert client.get(base+'/cards?shared=B').json['groups']==[]
     rank=next(g for g in remaining if g['name']=='Captain')
     assert rank['card']['nameScoped'] and rank['card']['scopedForms'][0]['scope']=='passage'
-    assert post('/cards',{**common,'action':'accept','items':{rank['id']:rank['etag']},'resolve':True}).status_code==200
-    chosen=next(c for c in view(client,book,'A')['cards'] if c['id']==rank['id'])
-    assert chosen['nameScoped']
+    assert post('/cards',{**common,'action':'accept','items':{rank['id']:rank['etag']},'resolve':True}).status_code==409
+    # A user may still record a contextual designation on an identified character.
+    chosen={**rank['card'],'id':'scoped','parent':None}
     from character_context import Scenes, RULE_VERSION
     chapters=[source, 'Another Captain returned.']
     chosen['facts']={'number':{'value':'singular','from':1,'to':2}}
