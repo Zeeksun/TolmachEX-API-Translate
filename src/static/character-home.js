@@ -3,6 +3,10 @@
     const by = id => document.getElementById(id);
     const start = by('prepareCharacters');
     const review = by('openCharacterCards');
+    const toggle=by('useCharacterCards');
+    let savedMode=tolmachPrefs.getItem('useCharacterCards')==='true';
+    let loaded=null, disconnected=false;
+    toggle.checked=savedMode;
     let serial = 0, timer, current = null, currentKey = null, submitting = false;
     const scope = () => new URLSearchParams({...sharedGlossaryPair(), shared:sharedGlossaryName(),
         fingerprint:selectedDocumentFingerprint || ''});
@@ -17,8 +21,7 @@
         const data = await response.json();
         if (!response.ok) {
             const code = data.error_code || 'invalid';
-            throw Error(i18n.t('characters.' + (['shared_missing','locked','stale','provider','busy','storage',
-                'incompatible','retry_decision','confirm_external','invalid_response','protected','sync_single','evidence','range'].includes(code) ? code : 'invalid')));
+            throw Error(characterPreparationReason(code));
         }
         return data;
     }
@@ -32,7 +35,13 @@
             : i18n.message('characters.local'));
         const state = current?.state;
         const running = state === 'running' || state === 'pausing';
-        start.disabled = submitting || !current || current.locked || running || state === 'completed'
+        const lockedTranslation=loaded?.id===currentTranslationId && (loaded.running || ['paused','stage1_completed','in_progress'].includes(loaded.status));
+        toggle.disabled=disconnected || submitting || liveStreamAttached || lockedTranslation || !!current?.locked || running || !current;
+        toggle.checked=lockedTranslation ? Boolean(loaded.character_status) : Boolean(current?.locked || savedMode);
+        by('characterWorkspace').inert=!toggle.checked;
+        review.inert=!toggle.checked;
+        by('characterModel').textContent=i18n.t('settings.model_name')+' · '+(current?.progress?.model || characterPreparationModel(by('generalInstructModel').value) || '—');
+        start.disabled = !toggle.checked || submitting || !current || current.locked || running || state === 'completed'
             || !(current.book || selectedFile || by('textInput')?.value.trim());
         if(current) {
             const counts=panel.counts();
@@ -64,10 +73,19 @@
             } else {
                 parts.push(i18n.t('characters.prep_'+state),p.done+' / '+p.total);
                 if(state==='running' && p.stage)parts.push(i18n.t('cards.'+p.stage));
+                if(p.reason)parts.push(characterPreparationReason(p.reason));
+                if(p.uncertain)parts.push(i18n.t('characters.retry_decision'));
+                if(disconnected)parts.push(i18n.t('log.reconnecting'));
                 if(p.elapsed!=null)parts.push(Math.floor(p.elapsed/60)+':'+String(p.elapsed%60).padStart(2,'0'));
                 if(p.input!=null || p.output!=null)parts.push(i18n.t('home.glossary_api_usage',{input:p.input??'—',output:p.output??'—'}));
             }
             by('operationDetail').textContent=parts.join(' · ');
+        }
+        const rail=by('characterRail');
+        rail.hidden=terms || !p?.job || !!currentJobId || liveStreamAttached || !!currentTranslationId;
+        if(!rail.hidden) {
+            rail.querySelector('progress').value=by('operationMeter').value;
+            rail.querySelector('p').textContent=by('operationDetail').textContent;
         }
         setPrepareEnabled(Boolean(selectedFile || by('textInput')?.value.trim()));
     }
@@ -75,6 +93,7 @@
         try {
             const result = await request('/api/characters/overview?' + key);
             if (seq !== serial || key !== scope().toString()) return;
+            disconnected=false;
             current = result;
             currentKey = key;
             if(result.collection && selectedDocumentFingerprint)tolmachPrefs.setItem(sharedGlossaryStorageKey()+':id:'+selectedDocumentFingerprint,result.collection);
@@ -84,7 +103,9 @@
             if (result.busy || ['running','pausing'].includes(result.state)) timer = setTimeout(()=>refresh(seq,key),1500);
         } catch (error) {
             if (seq !== serial) return;
-            current = null; panel.clear(); render(); by('characterCounts').textContent = error.message;
+            disconnected=true;
+            render(); toggle.disabled=true; start.disabled=true;
+            by('characterCounts').textContent=i18n.t('log.reconnecting');
             timer=setTimeout(()=>refresh(seq,key),5000);
         }
     }
@@ -94,11 +115,19 @@
         // A click can give the window focus before the button receives the click event.
         // Keep a valid view for the same scope while refreshing it in the background.
         if (key !== currentKey) {
+            disconnected=false;
             current = null; panel.clear(); by('characterCounts').textContent = ''; render();
         }
         timer = setTimeout(()=>refresh(seq,key),100);
     }
-    window.characterHome = {changed,render,busy:()=>Boolean(current?.busy && watchedPreparation?.state!=='running')};
+    by('generalInstructModel').addEventListener('change',render);
+    toggle.addEventListener('change',()=>{
+        if(toggle.disabled){render();return;}
+        try { tolmachPrefs.setItem('useCharacterCards',String(toggle.checked)); savedMode=toggle.checked; }
+        catch(e){alert(e.message);}
+        render();
+    });
+    window.characterHome = {changed,render,loadedTranslation(t){loaded=t;render();},busy:()=>Boolean(current?.busy && watchedPreparation?.state!=='running')};
     by('pauseBookCards').onclick=async()=>{
         if(!current?.progress?.job)return;
         try{await request('/api/characters/books/'+current.book+'/preparation/pause?'+new URLSearchParams({shared:sharedGlossaryName()}),
@@ -112,7 +141,7 @@
     document.addEventListener('tolmach:language',()=>{panel.render();render();});
 
     async function action(prepare,options={}) {
-        if (submitting) return;
+        if (submitting || !toggle.checked) return;
         const selection = selectedFile, pasted = by('textInput')?.value;
         const file = selection || fileFromPastedText();
         const key = scope().toString();

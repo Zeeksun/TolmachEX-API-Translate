@@ -1,5 +1,10 @@
 """Independent, resumable preparation of book-local, evidence-backed character proposals."""
 import json
+import logging
+import sqlite3
+from contextvars import ContextVar
+import requests
+from translation_api import TranslationAPIError
 import re
 import unicodedata
 import threading
@@ -11,6 +16,49 @@ from contextlib import contextmanager
 from glossary_progress import GlossaryProgress, ProgressError, digest as checkpoint_digest
 from glossary_api import validate_entries
 import character_store as store
+
+LOG = logging.getLogger('translation_logger')
+PACKET = ContextVar('character_request', default='')
+
+
+def failure_reason(exc):
+    if isinstance(exc, (TranslationAPIError, store.CharacterError)):
+        return exc.code
+    if isinstance(exc, requests.exceptions.JSONDecodeError):
+        return 'http_json'
+    if isinstance(exc, (requests.Timeout, TimeoutError)):
+        return 'timeout'
+    if isinstance(exc, requests.HTTPError):
+        return 'auth' if getattr(exc.response, 'status_code', None) in (401, 403) else 'api_error'
+    if isinstance(exc, requests.RequestException):
+        return 'network'
+    if isinstance(exc, (sqlite3.Error,OSError)):
+        return 'storage'
+    if isinstance(exc, LocalOutputLimit):
+        return 'truncated'
+    if isinstance(exc, json.JSONDecodeError):
+        return 'json_syntax'
+    if isinstance(exc, (KeyError, ValueError, TypeError)):
+        return 'invalid_response'
+    return 'internal'
+
+
+def record_usage(conn, job, usage):
+    for column in ('input_tokens', 'output_tokens'):
+        value = usage.get(column)
+        if type(value) is int and value >= 0:
+            conn.execute(f'UPDATE character_activity SET {column}=coalesce({column},0)+? WHERE job=?', (value,job))
+
+
+def unknown_outcome(reason):
+    return reason in ('timeout','network','temporary','process_interrupted','provider_or_storage','storage','internal')
+
+
+def stop_reason(job, state):
+    if state == 'interrupted' and job['state'] in ('running', 'pausing'):
+        return 'process_interrupted'
+    return job['reason']
+
 
 RULES = 4
 LIMIT = 3200
@@ -119,7 +167,7 @@ def effective_state(path, book_id, job):
 
 
 def view(path, conn, book_id, shared, page=0):
-    _,_,job = find(conn, book_id, shared)
+    book,_,job = find(conn, book_id, shared)
     state = effective_state(path, book_id, job)
     if not job:
         return {'state': state}
@@ -129,7 +177,12 @@ def view(path, conn, book_id, shared, page=0):
     counts=dict(conn.execute('SELECT state,count(*) FROM character_proposals WHERE job=? GROUP BY state',(job['id'],)))
     rows=conn.execute("""SELECT id,body FROM character_proposals WHERE job=? AND state='pending'
                          ORDER BY seq,rowid LIMIT 20 OFFSET ?""",(job['id'],max(0,page)*20))
-    return {'job':job['id'],'state':state,'reason':job['reason'],'profile':json.loads(job['profile'])['model'],
+    sent=next((p for p in packets if p['state']=='sent'),None)
+    can_split=False
+    if sent and state=='interrupted' and job['reason'] in ('timeout','truncated','provider_or_storage'):
+        text=json.loads(book['chapters'])[sent['chapter']-1][sent['start']:sent['stop']]
+        can_split=split_point(text) is not None
+    return {'job':job['id'],'state':state,'canSplit':can_split,'uncertain':bool(sent and unknown_outcome(stop_reason(job,state))),'reason':stop_reason(job,state),'profile':json.loads(job['profile'])['model'],
             'packets':packets,'counts':counts,'proposals':[dict(id=r['id'],etag=store.digest(r['body']),**json.loads(r['body'])) for r in rows]}
 
 
@@ -155,7 +208,7 @@ class PreparationLocks:
         self.global_guard.release()
 
 
-def schedule(path, book_id, shared, selected_id, profile, generate, retry_job=None, shutdown=None):
+def schedule(path, book_id, shared, selected_id, profile, generate, retry_job=None, shutdown=None, smaller_retry=False):
     guard=PreparationLocks(path,book_id)
     try:
         guard.claim()
@@ -184,9 +237,17 @@ def schedule(path, book_id, shared, selected_id, profile, generate, retry_job=No
                     raise store.CharacterError('incompatible',409)
                 if job['state']=='completed':
                     return jid
-                uncertain=conn.execute("SELECT seq FROM character_packets WHERE job=? AND state='sent'",(jid,)).fetchone()
-                if uncertain and profile['provider']=='custom_api' and retry_job != [jid,uncertain[0]]:
+                uncertain=conn.execute("SELECT * FROM character_packets WHERE job=? AND state='sent'",(jid,)).fetchone()
+                if uncertain and profile['provider']=='custom_api' and retry_job != [jid,uncertain['seq']]:
                     raise store.CharacterError('retry_decision',409)
+                if smaller_retry:
+                    if (not uncertain or job['reason'] not in ('timeout','truncated','provider_or_storage')
+                            or retry_job != [jid,uncertain['seq']]):
+                        raise store.CharacterError('stale',409)
+                    text=json.loads(book['chapters'])[uncertain['chapter']-1][uncertain['start']:uncertain['stop']]
+                    if not split_packet(conn,uncertain,text,profile,json.loads(job['seeds']),job['rules']):
+                        raise store.CharacterError('stale',409)
+                    LOG.info("Characters authorized split job=%s packet=%d",jid,uncertain['seq']+1)
                 conn.execute("UPDATE character_packets SET state='pending' WHERE job=? AND state='sent'",(jid,))
                 conn.execute("UPDATE character_preparations SET state='running',reason='' WHERE id=?",(jid,))
             else:
@@ -202,6 +263,10 @@ def schedule(path, book_id, shared, selected_id, profile, generate, retry_job=No
                             ON CONFLICT(job) DO UPDATE SET stage='scan',elapsed=elapsed+max(0,coalesce(stopped,started)-started),
                             started=excluded.started,stopped=NULL""",
                          (jid,int(time.time())))
+            total=conn.execute('SELECT count(*) FROM character_packets WHERE job=?',(jid,)).fetchone()[0]
+        LOG.info("Characters %s job=%s book=%s provider=%s model=%s format=%s selected_effort=%s packets=%d",
+                 'resume' if job else 'start', jid, book_id, profile['provider'], profile['model'],
+                 profile.get('format','ollama'), profile.get('effort','default'), total)
         thread=threading.Thread(name='tolmachex-character-preparation',target=work,args=(path,book_id,jid,generate,guard,shutdown),daemon=True)
         thread.start()
         guard=None
@@ -287,6 +352,9 @@ def validate(raw,text,chapter,start,source_language='',rejected=None,*,packet=No
     if not isinstance(raw,str) or len(raw)>200000:
         raise ValueError('invalid reply')
     rows=json.loads(raw,object_pairs_hook=unique)
+    expected=getattr(raw,'expected_keys',None)
+    if expected is not None and (not isinstance(rows,dict) or set(rows)!=expected):
+        raise ValueError('unexpected response structure')
     if isinstance(rows,dict) and set(rows)=={'entities'} and packet is not None:
         entities=rows['entities']
         if not isinstance(entities,list) or len(entities)>100:
@@ -371,35 +439,36 @@ class LocalOutputLimit(ValueError):
     """Ollama explicitly reported a truncated generation."""
 
 
-def split_truncated_packet(path, packet, text, profile, seeds, rules=RULES):
-    # Only complete responses can become evidence. Retry smaller, disjoint
-    # source ranges when a local model exhausts its output window.
+def split_point(text):
     if len(text) < 160:
-        return False
+        return None
     low, high = len(text)//4, 3*len(text)//4
     for pattern in (r'(?<=[.!?。！？])\s+|\n+', r'\s+'):
         cuts = [m.end() for m in re.finditer(pattern,text) if low <= m.end() <= high]
         if cuts:
             break
-    if not cuts:
+    return min(cuts, key=lambda offset: abs(offset - len(text)//2)) if cuts else None
+
+
+def split_packet(conn, packet, text, profile, seeds, rules):
+    middle=split_point(text)
+    if middle is None:
         return False
-    middle = min(cuts, key=lambda offset: abs(offset - len(text)//2))
     job, seq, chapter = packet['job'], packet['seq'], packet['chapter']
     start, stop = packet['start'], packet['stop']
     cut = start + middle
     left = store.digest([rules, profile, seeds, chapter, start, cut, text[:middle]])
     right = store.digest([rules, profile, seeds, chapter, cut, stop, text[middle:]])
-    with store.connection(path) as conn:
-        conn.execute('BEGIN IMMEDIATE')
-        conn.execute("UPDATE character_packets SET state='pending',stop=?,signature=? WHERE job=? AND seq=?",
-                     (cut,left,job,seq))
-        new_seq = conn.execute('SELECT max(seq)+1 FROM character_packets WHERE job=?',(job,)).fetchone()[0]
-        conn.execute("INSERT INTO character_packets VALUES(?,?,?,?,?,'pending',?)",
-                     (job,new_seq,chapter,cut,stop,right))
+    conn.execute("UPDATE character_packets SET state='pending',stop=?,signature=? WHERE job=? AND seq=?",
+                 (cut,left,job,seq))
+    new_seq = conn.execute('SELECT max(seq)+1 FROM character_packets WHERE job=?',(job,)).fetchone()[0]
+    conn.execute("INSERT INTO character_packets VALUES(?,?,?,?,?,'pending',?)",
+                 (job,new_seq,chapter,cut,stop,right))
     return True
 
 
 def work(path,book_id,jid,generate,guard,shutdown):
+    packet = None
     try:
         with store.connection(path) as conn:
             book=store.book_row(conn,book_id)
@@ -423,7 +492,9 @@ def work(path,book_id,jid,generate,guard,shutdown):
                 conn.execute('BEGIN IMMEDIATE')
                 state=conn.execute('SELECT state FROM character_preparations WHERE id=?',(jid,)).fetchone()[0]
                 if state=='pausing' or (shutdown and shutdown.is_set()):
-                    conn.execute("UPDATE character_preparations SET state='paused' WHERE id=?",(jid,))
+                    reason = 'cancelled' if state=='pausing' else 'shutdown'
+                    LOG.info("Characters paused job=%s reason=%s", jid, reason)
+                    conn.execute("UPDATE character_preparations SET state='paused',reason=? WHERE id=?",(reason,jid))
                     conn.execute('UPDATE character_activity SET stopped=? WHERE job=?',(int(time.time()),jid))
                     return
                 p=conn.execute("SELECT * FROM character_packets WHERE job=? AND state='pending' ORDER BY chapter,start LIMIT 1",(jid,)).fetchone()
@@ -434,13 +505,17 @@ def work(path,book_id,jid,generate,guard,shutdown):
                     collection=conn.execute('SELECT name FROM character_collections WHERE id=? AND archived=0',(job['collection'],)).fetchone()
                     if job['collection'] and not collection:
                         raise store.CharacterError('shared_missing',409)
-                    drafts.review(conn,book_id,collection[0] if collection else None,jid,save=True)
+                    LOG.info("Characters consolidation job=%s", jid)
+                    _,groups=drafts.review(conn,book_id,collection[0] if collection else None,jid,save=True)
                     conn.execute("UPDATE character_activity SET stage='completed',stopped=? WHERE job=?",(int(time.time()),jid))
                     conn.execute("UPDATE character_preparations SET state='completed' WHERE id=?",(jid,))
+                    conn.commit()
+                    LOG.info("Characters completed job=%s groups=%d ambiguous=%d", jid, len(groups),
+                             sum('ambiguous' in g['issues'] for g in groups))
                     return
                 idx=p['seq'];ch,start,stop=p['chapter'],p['start'],p['stop'];text=chapters[ch-1][start:stop]
                 if p['signature']!=store.digest([job['rules'],profile,seeds,ch,start,stop,text]):
-                    raise ValueError('signature')
+                    raise store.CharacterError('damaged',409)
                 known=drafts.candidates(index,text)
                 if job['rules']==3:
                     prompt=legacy_prompt(text,seeds,book['source_lang'],book['target_lang'])
@@ -448,18 +523,25 @@ def work(path,book_id,jid,generate,guard,shutdown):
                     prompt=prompt_for(text,seeds,book['source_lang'],book['target_lang'],known,canon.values())
                 conn.execute("UPDATE character_activity SET stage='waiting' WHERE job=?",(jid,))
                 conn.execute("UPDATE character_packets SET state='sent' WHERE job=? AND seq=?",(jid,idx))
+            packet=idx
+            LOG.info("Characters packet job=%s book=%s packet=%d stage=waiting checkpoint=sent", jid, book_id,idx+1)
+            token=PACKET.set(f'job={jid} book={book_id} packet={idx+1}')
             try:
                 raw=generate(prompt)
-            except LocalOutputLimit:
-                if profile['provider']=='ollama' and split_truncated_packet(path,p,text,profile,seeds,job['rules']):
-                    continue
+            except LocalOutputLimit as exc:
+                if profile['provider']=='ollama':
+                    with store.connection(path) as conn:
+                        conn.execute('BEGIN IMMEDIATE')
+                        if split_packet(conn,p,text,profile,seeds,job['rules']):
+                            record_usage(conn,jid,getattr(exc,'usage',{}))
+                            LOG.info("Characters local truncation job=%s packet=%d split=true",jid,idx+1)
+                            continue
                 raise
+            finally:
+                PACKET.reset(token)
             usage=getattr(raw,'usage',{})
             with store.connection(path) as conn:
-                for column in ('input_tokens','output_tokens'):
-                    value=usage.get(column)
-                    if type(value)==int and value>=0:
-                        conn.execute(f'UPDATE character_activity SET {column}=coalesce({column},0)+? WHERE job=?',(value,jid))
+                record_usage(conn,jid,usage)
                 conn.execute("UPDATE character_activity SET stage='consolidating' WHERE job=?",(jid,))
             rejected=[]
             units=[]
@@ -481,10 +563,19 @@ def work(path,book_id,jid,generate,guard,shutdown):
                     conn.execute("""INSERT OR IGNORE INTO character_proposals VALUES(?,?,?,?,'pending',NULL)""",
                                  (store.digest([jid,row]),jid,idx,store.dump(row)))
                 conn.execute("UPDATE character_packets SET state='accepted' WHERE job=? AND seq=?",(jid,idx))
+            LOG.info("Characters validated job=%s packet=%d accepted=%d rejected=%d ambiguous=%d checkpoint=saved",
+                     jid,idx+1,len(rows),len(rejected),sum(unit['disputed'] for _,unit in units))
     except Exception as exc:
         # Keep the sent marker even for a malformed paid response. The user decides whether to resend.
-        reason=exc.code if isinstance(exc,store.CharacterError) else ('invalid_response' if isinstance(exc,(ValueError,TypeError)) else 'provider_or_storage')
+        reason=failure_reason(exc)
+        LOG.warning("Characters stopped job=%s book=%s packet=%s reason=%s exception=%s",
+                    jid,book_id,packet+1 if packet is not None else '-',reason,type(exc).__name__)
         with store.connection(path) as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if packet is not None and reason in ('auth','billing','reasoning_unsupported','format_unsupported'):
+                # The provider explicitly rejected this request before generation.
+                conn.execute("UPDATE character_packets SET state='pending' WHERE job=? AND seq=? AND state='sent'",(jid,packet))
+            record_usage(conn,jid,getattr(exc,'usage',{}))
             conn.execute("UPDATE character_preparations SET state='interrupted',reason=? WHERE id=?",(reason,jid))
             conn.execute('UPDATE character_activity SET stopped=? WHERE job=?',(int(time.time()),jid))
     finally:

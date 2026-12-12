@@ -924,17 +924,20 @@
                 </section>
 
                 <section class="glossary-editor card-column" aria-labelledby="bookCardsTitle">
-                    <h3 class="glossary-editor-header" id="bookCardsTitle" data-i18n="cards.title">Character cards</h3>
+                    <h3 class="glossary-editor-header">
+                        <label class="cards-switch"><input id="useCharacterCards" type="checkbox" role="switch" aria-labelledby="bookCardsTitle"><span id="bookCardsTitle" data-i18n="cards.title">Character cards</span></label>
+                        <button type="button" class="header-action" id="prepareCharacters" disabled data-i18n="characters.home_prepare">Prepare characters</button>
+                    </h3>
                     <div class="character-tools">
                         <span id="characterCollection"></span>
                         <div class="actions">
-                            <button type="button" class="glossary-prompt-action" id="prepareCharacters" disabled data-i18n="characters.home_prepare">Prepare characters</button>
                             <a id="openCharacterCards" href="/glossary-manager.html#characters" data-i18n="characters.home_review">Review cards and suggestions</a>
                         </div>
                         <span id="characterCounts" class="form-hint" role="status"></span>
-                        <label><input id="useCharacterCards" type="checkbox"> <span data-i18n="characters.use">Use character cards during translation</span></label>
+                        <span id="characterModel" class="form-hint"></span>
                         <span id="characterRevisionNotice" class="form-hint" role="status" hidden></span>
                     </div>
+                    <div id="characterWorkspace" class="character-workspace" inert>
                     <div class="card-filters">
                         <input id="cardQuery" type="search" data-i18n-placeholder="characters.find" data-i18n-aria-label="characters.find">
                         <select id="cardFilter" data-i18n-aria-label="cards.filter"></select>
@@ -947,6 +950,7 @@
                         <button type="button" id="publishBookCards" data-i18n="cards.publish"></button>
                         <button type="button" id="addBookCard" data-i18n="characters.add"></button>
                         <button type="button" id="resolveBookLinks" data-i18n="cards.resolve" hidden></button>
+                    </div>
                     </div>
                 </section>
                 <aside class="glossary-guide" aria-label="Glossary guidance" data-i18n-aria-label="home.glossary_guidance">
@@ -1050,6 +1054,7 @@
 
             <div class="rail-section">
                 <div class="section-title" data-i18n="home.progress">Progress</div>
+                <div id="characterRail" role="status" hidden><strong data-i18n="cards.title">Character cards</strong><progress max="100"></progress><p class="rail-note"></p></div>
                 <div class="progress-section" id="progressSection">
                 <div class="progress-bar-container"><div class="progress-bar" id="progressBar"></div></div>
                 <p class="rail-note" id="progressInfo" data-i18n="home.waiting_for_a_translation">Waiting for a translation</p>
@@ -1491,6 +1496,7 @@
                 currentJobPaused = false;
             }
             syncPauseButton();
+            window.characterHome?.render();
         }
 
         async function toggleJobPause() {
@@ -1534,11 +1540,13 @@
         function claimLiveStream() {
             if (liveStreamAttached) return false;
             liveStreamAttached = true;
+            window.characterHome?.render();
             return true;
         }
 
         function releaseLiveStream() {
             liveStreamAttached = false;
+            window.characterHome?.changed();
         }
 
         function isBrowserTransportFailure(error) {
@@ -4840,18 +4848,6 @@
             };
         }
 
-        function getGlossaryApiSettings() {
-            const baseUrl = tolmachPrefs.getItem('glossaryApiBaseUrl') || defaultApiBase;
-            const apiFormat = tolmachPrefs.getItem('glossaryApiFormat') || 'chat_completions';
-            return {
-                baseUrl,
-                apiFormat,
-                model: tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna',
-                reasoningEffort: tolmachPrefs.getItem('glossaryApiReasoningEffort') || 'auto',
-                apiKey: browserApiKey('glossary', baseUrl, apiFormat),
-            };
-        }
-
         function updateApiUsageInfo(usage, backend = currentTranslationBackend) {
             const element = document.getElementById('apiUsageInfo');
             if (!element) return;
@@ -4950,6 +4946,7 @@
                     };
                     refinementSelect.value = valueFor('refinementModel');
                     generalInstructSelect.value = valueFor('generalInstructModel');
+                    window.characterHome?.render();
                     judgeSelect.value = valueFor('judgeModel');
                     // The Stage 2 verifier must not be the model that wrote the
                     // edit, so an unset preference falls back to the judge
@@ -5246,10 +5243,26 @@
             if (document.getElementById('useCharacterCards').checked) {
                 try {
                     const q = new URLSearchParams({fingerprint: fingerprintForJob || '', ...sharedGlossaryPair(), shared: formData.get('sharedGlossary') || ''});
-                    const response = await fetch('/api/characters/selection?' + q);
-                    if (!response.ok) throw new Error(i18n.t('characters.stale'));
+                    const inspect=async()=>{
+                        const response=await fetch('/api/characters/selection?'+q);
+                        if (!response.ok)throw Error(i18n.t('characters.stale'));
+                        return response.json();
+                    };
+                    let selection=await inspect();
+                    if(selection.needsBook) {
+                        const book=new FormData();
+                        book.append('file',fileToUpload);
+                        for(const key of ['sourceLanguage','targetLanguage'])book.append(key,q.get(key));
+                        const registered=await fetch('/api/characters/books',{method:'POST',body:book});
+                        if(!registered.ok)throw Error(i18n.t('characters.invalid'));
+                        selection=await inspect();
+                    }
+                    if(fileAtStart!==selectedFile || (!fileAtStart && pastedAtStart!==document.getElementById('textInput')?.value.trim())
+                            || !document.getElementById('useCharacterCards').checked || sharedGlossaryName()!==q.get('shared')
+                            || !Object.entries(sharedGlossaryPair()).every(([k,v])=>v===q.get(k)))throw Error(i18n.t('characters.stale'));
+                    if (!selection.available || selection.needsBook) { alert(i18n.t('characters.none')); return; }
                     formData.append('useCharacters','true');
-                    formData.append('characterSelection',(await response.json()).token);
+                    formData.append('characterSelection',selection.token);
                 } catch (e) { alert(e.message); return; }
             }
 
@@ -5919,6 +5932,7 @@
                     setContinueEnabled(false);
                 }
 
+                window.characterHome?.loadedTranslation(t);
                 if (t.running) {
                     // A paused job sends no events, so the button cannot wait
                     // for one: after a reload it would never appear, and the

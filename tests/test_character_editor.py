@@ -108,8 +108,9 @@ def test_home_prepares_characters_only_after_explicit_confirmation(project, tmp_
       win().eval("tolmachPrefs.setItem('glossaryBackend','custom_api');tolmachPrefs.setItem('glossaryApiModel','fixture')");
       get('glossaryOptionsBtn').click();set('targetLanguage','ru');upload('First.txt','Ren spoke.');
       await wait(()=>win().eval('!!selectedDocumentFingerprint'));set('sharedGlossaryName','North');
-      await wait(()=>counts(0,0)&&!get('prepareCharacters').disabled);
-      get('useCharacterCards').click();get('useCharacterCards').click();
+      await wait(()=>counts(0,0)&&!get('useCharacterCards').disabled);
+      if(!get('prepareCharacters').disabled || !get('characterWorkspace').inert)throw Error('Subsystem should start disabled');
+      get('useCharacterCards').click();
       if(get('acceptCharacterRequest'))throw Error('Toggle requested preparation');
       win().dispatchEvent(new Event('focus'));
       get('prepareCharacters').click();await wait(()=>get('cancelCharacterRequest'));get('cancelCharacterRequest').click();
@@ -118,6 +119,7 @@ def test_home_prepares_characters_only_after_explicit_confirmation(project, tmp_
       if(!get('characterConfirmMessage').textContent.includes('fixture'))throw Error('Missing provider model');
       get('acceptCharacterRequest').click();
       await wait(()=>get('characterCounts').textContent.includes('Scanning'));
+      if(!get('useCharacterCards').disabled || get('characterRail').hidden || get('characterRail').querySelector('p').textContent!==get('operationDetail').textContent)throw Error('Job lock or progress mismatch');
       await fetch('/fixture-release',{method:'POST'});
       await wait(()=>counts(0,1)&&get('prepareCharacters').disabled);
       get('openCharacterCards').click();await wait(()=>get('char-prep-results')?.querySelector('fieldset'));
@@ -131,7 +133,9 @@ def test_home_prepares_characters_only_after_explicit_confirmation(project, tmp_
       get('glossaryOptionsBtn').click();set('sharedGlossaryName','South');await wait(()=>counts(1,0)&&get('characterCounts').textContent.includes('Not started'));
       upload('Next.txt','Ren returned.');await wait(()=>win().eval("selectedFile?.name==='Next.txt' && !!selectedDocumentFingerprint") && counts(0,0));
       set('sharedGlossaryName','North');await wait(()=>counts(1,0));set('sharedGlossaryName','');await wait(()=>counts(0,0));
-      if(get('useCharacterCards').checked)throw Error('Consent or translation setting');
+      if(!get('useCharacterCards').checked)throw Error('Mode was not restored');
+      get('useCharacterCards').click();set('sharedGlossaryName','North');await wait(()=>counts(1,0));
+      if(!get('characterWorkspace').inert || !get('prepareCharacters').disabled)throw Error('Disabled mode');
     }
     fr.addEventListener('load',()=>run().then(()=>fetch('/result',{method:'POST',body:'ok'})).catch(e=>fetch('/result',{method:'POST',body:String(e)})),{once:true});
     </script>"""
@@ -174,7 +178,7 @@ def test_home_sync_and_update_shared_terms_in_edge(project, tmp_path):
         const catalog=await (await fetch('/locales/'+lc+'.json')).json();
         for(const [id,key] of [['prepareBtn','home.prepare'],['prepareCharacters','characters.home_prepare'],['openCharacterCards','characters.home_review']])
           if(get(id).textContent!==catalog[key])throw Error(lc+' '+key);
-        if(get('useCharacterCards').parentElement.innerText.trim()!==catalog['characters.use'])throw Error('Translation option '+lc);
+        if(get('useCharacterCards').role!=='switch' || get('bookCardsTitle').textContent!==catalog['cards.title'])throw Error('Translation option '+lc);
         if(get('sharedGlossaryName').getBoundingClientRect().width<100 || (d.documentElement.dir==='rtl')!==(lc==='ar'))throw Error('Layout '+lc);
       }
     }

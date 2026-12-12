@@ -67,6 +67,26 @@ def selection(conn, fingerprint, source, target, shared):
     return digest([fingerprint,source,target,list(row) if row else None,coll])
 
 
+def book_has_references(cards, chapters):
+    """Preflight for the selected source. Exact scene selection still uses the frozen snapshot."""
+    forms=set()
+    for card in cards:
+        if card.get('bindingConflict'):
+            continue
+        # Local scoped forms and mention anchors were validated against this book at save time.
+        if card.get('scopedForms') or any(q['field']=='mention' for q in card['evidence']):
+            return True
+        forms.update(card['aliases'])
+        if not card.get('nameScoped'):
+            forms.add(card['name'])
+    if not forms:
+        return False
+    pattern=re.compile(r'(?<!\w)(?:'+'|'.join(map(re.escape,forms))+r')(?!\w)',re.I)
+    lower={f.casefold() for f in forms if f.islower()}
+    return any(not m[0].isalpha() or not m[0].islower() or m[0].casefold() in lower
+               for chapter in chapters for m in pattern.finditer(chapter))
+
+
 def freeze(conn, job, fingerprint, source, target, title, chapters, shared, terms):
     coll = collection(conn, shared)
     book_id = register(conn, fingerprint, source, target, title, chapters)

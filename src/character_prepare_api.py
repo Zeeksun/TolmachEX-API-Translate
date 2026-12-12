@@ -11,8 +11,8 @@ import character_store as store
 
 
 # Constrain local generation to the same fields validated before committing a packet.
-ROW_FIELDS={'name':{'type':'string'}, 'mention':{'type':'string'}, 'field':{'enum':['mention','alias',*store.GRAMMAR]},
-            'value':{'type':'string'}, 'basis':{'enum':['direct','inferred']}, 'quote':{'type':'string'},
+ROW_FIELDS={'name':{'type':'string'}, 'mention':{'type':'string'}, 'field':{'type':'string','enum':['mention','alias',*store.GRAMMAR]},
+            'value':{'type':'string'}, 'basis':{'type':'string','enum':['direct','inferred']}, 'quote':{'type':'string'},
             'offset':{'type':['integer','null']}}
 LOCAL_FORMAT={'type':'object','required':['entries'],'additionalProperties':False,
               'properties':{'entries':{'type':'array','items':{'type':'object','additionalProperties':False,
@@ -24,21 +24,30 @@ def object_schema(fields):
 
 
 FACT_FIELDS={k:v for k,v in ROW_FIELDS.items() if k!='name'}
-FACT_FIELDS.update(field={'enum':['mention','alias','surname','callsign','title','role',*store.FIELDS]},
-                   scope={'enum':['passage','chapter','book']})
+FACT_FIELDS.update(field={'type':'string','enum':['mention','alias','surname','callsign','title','role',*store.FIELDS]},
+                   scope={'type':'string','enum':['passage','chapter','book']})
 ENTITY_FORMAT=object_schema({'entities':{'type':'array','items':object_schema({
-    'name':{'type':'string'},'kind':{'enum':list(drafts.KINDS)},
-    'relation':{'enum':['new','same','uncertain','distinct']},'reference':{'type':'string'},
+    'name':{'type':'string'},'kind':{'type':'string','enum':list(drafts.KINDS)},
+    'relation':{'type':'string','enum':['new','same','uncertain','distinct']},'reference':{'type':'string'},
     'bridge':{'anyOf':[{'type':'null'},object_schema({k:{'type':'string'} for k in ('previous','current','clue','reason')})]},
     'facts':{'type':'array','items':object_schema(FACT_FIELDS)}})}})
 ADVICE_FORMAT=object_schema({'target':{'type':'string'},'reason':{'type':'string'},
                             'quotes':{'type':'array','items':{'type':'string'}}})
 
 
+def response_format(prompt):
+    if prompt.startswith('Review disputed identity'):
+        return 'character_advice', ADVICE_FORMAT
+    if prompt.startswith('Extract character designations'):
+        return 'character_entries', LOCAL_FORMAT
+    return 'character_entities', ENTITY_FORMAT
+
+
 class Reply(str):
-    def __new__(cls,text,usage):
+    def __new__(cls,text,usage,schema=None):
         result=super().__new__(cls,text)
         result.usage=usage
+        result.expected_keys=set(schema['required']) if schema is not None else None
         return result
 
 
@@ -51,16 +60,29 @@ def provider(body,key_lookup):
         base=store.clean(body.get('baseUrl'),512,True)
         fmt=store.clean(body.get('format'),32,True)
         key=key_lookup(body.get('key'), 'glossary',base,fmt)
+        if not key:
+            preparation.LOG.warning("Characters preparation rejected before dispatch: glossary credential unavailable")
+            raise store.CharacterError('auth',400)
         try:
             config=build_translation_api_config(base_url=base,model=model,api_key=key,
                        api_format=fmt,reasoning_effort=body.get('effort','auto'))
         except (TranslationAPIError,AttributeError,TypeError):
+            preparation.LOG.warning("Characters preparation rejected before dispatch: invalid glossary provider configuration")
             raise store.CharacterError('provider',400) from None
         profile={'provider':backend,'model':model,'endpoint_hash':store.digest(config['endpoint']),
                  'format':fmt,'effort':config['reasoning_effort']}
         def generate(prompt):
-            text,usage=call_model_api(config,prompt,single_attempt=True,reported_usage_only=True)
-            return Reply(text,usage or {})
+            name,schema=response_format(prompt)
+            started=time.monotonic()
+            def diagnostic(event, **details):
+                # Transport metadata is allowlisted. Never log the body, endpoint, headers or provider messages.
+                safe={k:details[k] for k in ('attempt','mode','api_format','selected_reasoning','sent_reasoning',
+                      'http','request_id','input_tokens','output_tokens','reasoning_tokens','finish_reason') if k in details}
+                preparation.LOG.info("Characters API %s %s schema=%s elapsed_ms=%d %s", preparation.PACKET.get(),
+                                     event,name,(time.monotonic()-started)*1000,json.dumps(safe))
+            text,usage=call_model_api(config,prompt,schema=schema,schema_name=name,diagnostic=diagnostic,
+                                      single_attempt=True,reported_usage_only=True)
+            return Reply(text,usage or {},schema)
         return profile,generate
     if backend!='ollama' or model.endswith(':cloud') or 'translategemma' in model.lower():
         raise store.CharacterError('provider')
@@ -73,17 +95,27 @@ def provider(body,key_lookup):
             definition=info.json()
             if definition.get('remote_model') or definition.get('remote_host'):
                 raise store.CharacterError('provider')
-            schema=ADVICE_FORMAT if prompt.startswith('Review disputed identity') else (LOCAL_FORMAT if prompt.startswith('Extract character designations') else ENTITY_FORMAT)
+            name,schema=response_format(prompt)
+            started=time.monotonic()
+            preparation.LOG.info("Characters Ollama %s dispatch schema=%s", preparation.PACKET.get(),name)
             reply=session.post('http://localhost:11434/api/generate',json={'model':model,'prompt':prompt,
                        'format':schema,'stream':False,'think':False,'options':{'temperature':0,'num_ctx':8192}},
                        timeout=(5,300),allow_redirects=False)
+            preparation.LOG.info("Characters Ollama %s http=%d elapsed_ms=%d",preparation.PACKET.get(),
+                                 reply.status_code,(time.monotonic()-started)*1000)
             reply.raise_for_status()
             data=reply.json()
+            usage=dict(input_tokens=data.get('prompt_eval_count'),output_tokens=data.get('eval_count'))
             if data.get('done_reason')=='length':
-                raise preparation.LocalOutputLimit('length')
+                error=preparation.LocalOutputLimit('length')
+                error.usage=usage
+                raise error
             if data.get('done') is not True:
-                raise ValueError('incomplete')
-            return Reply(data['response'],dict(input_tokens=data.get('prompt_eval_count'),output_tokens=data.get('eval_count')))
+                raise store.CharacterError('incomplete')
+            preparation.LOG.info("Characters Ollama %s input=%s output=%s",preparation.PACKET.get(),
+                data.get('prompt_eval_count') if type(data.get('prompt_eval_count')) is int else None,
+                data.get('eval_count') if type(data.get('eval_count')) is int else None)
+            return Reply(data['response'],usage,schema)
     return {'provider':backend,'model':model},local
 
 
@@ -119,7 +151,7 @@ def routes(api,db_path,key_lookup,shutdown):
                 '''SELECT count(*) FROM character_shared_cards
                    WHERE collection_id=? AND (? IS NULL OR origin_book IS NOT ?)''', (cid, book, book),
             ).fetchone()[0]
-            job = conn.execute('SELECT id,state FROM character_preparations WHERE book=? AND collection=?',
+            job = conn.execute('SELECT id,state,reason,profile FROM character_preparations WHERE book=? AND collection=?',
                                (book, cid)).fetchone()
             pending = conn.execute("SELECT count(*) FROM character_proposals WHERE job=? AND state='pending'",
                                    (job['id'],)).fetchone()[0] if job else 0
@@ -129,7 +161,11 @@ def routes(api,db_path,key_lookup,shutdown):
             if job:
                 stats=conn.execute('SELECT * FROM character_activity WHERE job=?',(job['id'],)).fetchone()
                 done,total=conn.execute("SELECT count(CASE state WHEN 'accepted' THEN 1 END),count(*) FROM character_packets WHERE job=?",(job['id'],)).fetchone()
-                progress=dict(done=done,total=total,job=job['id'])
+                progress=dict(done=done,total=total,job=job['id'],model=json.loads(job['profile'])['model'],
+                              reason=preparation.stop_reason(job,state),
+                              uncertain=bool(state=='interrupted' and preparation.unknown_outcome(preparation.stop_reason(job,state))
+                              and json.loads(job['profile'])['provider']=='custom_api'
+                              and conn.execute("SELECT 1 FROM character_packets WHERE job=? AND state='sent'",(job['id'],)).fetchone()))
                 if stats:
                     progress.update(stage=stats['stage'],elapsed=stats['elapsed']+max(0,(stats['stopped'] or (stats['started'] if state=='interrupted' else int(time.time())))-stats['started']),
                                     input=stats['input_tokens'],output=stats['output_tokens'])
@@ -217,6 +253,7 @@ def routes(api,db_path,key_lookup,shutdown):
                     '(one candidate ID or empty if insufficient), reason (short, in the target language) and quotes '
                     '(verbatim supporting quotes from evidence). Preserve ambiguity.\n'+store.dump({
                         'language':detail['targetLanguage'],'name':group['name'],'choices':choices,'evidence':evidence}))
+            token=preparation.PACKET.set(f"job={job['id']} book={book_id} advice")
             try:
                 answer=json.loads(generate(prompt))
                 if (not isinstance(answer,dict) or set(answer)!={'target','reason','quotes'}
@@ -225,8 +262,12 @@ def routes(api,db_path,key_lookup,shutdown):
                         or any(q not in evidence for q in answer['quotes']) or answer['target'] and not answer['quotes']):
                     raise ValueError()
                 store.clean(answer['reason'],1200,True)
-            except Exception:
-                raise store.CharacterError('invalid_response',422) from None
+            except Exception as exc:
+                reason=preparation.failure_reason(exc)
+                preparation.LOG.warning("Characters advice %s stopped reason=%s",preparation.PACKET.get(),reason)
+                raise store.CharacterError(reason,422) from None
+            finally:
+                preparation.PACKET.reset(token)
             with store.connection(db_path()) as conn:
                 conn.execute('UPDATE character_advice SET body=? WHERE job=? AND signature=?',(store.dump(answer),job['id'],group['adviceKey']))
             return jsonify(advice=answer)
@@ -238,7 +279,7 @@ def routes(api,db_path,key_lookup,shutdown):
         body=payload()
         profile,generate=provider(body,key_lookup)
         job=preparation.schedule(db_path(),book_id,request.args.get('shared'),body.get('collection'),
-                                 profile,generate,body.get('retry'),shutdown)
+                                 profile,generate,body.get('retry'),shutdown,smaller_retry=body.get('smallerRetry') is True)
         return jsonify(job=job)
 
     @api.post(path+'/pause')
@@ -250,6 +291,7 @@ def routes(api,db_path,key_lookup,shutdown):
             if not job or job['id']!=body.get('job') or cid!=body.get('collection'):
                 raise store.CharacterError('stale',409)
             conn.execute("UPDATE character_preparations SET state='pausing' WHERE id=? AND state='running'",(job['id'],))
+        preparation.LOG.info("Characters pause requested job=%s book=%s",job['id'],book_id)
         return jsonify(ok=True)
 
     @api.post(path+'/review')

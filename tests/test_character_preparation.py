@@ -211,7 +211,7 @@ def test_preparation_tab_in_edge(project,tmp_path,monkeypatch):
       const frame=document.querySelector('iframe'),d=frame.contentDocument,el=id=>d.getElementById('char-'+id);
       const wait=async f=>{for(let n=0;n<200;n++){if(f())return;await new Promise(r=>setTimeout(r,60));}throw Error('timeout '+f);};
       await wait(()=>el('book')?.options.length>1);
-      frame.contentWindow.eval("tolmachPrefs.setItem('generalInstructModel','fixture')");
+      frame.contentWindow.eval("tolmachPrefs.setItem('generalInstructModel','fixture');tolmachPrefs.setItem('useCharacterCards','true')");
       el('book').value='BOOK';el('book').dispatchEvent(new Event('change'));
       await wait(()=>!el('preparation').hidden);el('preparation').open=true;
       await wait(()=>el('prep-progress').textContent);el('prep-start').click();

@@ -25,7 +25,7 @@ PREFERENCE_KEYS = {
     'theme', 'interfaceLanguage', 'activeTranslationId', 'workspaceSourceLanguage', 'workspaceTargetLanguage',
     'workspaceGenre', 'refinementMode', 'translationModel', 'entityModel', 'judgeModel',
     'refinementModel', 'verifierModel', 'glossaryModel', 'generalInstructModel', 'translationBackend',
-    'glossaryBackend', 'glossaryApiIndependentMigrationV1', 'frontierProvider',
+    'glossaryBackend', 'glossaryApiIndependentMigrationV1', 'frontierProvider', 'useCharacterCards',
     'frontierBaseUrl', 'frontierApiFormat',
 }
 PREFERENCE_PATTERN = re.compile(
@@ -39,6 +39,8 @@ def allowed_preference(key, value):
         return False
     if value is not None and (not isinstance(value, str) or len(value) > 400_000):
         return False
+    if key == 'useCharacterCards':
+        return value in (None, 'true', 'false')
     if key == 'interfaceLanguage':
         return value is None or value in LANGUAGES
     if value and key.lower().endswith('baseurl'):

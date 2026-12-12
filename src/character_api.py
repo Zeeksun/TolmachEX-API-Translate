@@ -102,7 +102,16 @@ def register(app, db_path, upload_dir, read_book, upload_error, key_lookup, shut
             source,target = request.args.get('sourceLanguage'),request.args.get('targetLanguage')
             name = request.args.get('shared')
             token = character_context.selection(conn,request.args.get('fingerprint'),source,target,(name,source,target) if name else None)
-            return jsonify(token=token)
+            owner=conn.execute('SELECT id,chapters FROM character_books WHERE fingerprint=? AND source_lang=? AND target_lang=?',
+                               (request.args.get('fingerprint'),source,target)).fetchone()
+            if owner:
+                cards=store.details(conn,owner['id'],name)['cards']
+                available=character_context.book_has_references(cards,json.loads(owner['chapters']))
+            else:
+                coll=store.collection(conn,(name,source,target)) if name else None
+                available=bool(coll and conn.execute('SELECT 1 FROM character_shared_cards WHERE collection_id=? LIMIT 1',
+                                                     (coll['id'],)).fetchone())
+            return jsonify(token=token,available=available,needsBook=bool(available and not owner))
 
     @api.get('/exchange/export')
     def export_cards():

@@ -166,13 +166,22 @@ def test_review_ready_cards_in_responsive_home(project,tmp_path,monkeypatch):
       by('targetLanguage').value='ru';by('targetLanguage').dispatchEvent(new Event('change'));
       by('fileInput').files=dt.files;by('fileInput').dispatchEvent(new Event('change'));
       by('glossaryOptionsBtn').click();
-      await wait(()=>by('bookCardList').querySelector('button') && !by('acceptBookCards').disabled);
+      await wait(()=>by('bookCardList').querySelector('button') && !by('useCharacterCards').disabled);
+      if (!by('characterWorkspace').inert)throw Error('Off-mode actions');
+      by('useCharacterCards').click();
+      await wait(()=>!by('characterWorkspace').inert && !by('acceptBookCards').disabled);
       for(const lc of ['ar','ru','en']){
         await w.i18n.setLocale(lc);
         for(const [width,cols] of [[1450,3],[915,2],[450,1]]){
           frame.width=width;
+          d.body.style.zoom=width===915?'125%':'100%';
           await new Promise(r=>setTimeout(r,50));
           const grid=d.querySelector('#glossaryPanel .more-panel');
+          const header=grid.querySelector('.glossary-shared');
+          if(width>=915 && header.offsetHeight>by('sharedGlossaryName').offsetHeight+36)throw Error('Expanded selector');
+          if(!by('prepareCharacters').closest('h3') || !by('prepareBtn').closest('h3'))throw Error('Header actions');
+          const styles=['borderTopWidth','borderRadius','paddingInlineStart','fontSize','backgroundColor'];
+          if(styles.some(k=>w.getComputedStyle(by('compareBookCards'))[k]!==w.getComputedStyle(by('updateSharedGlossaryBtn'))[k]))throw Error('Footer style');
           if(w.getComputedStyle(grid).gridTemplateColumns.split(' ').length!==cols || grid.scrollWidth>grid.clientWidth+2)
             throw Error(lc+' layout '+width);
         }
@@ -182,7 +191,8 @@ def test_review_ready_cards_in_responsive_home(project,tmp_path,monkeypatch):
       by('closeBookCard').click();by('acceptBookCards').click();
       by('bookCardActions').querySelector('button').click();
       await wait(()=>!by('bookCardDialog').open && by('acceptBookCards').disabled);
-      if(by('useCharacterCards').checked)throw Error('Unexpected translation opt-in');
+      by('useCharacterCards').click();
+      if(by('useCharacterCards').checked || !by('characterWorkspace').inert || !by('bookCardList').textContent.includes('Ada Wynn'))throw Error('Saved cards after disabling');
     }
     frame.onload=()=>run().then(()=>fetch('/result',{method:'POST',body:'ok'})).catch(e=>fetch('/result',{method:'POST',body:String(e)}));
     </script>"""

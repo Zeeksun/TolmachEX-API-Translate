@@ -285,11 +285,11 @@ def _remember_mode(key, mode):
         _MODE_CACHE[key] = mode
 
 
-def _request_payload(config, prompt, token_field, budget, mode, schema, correction):
+def _request_payload(config, prompt, token_field, budget, mode, schema, correction, schema_name="glossary_entries"):
     effort = config.get('reasoning_effort', 'auto')
     responses = config['protocol'] == 'responses'
     payload = {'model': config['model'], token_field: budget}
-    if schema is not None:
+    if schema is not None and schema_name == 'glossary_entries':
         shape = '{"entries":[...]}' if mode != 'text' else 'a JSON array'
         if mode != 'text':
             prompt = prompt.replace('ONLY a JSON array', 'ONLY a JSON object with an entries array')
@@ -300,18 +300,18 @@ def _request_payload(config, prompt, token_field, budget, mode, schema, correcti
             prompt += (' Return one complete JSON document with no Markdown or commentary.'
                        ' Double-quote strings and keys, escape quotes inside strings, and close every bracket.'
                        ' Use an empty entries array only when there are no qualifying entries.')
-        if mode != 'text':
-            format_body = {'type': mode}
-            if mode == 'json_schema':
-                specification = {'name': 'glossary_entries', 'schema': schema, 'strict': True}
-                if responses:
-                    format_body.update(specification)
-                else:
-                    format_body['json_schema'] = specification
+    if schema is not None and mode != 'text':
+        format_body = {'type': mode}
+        if mode == 'json_schema':
+            specification = {'name': schema_name, 'schema': schema, 'strict': True}
             if responses:
-                payload['text'] = {'format': format_body}
+                format_body.update(specification)
             else:
-                payload['response_format'] = format_body
+                format_body['json_schema'] = specification
+        if responses:
+            payload['text'] = {'format': format_body}
+        else:
+            payload['response_format'] = format_body
     if responses:
         payload['input'] = prompt
         if effort != 'auto':
@@ -370,10 +370,11 @@ def call_model_api(
     check_active=None,
     single_attempt=False,
     reported_usage_only=False,
+    schema_name="glossary_entries",
 ) -> Tuple[Any, Dict[str, int]]:
     """Use one attempt budget for transport, compatibility and output recovery."""
     responses = config['protocol'] == 'responses'
-    key = (config['endpoint'], config['protocol'], config['model'])
+    key = (config['endpoint'], config['protocol'], config['model'], schema_name)
     mode = _MODE_CACHE.get(key, STRUCTURED_MODES[0]) if schema is not None else 'text'
     token_field = 'max_output_tokens' if responses else 'max_completion_tokens'
     budget = MAX_COMPLETION_TOKENS
@@ -400,8 +401,10 @@ def call_model_api(
     for attempt in range(1, max_attempts + 1):
         if check_active is not None:
             check_active()
-        payload = _request_payload(config, prompt, token_field, budget, mode, schema, correction)
+        payload = _request_payload(config, prompt, token_field, budget, mode, schema, correction, schema_name)
         can_retry = attempt < max_attempts
+        if diagnostic is not None and single_attempt:
+            report('dispatch')
         try:
             response = client.post(
                 config['endpoint'], headers=headers, json=payload,
@@ -442,6 +445,10 @@ def call_model_api(
                     )
                 fallback = (_fallback_mode(mode, details)
                             if status in {400, 422} and schema is not None and mode != 'text' else None)
+                if fallback and not can_retry and single_attempt:
+                    _remember_mode(key, fallback)
+                    report('format_unsupported', http=status, request_id=request_id, next_mode=fallback)
+                    raise TranslationAPIError('The provider rejected the structured response format.', 'format_unsupported')
                 if fallback and can_retry:
                     report('format_fallback', http=status, request_id=request_id, next_mode=fallback)
                     mode = fallback
@@ -500,6 +507,12 @@ def call_model_api(
         reasoning_tokens = token_details.get('reasoning_tokens') if isinstance(token_details, dict) else None
         metadata = dict(http=status, finish_reason=finish_label, request_id=request_id, **usage,
                         reasoning_tokens=reasoning_tokens if type(reasoning_tokens) is int else None)
+        if reported_usage_only:
+            supplied = raw_usage if isinstance(raw_usage, dict) else {}
+            for name, field in [('input_tokens', 'input_tokens' if responses else 'prompt_tokens'),
+                                ('output_tokens', 'output_tokens' if responses else 'completion_tokens')]:
+                if type(supplied.get(field)) is not int or supplied[field] < 0:
+                    metadata.pop(name, None)
         try:
             result = _response_text(data, responses, finish_reason)
             if validate is not None:
@@ -515,6 +528,7 @@ def call_model_api(
                     budget = MAX_COMPLETION_TOKENS * 2
                 continue
             if isinstance(exc, TranslationAPIError):
+                exc.usage = {k: metadata[k] for k in ('input_tokens', 'output_tokens') if k in metadata}
                 raise
             message = ('The glossary API returned invalid JSON.' if code == 'json_syntax'
                        else 'The glossary API returned JSON that does not match the required glossary structure.')

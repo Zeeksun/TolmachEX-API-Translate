@@ -17,7 +17,7 @@
         const data = await response.json();
         if (!response.ok) {
             const code = data.error_code;
-            throw new Error(tr(['storage','stale','locked','binding_conflict','provider','protected','busy','confirm_external','incompatible','retry_decision','invalid_response'].includes(code) ? code : 'invalid'));
+            throw new Error(characterPreparationReason(code || 'invalid'));
         }
         return data;
     }
@@ -116,10 +116,12 @@
         prepState=data;
         const packets=data.packets || [], accepted=packets.filter(p=>p.state==='accepted').length;
         const running=['running','pausing'].includes(data.state);
-        by('prep-progress').textContent=tr('prep_'+data.state)+(data.profile?' · '+data.profile:'')+(packets.length?' · '+accepted+' / '+packets.length:'')
-            +(data.reason?' · '+tr(data.reason):'')+(data.counts?.invalid?' · '+tr('prep_excluded')+' '+data.counts.invalid:'');
+        by('prep-progress').textContent=tr('prep_'+data.state)+' · '+(data.profile || characterPreparationModel() || '—')+(packets.length?' · '+accepted+' / '+packets.length:'')
+            +(data.reason?' · '+characterPreparationReason(data.reason):'')+(data.counts?.invalid?' · '+tr('prep_excluded')+' '+data.counts.invalid:'');
         by('prep-start').hidden=running || data.state==='completed';
-        by('prep-start').disabled=Boolean(book.locks?.some(l=>l.local));
+        const enabled=tolmachPrefs.getItem('useCharacterCards')==='true';
+        by('prep-start').disabled=!enabled || Boolean(book.locks?.some(l=>l.local));
+        if(!enabled)by('prep-progress').textContent+=' · '+i18n.t('cards.enable');
         by('prep-pause').hidden=data.state!=='running';
         by('prep-coverage').textContent=packets.map(p=>'§ '+p.chapter+' ['+p.start+', '+p.stop+') · '+tr('prep_'+p.state)+(p.rejected?' · '+tr('prep_excluded')+' '+p.rejected:'')).join('\n');
         const list=by('prep-results');list.replaceChildren();
@@ -146,7 +148,7 @@
             if(row.original)box.append(prepText('p',tr('model_proposal')+' · '+row.original.name+' · '+
                 fieldLabel(row.original.field)+' · '+valueLabel(row.original.field,row.original.value)));
             box.append(proposalEditor(row,changes=>decide('edit',changes)));
-            if(book.locks?.some(lock=>lock.local)) box.disabled=true;
+            if(!enabled || book.locks?.some(lock=>lock.local)) box.disabled=true;
             list.append(box);
         }
         const total=data.counts?.pending || 0;

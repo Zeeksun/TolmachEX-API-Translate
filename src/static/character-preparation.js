@@ -1,5 +1,5 @@
 // Gateway shared by the home page and editor. The dialog defaults to cancellation.
-async function confirmCharacterRequest(model, uncertain) {
+async function confirmCharacterRequest(model, uncertain, canSplit) {
     const dialog = document.createElement('dialog');
     dialog.className = 'character-confirm';
     dialog.setAttribute('aria-labelledby','characterConfirmMessage');
@@ -17,27 +17,56 @@ async function confirmCharacterRequest(model, uncertain) {
     const cancel = button('cancelCharacterRequest','cancel','home.cancel');
     cancel.autofocus = true;
     form.append(message,cancel,button('acceptCharacterRequest','start','characters.home_prepare'));
+    if(canSplit)form.append(button('splitCharacterRequest','smaller','cards.splitRetry'));
     dialog.append(form);
     document.body.append(dialog);
     try {
         const closed = new Promise(resolve => dialog.addEventListener('close', resolve, {once:true}));
         dialog.showModal();
         await closed;
-        return dialog.returnValue === 'start';
+        return dialog.returnValue;
     } finally { dialog.remove(); }
 }
 
+function getGlossaryApiSettings() {
+    const baseUrl = tolmachPrefs.getItem('glossaryApiBaseUrl') || defaultApiBase;
+    const apiFormat = tolmachPrefs.getItem('glossaryApiFormat') || 'chat_completions';
+    return {
+        baseUrl,
+        apiFormat,
+        model: tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna',
+        reasoningEffort: tolmachPrefs.getItem('glossaryApiReasoningEffort') || 'auto',
+        apiKey: browserApiKey('glossary', baseUrl, apiFormat),
+    };
+}
+
+function characterPreparationModel(localModel) {
+    return tolmachPrefs.getItem('glossaryBackend') === 'custom_api'
+        ? tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna'
+        : localModel || tolmachPrefs.getItem('generalInstructModel') || '';
+}
+
+function characterPreparationReason(code) {
+    if (['auth','billing','temporary','timeout','network','http_json','api_error','reasoning_unsupported',
+         'filtered','refusal','truncated','incomplete','empty','process_interrupted','damaged','cancelled'].includes(code))
+        return i18n.t('prepare.reason.'+code);
+    const key='characters.'+code;
+    const translated=i18n.t(key);
+    return translated===key ? i18n.t('characters.invalid') : translated;
+}
+
 async function characterPreparationRequest(collection, preparation, localModel) {
+    if (tolmachPrefs.getItem('useCharacterCards') !== 'true') throw Error(i18n.t('cards.enable'));
     const provider = tolmachPrefs.getItem('glossaryBackend') || 'ollama';
-    const body = {provider, collection, model:localModel || tolmachPrefs.getItem('generalInstructModel')};
+    const body = {provider, collection, model:characterPreparationModel(localModel)};
     if (provider === 'custom_api') {
-        const baseUrl = tolmachPrefs.getItem('glossaryApiBaseUrl') || defaultApiBase;
-        const format = tolmachPrefs.getItem('glossaryApiFormat') || 'chat_completions';
-        body.model = tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna';
+        const api = getGlossaryApiSettings();
         const pending = preparation?.packets?.find(packet => packet.state === 'sent');
-        if (!await confirmCharacterRequest(body.model, Boolean(pending))) return null;
-        Object.assign(body, {baseUrl, format, effort:tolmachPrefs.getItem('glossaryApiReasoningEffort') || 'auto',
-            key:browserApiKey('glossary',baseUrl,format), confirmExternal:true});
+        const choice=await confirmCharacterRequest(body.model, Boolean(pending && preparation.uncertain), preparation?.canSplit);
+        if (!['start','smaller'].includes(choice)) return null;
+        if (choice==='smaller') body.smallerRetry=true;
+        Object.assign(body, {baseUrl:api.baseUrl, format:api.apiFormat, effort:api.reasoningEffort,
+            key:api.apiKey, confirmExternal:true});
         if (pending) body.retry = [preparation.job,pending.seq];
     }
     if (!body.model) throw Error(i18n.t('characters.provider'));
