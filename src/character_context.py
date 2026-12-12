@@ -6,9 +6,9 @@ from collections import defaultdict
 from contextlib import closing, contextmanager
 from glossary_progress import GlossaryProgress, ProgressError
 
-from character_store import CharacterError, book_row, collection, digest, dump, load_cards, register, shared_cards
+from character_store import attach_overlays, CharacterError, book_row, collection, digest, dump, load_cards, register, shared_cards
 
-RULE_VERSION = 3
+RULE_VERSION = 4
 REFERENCE_HEADER = 'Character references for agreement. Preserve the visible designation and the speaker’s wording. Do not reveal identities.\n'
 
 SCHEMA = (
@@ -76,10 +76,11 @@ def freeze(conn, job, fingerprint, source, target, title, chapters, shared, term
     # The origin book already owns these records. Never materialize inherited
     # cards in book storage when a user changes a glossary selection.
     inherited = [c for c in inherited if c['originBook'] != book_id]
+    attach_overlays(conn,book_id,coll['id'] if coll else None,local,inherited)
     cards = local + inherited
     if not cards:
         raise CharacterError('none', 409)
-    forms = {s.casefold() for c in cards for s in [c['name'], *c['aliases']]}
+    forms = {s.casefold() for c in cards for s in [c['name'], *c['aliases'], *(s['form'] for s in c.get('scopedForms',[]))]}
     canon = {t.source.casefold(): {'source': t.source, 'target': t.target, 'mode': t.mode, 'note':t.note}
              for t in terms if t.source.casefold() in forms}
     snapshot = {'rules':RULE_VERSION,'book':book_id,'revision':book['revision'],'collection':coll,'cards':cards,
@@ -192,7 +193,9 @@ def card_changes(conn, frozen):
         coll = conn.execute('SELECT archived FROM character_collections WHERE id=?', (cid,)).fetchone()
         archived = not coll or bool(coll[0])
         if not archived:
-            current += [c for c in shared_cards(conn, cid) if c['originBook'] != frozen['book']]
+            inherited=[c for c in shared_cards(conn,cid) if c['originBook']!=frozen['book']]
+            attach_overlays(conn,frozen['book'],cid,current,inherited)
+            current+=inherited
     old = {c['id']:c for c in frozen['cards']}
     new = {c['id']:c for c in current}
     return current, {i for i in old.keys() | new.keys() if old.get(i) != new.get(i)}, archived
@@ -200,7 +203,7 @@ def card_changes(conn, frozen):
 
 class Scenes:
     def __init__(self, snapshot, chapters, chunks, chapter_map):
-        if snapshot['rules'] not in (1, 2, RULE_VERSION) or digest(chapters) != snapshot['textHash']:
+        if snapshot['rules'] not in (1, 2, 3, RULE_VERSION) or digest(chapters) != snapshot['textHash']:
             raise CharacterError('source_changed',409)
         self.snapshot = snapshot
         self.cards = {c['id']:c for c in snapshot['cards']}
@@ -212,7 +215,10 @@ class Scenes:
             while root.get('parent'):
                 root = self.cards[root['parent']]
             self.groups[root['id']].append(card)
-            for form in (card['name'], *card['aliases']):
+            global_forms = list(card['aliases'])
+            if not card.get('nameScoped'):
+                global_forms.append(card['name'])
+            for form in global_forms:
                 self.owners[form.casefold()].add(root['id'])
                 if form.islower():
                     self.lowercase_forms.add(form.casefold())
@@ -234,24 +240,54 @@ class Scenes:
         chapter, start, end = self.positions[index]
         # Longer forms own their span, so "Alex Carter" doesn't also activate
         # an unrelated character whose visible name happens to be "Carter".
-        hits = sorted(((m.start(), -len(m.group()), m.group(), ids) for regex,ids in self.forms
-                       for m in regex.finditer(text)), key=lambda h:(h[0],h[1]))
+        hits = [(m.start(), -len(m.group()), m.group(), ids) for regex,ids in self.forms for m in regex.finditer(text)]
+        scoped_names=set()
+        if self.snapshot['rules']>=4:
+            # Merge owners at a specific source occurrence before eliminating overlaps.
+            # A bare surname cannot claim part of someone else's full name.
+            claims=defaultdict(set)
+            for root,group in self.groups.items():
+                for card in group:
+                    for item in card.get('scopedForms',[]):
+                        if item['chapter']!=chapter:
+                            continue
+                        form=item['form']
+                        scoped_names.add(form.casefold())
+                        pattern=r'(?<!\w)'+re.escape(form)+r'(?!\w)'
+                        for m in re.finditer(pattern,text,re.I):
+                            span=(m.start(),-len(m.group()),m.group())
+                            owners=claims[span]
+                            if item['scope']=='chapter' or (start>=0 and item['offset']<=start+m.start()
+                                    and start+m.end()<=item['offset']+len(item['quote'])):
+                                owners.add(root)
+            if scoped_names:
+                for pos,size,form,owners in hits:
+                    claims[pos,size,form].update(owners)
+                hits=[(*span,owners) for span,owners in claims.items()]
         matches = defaultdict(list)
+        scoped_owners=defaultdict(set)
         consumed = 0
-        for offset, neg_size, form, ids in hits:
+        for offset,neg_size,form,ids in sorted(hits,key=lambda h:(h[0],h[1])):
             if offset < consumed:
                 continue
             consumed = offset-neg_size
             if (self.snapshot['rules'] >= 3 and form.isalpha() and form.islower()
-                    and form.casefold() not in self.lowercase_forms):
+                    and form.casefold() not in self.lowercase_forms and form.casefold() not in scoped_names):
                 continue
+            if form.casefold() in scoped_names:
+                scoped_owners[form.casefold()].update(ids or {None})
             if len(ids)==1:
                 matches[next(iter(ids))].append(form)
+        ambiguous={f for f,owners in scoped_owners.items() if len(owners)>1}
+        if ambiguous:
+            matches=defaultdict(list,{r:[f for f in forms if f.casefold() not in ambiguous] for r,forms in matches.items()})
         anchored = defaultdict(set)
         for root, group in self.groups.items():
             anchors = [q for c in group for q in c['evidence'] if q['field']=='mention' and q['chapter']==chapter
                        and start>=0 and start<=q['offset'] and q['offset']+len(q['quote'])<=end]
             for q in anchors:
+                if self.snapshot['rules']>=4 and not re.fullmatch(r"[\w’' -]{1,60}",q['quote']):
+                    continue
                 if len(q['quote']) <= 80:
                     anchored[(q['offset'],q['quote'])].add(root)
         for (_,visible), ids in anchored.items():
@@ -278,6 +314,9 @@ class Scenes:
             sources = defaultdict(list)
             for card in self.groups[root]:
                 for field, fact in card['facts'].items():
+                    spans=fact.get('spans')
+                    if spans and not any(q['chapter']==chapter and start>=0 and start<=q['offset'] and q['offset']+len(q['quote'])<=end for q in spans):
+                        continue
                     if fact.get('from',chapter) <= chapter <= fact.get('to',chapter):
                         values[field].add(fact['value'])
                         sources[field].append((card['id'],field))

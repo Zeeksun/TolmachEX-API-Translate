@@ -6049,7 +6049,7 @@ def prepare():
                 book_hash.update(block)
         book_id = book_hash.hexdigest()
         context = (book_id, source_lang, target_lang)
-        book_guard = GlossaryProgress(DB_PATH, book_id, '', 0)
+        book_guard = GlossaryProgress(DB_PATH, 'book-preparation', '', 0)
         try:
             book_guard.claim()
         except ProgressError as exc:
@@ -6105,7 +6105,8 @@ def prepare():
         current_stage = 'extracting'
         last_progress = 0.0
         translator.glossary_progress = checkpoint
-        initial = {'prepare_id': prepare_id, 'progress': 0.0, 'stage': current_stage, 'backend': glossary_backend}
+        started_at=int(time.time())
+        initial = {'prepare_id': prepare_id, 'progress': 0.0, 'stage': current_stage, 'backend': glossary_backend, 'started_at':started_at}
         if checkpoint is not None:
             initial['checkpoint'] = checkpoint.summary() | {'signature': checkpoint.signature}
         initial, started = jobs.start('prepare', context, prepare_id, initial)
@@ -6132,7 +6133,9 @@ def prepare():
                 (base + PREPARE_STAGE_WEIGHTS[stage] * min(1.0, max(0.0, frac))) * 100, 1
             )
             last_progress = progress
-            event = {'progress': progress, 'stage': stage, 'prepare_id': prepare_id, 'backend': glossary_backend}
+            event = {'progress': progress, 'stage': stage, 'prepare_id': prepare_id, 'backend': glossary_backend, 'started_at':started_at}
+            if glossary_api_config and any(translator.glossary_api_usage_totals.values()):
+                event['glossary_api_usage']=dict(translator.glossary_api_usage_totals)
             if checkpoint is not None:
                 event['checkpoint'] = checkpoint.summary() | {'signature': checkpoint.signature}
             if message:

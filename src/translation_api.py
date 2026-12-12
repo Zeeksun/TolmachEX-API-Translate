@@ -369,6 +369,7 @@ def call_model_api(
     diagnostic=None,
     check_active=None,
     single_attempt=False,
+    reported_usage_only=False,
 ) -> Tuple[Any, Dict[str, int]]:
     """Use one attempt budget for transport, compatibility and output recovery."""
     responses = config['protocol'] == 'responses'
@@ -522,5 +523,11 @@ def call_model_api(
         if schema is not None:
             _remember_mode(key, mode)
         report('accepted', **metadata)
+        if reported_usage_only and single_attempt:
+            supplied=data.get('usage')
+            supplied=supplied if isinstance(supplied,dict) else {}
+            fields={'input_tokens':'input_tokens' if responses else 'prompt_tokens',
+                    'output_tokens':'output_tokens' if responses else 'completion_tokens'}
+            return result,{k:supplied[v] for k,v in fields.items() if type(supplied.get(v))==int and supplied[v]>=0}
         return result, totals
     raise TranslationAPIError('The API request exhausted its attempt limit.', 'temporary')

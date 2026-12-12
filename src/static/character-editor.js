@@ -168,6 +168,7 @@
         if (!body || seq !== serial) return;
         await fetchData(prepUrl('/start'),post(body));await refreshPreparation();
     });
+    let homeActionPending=true;
     async function reload(preferred = by('book').value) {
         const attempt = ++serial;
         clearExchange();
@@ -211,6 +212,16 @@
         by('new').disabled = !book || localLocked;
         prepBox.hidden=!book;
         if(book && prepBox.open)await refreshPreparation();
+        const q=new URLSearchParams(location.search);
+        if(book && homeActionPending && q.get('book')===book.id) {
+            const selected=book.cards.find(c=>c.id===q.get('card') && !c.inherited);
+            homeActionPending=false;
+            if(q.get('add')==='1' && !localLocked)openCard(null);
+            if(selected) {
+                openCard(selected);
+                if(q.get('sync')==='1')by('sync').click();
+            }
+        }
     }
     function openCard(card) {
         active = card; edited = false; status(''); by('sync-notes').checked=false;
@@ -274,9 +285,9 @@
         const facts={};
         for(const k of fields) {
             const val=document.getElementById('cf-'+k).value.trim();
-            if(val) facts[k]={value:val,from:Number(document.getElementById('cf-'+k+'-from').value),to:Number(document.getElementById('cf-'+k+'-to').value)};
+            if(val) facts[k]={...active?.facts[k],value:val,from:Number(document.getElementById('cf-'+k+'-from').value),to:Number(document.getElementById('cf-'+k+'-to').value)};
         }
-        await mutate(active?'save':'create',{card:{name:by('name').value, aliases:by('aliases').value.split('\n').map(s=>s.trim()).filter(Boolean), facts,evidence:quotes}});
+        await mutate(active?'save':'create',{card:{name:by('name').value, aliases:by('aliases').value.split('\n').map(s=>s.trim()).filter(Boolean), facts,scopedForms:active?.scopedForms || [],nameScoped:active?.nameScoped && by('name').value===active.name,evidence:quotes}});
     });
     by('upload').onsubmit=run(async()=>{
         if(!mayLeave()) return;
@@ -401,7 +412,7 @@
             }
             loadDraft(selectedGlossary);
         }
-        if (q.get('review') === '1') prepBox.open = true;
+        if (q.get('review') === '1' && !q.has('card') && !q.has('add')) prepBox.open = true;
         tab(true);
     })();
 })();

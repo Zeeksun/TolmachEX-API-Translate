@@ -2,7 +2,7 @@
 
 TolmachEX is an independently maintained fork of Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). TolmachEX modifications and development are maintained by Zeeksun.
 
-For the private 1.3.0-beta.2 preview, see [the testing and data-copy guide](BETA_RU.md). The preview uses a separate directory and has no automatic update channel.
+For the private 1.3.0-beta.3 preview, see [the testing and data-copy guide](BETA_RU.md). The preview uses a separate directory and has no automatic update channel.
 
 ## Launch
 

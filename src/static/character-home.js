@@ -18,10 +18,11 @@
         if (!response.ok) {
             const code = data.error_code || 'invalid';
             throw Error(i18n.t('characters.' + (['shared_missing','locked','stale','provider','busy','storage',
-                'incompatible','retry_decision','confirm_external'].includes(code) ? code : 'invalid')));
+                'incompatible','retry_decision','confirm_external','invalid_response','protected','sync_single','evidence','range'].includes(code) ? code : 'invalid')));
         }
         return data;
     }
+    const panel=bookCardsPanel({request,scope:()=>scope().toString(),edit:options=>action(false,options),refresh:changed});
     function render() {
         const url = new URL(editorUrl(current?.book), location.origin);
         if (current?.collection) url.searchParams.set('collection',current.collection);
@@ -33,8 +34,42 @@
         const running = state === 'running' || state === 'pausing';
         start.disabled = submitting || !current || current.locked || running || state === 'completed'
             || !(current.book || selectedFile || by('textInput')?.value.trim());
-        if (current) i18n.write(by('characterCounts'), i18n.message('characters.home_status',{
-            state:i18n.message('characters.prep_' + state), cards:current.cards, pending:current.pending}));
+        if(current) {
+            const counts=panel.counts();
+            const groups=state==='completed'?counts.groups:0;
+            by('characterCounts').textContent=i18n.t('characters.home_status',{
+                state:i18n.t('characters.prep_'+state),cards:current.cards,pending:groups})+' · '+i18n.t('cards.conflict')+' '+counts.conflicts;
+            by('seriesCounts').textContent=shared?i18n.t('cards.series',{terms:current.terms,cards:current.series}):'';
+        } else by('seriesCounts').textContent='';
+        const terms=watchedPreparation?.state==='running';
+        start.disabled=start.disabled || terms || !!current?.busy;
+        const p=current?.progress;
+        const show=terms || p?.job;
+        by('bookOperation').hidden=!show;
+        by('pauseBookCards').hidden=!running || terms;
+        if(show) {
+            const meter=by('operationMeter'),parts=[];
+            by('operationName').textContent=terms?i18n.t('prepare.stage.'+watchedPreparation.stage):i18n.t('cards.title');
+            if(terms && Number.isFinite(watchedPreparation.progress)) meter.value=watchedPreparation.progress;
+            else if(!terms && p.total) meter.value=100*p.done/p.total;
+            else meter.removeAttribute('value');
+            if(terms) {
+                const stage=watchedPreparation,cp=stage.checkpoint,usage=stage.glossary_api_usage;
+                if(cp?.excerpt_total)parts.push(cp.excerpts+' / '+cp.excerpt_total);
+                if(stage.started_at){
+                    const elapsed=Math.max(0,Math.floor(Date.now()/1000)-stage.started_at);
+                    parts.push(Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0'));
+                }
+                if(usage)parts.push(i18n.t('home.glossary_api_usage',{input:usage.input_tokens,output:usage.output_tokens}));
+            } else {
+                parts.push(i18n.t('characters.prep_'+state),p.done+' / '+p.total);
+                if(state==='running' && p.stage)parts.push(i18n.t('cards.'+p.stage));
+                if(p.elapsed!=null)parts.push(Math.floor(p.elapsed/60)+':'+String(p.elapsed%60).padStart(2,'0'));
+                if(p.input!=null || p.output!=null)parts.push(i18n.t('home.glossary_api_usage',{input:p.input??'—',output:p.output??'—'}));
+            }
+            by('operationDetail').textContent=parts.join(' · ');
+        }
+        setPrepareEnabled(Boolean(selectedFile || by('textInput')?.value.trim()));
     }
     async function refresh(seq, key) {
         try {
@@ -42,11 +77,15 @@
             if (seq !== serial || key !== scope().toString()) return;
             current = result;
             currentKey = key;
+            if(result.collection && selectedDocumentFingerprint)tolmachPrefs.setItem(sharedGlossaryStorageKey()+':id:'+selectedDocumentFingerprint,result.collection);
+            await panel.load(result,key,()=>seq===serial && key===scope().toString());
+            if(seq!==serial || key!==scope().toString())return;
             render();
-            if (['running','pausing'].includes(result.state)) timer = setTimeout(()=>refresh(seq,key),1500);
+            if (result.busy || ['running','pausing'].includes(result.state)) timer = setTimeout(()=>refresh(seq,key),1500);
         } catch (error) {
             if (seq !== serial) return;
-            current = null; render(); by('characterCounts').textContent = error.message;
+            current = null; panel.clear(); render(); by('characterCounts').textContent = error.message;
+            timer=setTimeout(()=>refresh(seq,key),5000);
         }
     }
     function changed() {
@@ -55,18 +94,24 @@
         // A click can give the window focus before the button receives the click event.
         // Keep a valid view for the same scope while refreshing it in the background.
         if (key !== currentKey) {
-            current = null; by('characterCounts').textContent = ''; render();
+            current = null; panel.clear(); by('characterCounts').textContent = ''; render();
         }
         timer = setTimeout(()=>refresh(seq,key),100);
     }
-    window.characterHome = {changed};
+    window.characterHome = {changed,render,busy:()=>Boolean(current?.busy && watchedPreparation?.state!=='running')};
+    by('pauseBookCards').onclick=async()=>{
+        if(!current?.progress?.job)return;
+        try{await request('/api/characters/books/'+current.book+'/preparation/pause?'+new URLSearchParams({shared:sharedGlossaryName()}),
+            {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({collection:current.collection,job:current.progress.job})});changed();}
+        catch(e){alert(e.message);}
+    };
     by('sharedGlossaryName').addEventListener('input',changed);
     by('textInput')?.addEventListener('input',changed);
     window.addEventListener('pageshow',changed);
     window.addEventListener('focus',changed);
-    document.addEventListener('tolmach:language',render);
+    document.addEventListener('tolmach:language',()=>{panel.render();render();});
 
-    async function action(prepare) {
+    async function action(prepare,options={}) {
         if (submitting) return;
         const selection = selectedFile, pasted = by('textInput')?.value;
         const file = selection || fileFromPastedText();
@@ -89,6 +134,7 @@
                 if (!same()) return;
                 if (failedDraft && failedDraft === workspaceGlossaryContext) throw Error(i18n.t('prepare.reason.storage'));
                 const url = new URL(editorUrl(book),location.origin);
+                for(const [k,v] of Object.entries(options))url.searchParams.set(k,v);
                 if (overview.collection) url.searchParams.set('collection',overview.collection);
                 location.assign(url);
                 return;

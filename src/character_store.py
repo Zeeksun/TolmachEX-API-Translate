@@ -12,7 +12,7 @@ import shared_glossary
 from terminology import TerminologyManager
 
 
-VERSION = 5
+VERSION = 6
 GRAMMAR = ('identity', 'pronouns', 'agreement', 'number')
 NOTES = ('character', 'voice', 'address')
 FIELDS = (*GRAMMAR, *NOTES)
@@ -74,7 +74,7 @@ def migrate(conn, path):
     conn.execute('BEGIN IMMEDIATE')
     try:
         previous = current()
-        if previous not in (0,1,2,3,4,VERSION):
+        if previous not in (0,1,2,3,4,5,VERSION):
             raise CharacterError('schema',503)
         if previous < VERSION:
             # The write reservation serializes migrations. A separate reader backs
@@ -169,8 +169,20 @@ def validate(body, chapters):
         if type(start) is not int or type(end) is not int or not 1 <= start <= end <= len(chapters):
             raise CharacterError('range')
         facts[key] = {'value': value, 'from': start, 'to': end, 'author': 'user', 'protected': True}
+        if 'spans' in fact:
+            spans=fact['spans']
+            if not isinstance(spans,list) or not spans or len(spans)>10000:
+                raise CharacterError('evidence')
+            for span in spans:
+                if not isinstance(span,dict):
+                    raise CharacterError('evidence')
+                ch,pos,quote=span.get('chapter'),span.get('offset'),span.get('quote')
+                if (type(ch)!=int or not start<=ch<=end or type(pos)!=int or pos<0 or not isinstance(quote,str)
+                        or not quote or len(quote)>1000 or not chapters[ch-1].startswith(quote,pos)):
+                    raise CharacterError('evidence')
+            facts[key]['spans']=[{k:v[k] for k in ('chapter','offset','quote')} for v in spans]
     evidence = body.get('evidence', [])
-    if not isinstance(evidence, list) or len(evidence) > 200:
+    if not isinstance(evidence, list) or len(evidence) > 10000:
         raise CharacterError('invalid')
     anchored = []
     for item in evidence:
@@ -178,17 +190,45 @@ def validate(body, chapters):
             raise CharacterError('evidence')
         chapter, offset, quote = item.get('chapter'), item.get('offset'), item.get('quote')
         field = item.get('field', 'mention')
-        if (field not in (*FIELDS, 'mention') or type(chapter) is not int or not 1 <= chapter <= len(chapters)
+        if (field not in (*FIELDS, 'mention','source') or type(chapter) is not int or not 1 <= chapter <= len(chapters)
                 or type(offset) is not int or offset < 0 or not isinstance(quote, str)
                 or not quote.strip() or len(quote) > 1000 or not chapters[chapter-1].startswith(quote, offset)):
             raise CharacterError('evidence')
         anchored.append({'chapter': chapter, 'offset': offset, 'quote': quote, 'field': field})
-    return {'name': name, 'aliases': aliases, 'facts': facts, 'evidence': anchored}
+    record = {'name': name, 'aliases': aliases, 'facts': facts, 'evidence': anchored}
+    scoped = body.get('scopedForms', [])
+    if not isinstance(scoped,list) or len(scoped)>5000:
+        raise CharacterError('invalid')
+    for item in scoped:
+        if not isinstance(item,dict) or item.get('kind') not in ('alias','surname','title','role','callsign','speaker'):
+            raise CharacterError('invalid')
+        form = clean(item.get('form'),180,True)
+        ch,pos,quote = item.get('chapter'),item.get('offset'),item.get('quote')
+        if (type(ch)!=int or not 1<=ch<=len(chapters) or type(pos)!=int or pos<0 or not isinstance(quote,str)
+                or form not in quote or not chapters[ch-1].startswith(quote,pos) or item.get('scope') not in ('chapter','passage')):
+            raise CharacterError('evidence')
+        record.setdefault('scopedForms',[]).append(dict(form=form,chapter=ch,offset=pos,quote=quote,kind=item['kind'],scope=item['scope']))
+    if body.get('nameScoped') is True:
+        if not any(s['form']==name for s in record.get('scopedForms',[])):
+            raise CharacterError('evidence')
+        record['nameScoped']=True
+    return record
 
 
 def load_cards(conn, book_id):
     return [dict(id=row['id'], parent=row['parent'], **json.loads(row['body']))
             for row in conn.execute('SELECT id,parent,body FROM character_cards WHERE book_id=? ORDER BY rowid', (book_id,))]
+
+
+def attach_overlays(conn, book, collection_id, local, inherited):
+    if not collection_id or not conn.execute("SELECT 1 FROM sqlite_master WHERE name='character_overlays'").fetchone():
+        return
+    roots={c['id']:c for c in local}
+    links=dict(conn.execute('SELECT shared,local FROM character_overlays WHERE book=? AND collection=?',(book,collection_id)))
+    for card in inherited:
+        owner=links.get(card['id'])
+        if owner in roots:
+            card['parent']=owner
 
 
 def annotate_glossary_forms(cards, choices):
@@ -219,6 +259,7 @@ def details(conn, book_id, shared_name=None):
             'SELECT origin_card FROM character_shared_cards WHERE origin_book=? AND collection_id<>?',
             (book_id,coll['id']))}
         inherited = shared_cards(conn, coll['id'])
+        attach_overlays(conn,book_id,coll['id'],cards,inherited)
         linked = {c['originCard'] for c in inherited if c['originBook'] == book_id}
         for card in cards:
             if card['id'] in bindings and card['id'] not in linked:
@@ -234,7 +275,7 @@ def details(conn, book_id, shared_name=None):
             'targetLanguage': row['target_lang'], 'fingerprint': row['fingerprint']}
 
 
-def change(conn, book_id, action, payload):
+def change(conn, book_id, action, payload, *, new_id=None):
     if not isinstance(payload, dict):
         raise CharacterError('invalid')
     if not conn.in_transaction:
@@ -251,10 +292,15 @@ def change(conn, book_id, action, payload):
     if action in ('create', 'save'):
         record = dump(validate(payload.get('card'), json.loads(book['chapters'])))
         if action == 'create':
-            item = uuid.uuid4().hex
+            item = new_id or uuid.uuid4().hex
             conn.execute('INSERT INTO character_cards VALUES (?,?,NULL,?)', (item, book_id, record))
         else:
             conn.execute('UPDATE character_cards SET body=? WHERE id=?', (record, item))
+    elif action == 'delete':
+        if any(c['parent']==item for c in cards.values()):
+            raise CharacterError('merge',409)
+        conn.execute('DELETE FROM character_overlays WHERE local=?',(item,))
+        conn.execute('DELETE FROM character_cards WHERE id=? AND book_id=?',(item,book_id))
     elif action == 'merge':
         parent = payload.get('parent')
         if not isinstance(parent, str) or parent not in cards or item == parent or cards[item]['parent'] or cards[parent]['parent']:
@@ -304,13 +350,20 @@ def sync(conn, book_id, target, payload, apply):
     coll = collection(conn, scope)
     cards = {c['id']: c for c in load_cards(conn, book_id)}
     card = cards.get(payload['id'])
-    if card is None or card['parent'] or any(c['parent'] == card['id'] for c in cards.values()):
+    if card is None or card['parent'] or card.get('nameScoped') or any(c['parent'] == card['id'] for c in cards.values()):
         raise CharacterError('sync_single', 409)
     other = conn.execute("""SELECT c.name FROM character_shared_cards s JOIN character_collections c ON c.id=s.collection_id
                             WHERE s.origin_book=? AND s.origin_card=? AND s.collection_id<>?""",
                          (book_id, card['id'], coll['id'])).fetchone()
     existing = shared_cards(conn, coll['id'])
     current = next((c for c in existing if (c['originBook'], c['originCard']) == (book_id, card['id'])), None)
+    overlay=conn.execute('SELECT collection,shared FROM character_overlays WHERE book=? AND local=?',(book_id,card['id'])).fetchone()
+    if overlay:
+        if overlay[0]!=coll['id']:
+            raise CharacterError('binding_conflict',409)
+        current=next((c for c in existing if c['id']==overlay[1]),None)
+        if current is None:
+            raise CharacterError('stale',409)
     # An explicit collection copy can contain the same provenance. Publishing
     # updates only the selected, independently identified copy after preview.
     if other and current is None:
@@ -318,14 +371,18 @@ def sync(conn, book_id, target, payload, apply):
     homonyms = [c['id'] for c in existing if c['name'].casefold() == card['name'].casefold() and current is None]
     # Only book-wide grammatical facts travel between books. Quotes stay anchored to the source book.
     facts = {k: {'value': f['value'], 'author': 'user', 'protected': True}
-             for k, f in card['facts'].items() if k in GRAMMAR and f['from'] == 1 and f['to'] == len(json.loads(book['chapters']))}
+             for k, f in card['facts'].items() if k in GRAMMAR and not f.get('spans') and f['from'] == 1 and f['to'] == len(json.loads(book['chapters']))}
     if current:
         facts.update((k,f) for k,f in current['facts'].items() if k in NOTES)
     if payload.get('publishNotes') is True:
         chapters = len(json.loads(book['chapters']))
         facts.update((k,{'value':f['value'],'author':'user','protected':True})
-                     for k,f in card['facts'].items() if k in NOTES and f['from']==1 and f['to']==chapters)
+                     for k,f in card['facts'].items() if k in NOTES and not f.get('spans') and f['from']==1 and f['to']==chapters)
     body = {'name': card['name'], 'aliases': card['aliases'], 'facts': facts, 'evidence': []}
+    if overlay:
+        body['facts']={**current['facts'],**body['facts']}
+        body['aliases']=list(dict.fromkeys([*current['aliases'],*body['aliases']]))
+        body['name']=current['name']
     token = digest([book_id, book['revision'], coll, card['id'], body])
     if apply:
         if payload.get('confirmation') != token:

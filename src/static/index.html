@@ -6,6 +6,7 @@
     <script src="/i18n.js"></script>
     <script src="/update.js" defer></script>
     <script src="/character-preparation.js" defer></script>
+    <script src="/book-cards.js" defer></script>
     <script src="/character-home.js" defer></script>
     <script src="/character-recheck.js" defer></script>
     <link rel="stylesheet" href="/i18n.css">
@@ -774,6 +775,7 @@
         .theme-dark .review-signal.is-warning strong { color: #f87171; }
         .theme-dark .review-action.is-primary:not(:disabled) { color: var(--accent); }
     </style>
+    <link rel="stylesheet" href="/book-cards.css">
     <script>
         // Applied before the body paints, so there's no flash of the wrong theme.
         (function () {
@@ -870,26 +872,17 @@
 
             <div class="glossary-row" id="glossaryPanel" hidden>
                 <div class="more-panel">
-                    <section class="glossary-editor" aria-label="Glossary editor" data-i18n-aria-label="home.glossary_editor">
-                    <h3 class="glossary-editor-header">
-                        <span class="panel-title" data-i18n="home.glossary_2">Glossary</span>
-                        <button type="button" class="header-action" id="prepareBtn" disabled title="Upload a file first" data-i18n-title="home.upload_a_file_first" data-i18n="home.prepare">Prepare glossary</button>
-                    </h3>
                     <div class="glossary-shared">
                         <label for="sharedGlossaryName" data-i18n="home.shared_glossary">Shared glossary</label>
                         <input type="text" id="sharedGlossaryName" list="sharedGlossaryNames" maxlength="80" autocomplete="off" spellcheck="false" placeholder="none — type a name" data-i18n-placeholder="home.none_type_a_name">
+                        <span id="seriesCounts"></span>
                         <datalist id="sharedGlossaryNames"></datalist>
                     </div>
-                    <div class="character-tools">
-                        <span id="characterCollection"></span>
-                        <div class="actions">
-                            <button type="button" class="glossary-prompt-action" id="prepareCharacters" disabled data-i18n="characters.home_prepare">Prepare characters</button>
-                            <a id="openCharacterCards" href="/glossary-manager.html#characters" data-i18n="characters.home_review">Review cards and suggestions</a>
-                        </div>
-                        <span id="characterCounts" class="form-hint" role="status"></span>
-                        <label><input id="useCharacterCards" type="checkbox"> <span data-i18n="characters.use">Use character cards during translation</span></label>
-                        <span id="characterRevisionNotice" class="form-hint" role="status" hidden></span>
-                    </div>
+                    <section class="glossary-editor" aria-label="Glossary editor" data-i18n-aria-label="home.glossary_editor">
+                    <h3 class="glossary-editor-header">
+                        <span class="panel-title" data-i18n="characters.terms">Terminology</span>
+                        <button type="button" class="header-action" id="prepareBtn" disabled title="Upload a file first" data-i18n-title="home.upload_a_file_first" data-i18n="home.prepare">Prepare terminology</button>
+                    </h3>
                     <div class="form-group glossary-group">
                         <textarea id="glossary" aria-label="Glossary" spellcheck="false" placeholder="Use: source =&gt; target | mode" data-i18n-aria-label="home.glossary_2" data-i18n-placeholder="home.use_source_target_mode" dir="auto"></textarea>
                         <div class="glossary-status" id="glossaryStatus">
@@ -930,10 +923,39 @@
                     </div>
                 </section>
 
+                <section class="glossary-editor card-column" aria-labelledby="bookCardsTitle">
+                    <h3 class="glossary-editor-header" id="bookCardsTitle" data-i18n="cards.title">Character cards</h3>
+                    <div class="character-tools">
+                        <span id="characterCollection"></span>
+                        <div class="actions">
+                            <button type="button" class="glossary-prompt-action" id="prepareCharacters" disabled data-i18n="characters.home_prepare">Prepare characters</button>
+                            <a id="openCharacterCards" href="/glossary-manager.html#characters" data-i18n="characters.home_review">Review cards and suggestions</a>
+                        </div>
+                        <span id="characterCounts" class="form-hint" role="status"></span>
+                        <label><input id="useCharacterCards" type="checkbox"> <span data-i18n="characters.use">Use character cards during translation</span></label>
+                        <span id="characterRevisionNotice" class="form-hint" role="status" hidden></span>
+                    </div>
+                    <div class="card-filters">
+                        <input id="cardQuery" type="search" data-i18n-placeholder="characters.find" data-i18n-aria-label="characters.find">
+                        <select id="cardFilter" data-i18n-aria-label="cards.filter"></select>
+                    </div>
+                    <div id="bookCardList" class="book-card-list"></div>
+                    <div class="card-footer">
+                        <button type="button" id="acceptBookCards" data-i18n="cards.acceptAll"></button>
+                        <button type="button" id="compareBookCards" data-i18n="cards.compare"></button>
+                        <button type="button" id="pullBookCards" data-i18n="cards.pull"></button>
+                        <button type="button" id="publishBookCards" data-i18n="cards.publish"></button>
+                        <button type="button" id="addBookCard" data-i18n="characters.add"></button>
+                        <button type="button" id="resolveBookLinks" data-i18n="cards.resolve" hidden></button>
+                    </div>
+                </section>
                 <aside class="glossary-guide" aria-label="Glossary guidance" data-i18n-aria-label="home.glossary_guidance">
-                    <div class="eyebrow">HELP</div>
+                    <div id="bookOperation" role="status" hidden><strong id="operationName"></strong>
+                        <progress id="operationMeter" max="100"></progress><p id="operationDetail"></p>
+                        <button type="button" id="pauseBookCards" data-i18n="characters.prep_pause" hidden></button></div>
+                    <p class="form-hint" data-i18n="cards.instructions"></p>
                     <h2 data-i18n="home.format_and_modes">Format and modes</h2>
-                    <p class="form-hint" id="prepareStatus" role="status" data-default="Upload the source text with → 1 UPLOAD below, then click Prepare glossary. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book." data-i18n-data-default="home.upload_the_source_text_with_1" data-i18n-args='{"upload":{"key":"home.1_upload","args":{}},"prepare":{"key":"home.prepare","args":{}}}' data-i18n="home.upload_the_source_text_with_1">Upload the source text with → 1 UPLOAD below, then click Prepare glossary. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book.</p>
+                    <p class="form-hint" id="prepareStatus" role="status" data-default="Upload the source text with → 1 UPLOAD below, then click Prepare terminology. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book." data-i18n-data-default="home.upload_the_source_text_with_1" data-i18n-args='{"upload":{"key":"home.1_upload","args":{}},"prepare":{"key":"home.prepare","args":{}}}' data-i18n="home.upload_the_source_text_with_1">Upload the source text with → 1 UPLOAD below, then click Prepare terminology. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book.</p>
                     <div id="prepareCheckpointActions" hidden>
                         <button type="button" class="glossary-prompt-action" id="resumePrepare" data-i18n="prepare.resume">Resume preparation</button>
                         <button type="button" class="glossary-prompt-action" id="restartPrepare" data-i18n="prepare.restart">Start preparation again</button>
@@ -958,13 +980,12 @@
                     </section>
                     </aside>
                 </div>
-                <div class="glossary-mark" aria-hidden="true">
-                    <img class="glossary-mark-plate" src="/static/assets/tolmach.png" alt="">
-                    <canvas class="glossary-mark-drift"></canvas>
-                </div>
             </div>
         </form>
 
+        <dialog id="bookCardDialog" aria-labelledby="bookCardHeading"><header><h2 id="bookCardHeading"></h2>
+            <button type="button" id="closeBookCard" data-i18n="home.cancel"></button></header>
+            <section id="bookCardDetail"></section><footer id="bookCardActions"></footer></dialog>
         <dialog id="sharedStartReview" aria-labelledby="sharedStartReviewTitle">
             <form method="dialog">
                 <h2 id="sharedStartReviewTitle" data-i18n="home.review_terminology_before_start">Review terminology before Start</h2>
@@ -1838,7 +1859,7 @@
             }
             selectedDocumentFingerprint = fingerprint;
             workspaceGlossaryContext = context;
-            window.characterHome?.changed();
+            restoreSharedGlossaryChoice();
             loadSharedMarks();
             let draft = null;
             try {
@@ -1897,7 +1918,7 @@
                     targetLanguage: document.getElementById('targetLanguage').value,
                 };
                 workspaceGlossaryContext = context;
-                window.characterHome?.changed();
+                restoreSharedGlossaryChoice();
                 loadSharedMarks();
                 const response = await fetch(workspaceGlossaryUrl(context));
                 const data = await response.json().catch(() => ({}));
@@ -2125,10 +2146,28 @@
         // The choice is remembered per language pair: the next chapter of the
         // same novel should not need the name typed again, and a glossary for
         // one pair is meaningless for another.
-        function restoreSharedGlossaryChoice() {
+        let bindingEpoch=0;
+        async function restoreSharedGlossaryChoice() {
+            const epoch=++bindingEpoch;
             let saved = '';
-            try { saved = tolmachPrefs.getItem(sharedGlossaryStorageKey()) || ''; } catch (e) {}
-            document.getElementById('sharedGlossaryName').value = saved;
+            try {
+                const pair = sharedGlossaryStorageKey();
+                const specific = selectedDocumentFingerprint && tolmachPrefs.getItem(pair + ':' + selectedDocumentFingerprint);
+                saved = specific ?? tolmachPrefs.getItem(pair) ?? '';
+                if (!selectedDocumentFingerprint) saved = tolmachPrefs.getItem(pair) || '';
+            } catch (e) {}
+            const bindingKey=selectedDocumentFingerprint && sharedGlossaryStorageKey()+':id:'+selectedDocumentFingerprint;
+            const id=bindingKey && tolmachPrefs.getItem(bindingKey);
+            const field=document.getElementById('sharedGlossaryName');
+            if(id) {
+                try {
+                    const response=await fetch('/api/characters/collections/'+encodeURIComponent(id)+'?'+new URLSearchParams(sharedGlossaryPair()));
+                    if(!response.ok)throw Error();
+                    saved=(await response.json()).name;
+                } catch { saved=''; }
+                if(epoch!==bindingEpoch || bindingKey!==sharedGlossaryStorageKey()+':id:'+selectedDocumentFingerprint)return;
+            }
+            field.value = saved;
             sharedAppliedSources = new Set();
             preparedSharedRevision = null;
             renderSharedEntries();
@@ -3808,7 +3847,7 @@
             const button = document.getElementById('prepareBtn');
             if (!button) return;
             button.disabled = !enabled || prepareRequestPending || prepareLookupPending
-                || watchedPreparation?.state === 'running';
+                || watchedPreparation?.state === 'running' || Boolean(window.characterHome?.busy());
             i18n.write(button, enabled ? '' : i18n.message("home.upload_a_file_first"), "title");
         }
 
@@ -3891,6 +3930,7 @@
             const glossary = document.getElementById('glossary');
             const stop = document.getElementById('stopPrepare');
             watchedPreparation = job;
+            window.characterHome?.render();
             if (job.state === 'running') {
                 document.getElementById('prepareCheckpointActions').hidden = true;
                 status.classList.remove('has-errors');
@@ -4399,7 +4439,13 @@
             document.getElementById('glossary').addEventListener('input', refreshSharedUpdateButton);
             refreshSharedUpdateButton();
             sharedGlossaryField.addEventListener('input', () => {
-                try { tolmachPrefs.setItem(sharedGlossaryStorageKey(), sharedGlossaryName()); } catch (e) {}
+                try {
+                    ++bindingEpoch;
+                    const pair = sharedGlossaryStorageKey();
+                    if(selectedDocumentFingerprint)tolmachPrefs.removeItem(pair+':id:'+selectedDocumentFingerprint);
+                    tolmachPrefs.setItem(pair,sharedGlossaryName());
+                    if (selectedDocumentFingerprint) tolmachPrefs.setItem(pair + ':' + selectedDocumentFingerprint,sharedGlossaryName());
+                } catch (e) {}
                 // What Prepare supplied came from the glossary named then.
                 sharedAppliedSources = new Set();
                 preparedSharedRevision = null;

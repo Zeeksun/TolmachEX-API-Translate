@@ -50,12 +50,12 @@ def checked_packet(packet, scope, chapters):
         raise store.CharacterError('invalid')
     incoming={}
     for record in packet['cards']:
-        if not isinstance(record,dict) or set(record)!={'id','name','aliases','facts','evidence','parent'}:
+        if not isinstance(record,dict) or set(record)-{'scopedForms','nameScoped'}!={'id','name','aliases','facts','evidence','parent'}:
             raise store.CharacterError('invalid')
         key=identity(record['id'])
         if key in incoming:
             raise store.CharacterError('invalid')
-        if scope['kind']=='shared' and (record['parent'] or record['evidence']):
+        if scope['kind']=='shared' and (record['parent'] or record['evidence'] or record.get('scopedForms')):
             raise store.CharacterError('invalid')
         # Shared facts are book independent. The common validator verifies their
         # type and length without accepting source citations from another book.
@@ -129,6 +129,9 @@ def imported(conn, query, payload, apply):
             if other and other[0]!=scope['id']:
                 raise store.CharacterError('binding_conflict',409)
             body={k:card[k] for k in ('name','aliases','facts','evidence')}
+            for field in ('scopedForms','nameScoped'):
+                if card.get(field):
+                    body[field]=card[field]
             conn.execute("""INSERT INTO character_cards(id,book_id,body) VALUES (?,?,?)
                         ON CONFLICT(id) DO UPDATE SET body=excluded.body""",(card['id'],scope['id'],store.dump(body)))
         for card in chosen:

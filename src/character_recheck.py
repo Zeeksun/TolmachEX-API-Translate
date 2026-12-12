@@ -47,13 +47,13 @@ def prepare(conn, job):
         coll = {'id':item['id'],'revision':item['revision']}
         glossary.update((t.source.casefold(),t) for t in shared_glossary.load(conn,(item['name'],item['source_lang'],item['target_lang'])))
     terms = TerminologyManager(list(glossary.values()))
-    forms = {s.casefold() for c in cards for s in [c['name'],*c['aliases']]}
+    forms = {s.casefold() for c in cards for s in [c['name'],*c['aliases'],*(item['form'] for item in c.get('scopedForms',[]))]}
     canon = {k:asdict(term) for k,term in glossary.items() if k in forms}
-    current = {**frozen,'revision':book['revision'],'collection':coll,'cards':cards,'canonical':canon}
+    current = {**frozen,'rules':context.RULE_VERSION,'revision':book['revision'],'collection':coll,'cards':cards,'canonical':canon}
     chunks = json.loads(row['original_chunks'])
     drafts = json.loads(row['draft_chunks'])
     mapping = json.loads(row['chunk_chapter_map']) if row['chunk_chapter_map'] else [0]*len(chunks)
-    changed_forms = {form for c in [*frozen['cards'], *cards] if c['id'] in changed for form in [c['name'],*c['aliases']]}
+    changed_forms = {form for c in [*frozen['cards'], *cards] if c['id'] in changed for form in [c['name'],*c['aliases'],*(item['form'] for item in c.get('scopedForms',[]))]}
     pattern = (re.compile(r'(?<!\w)(?:'+'|'.join(re.escape(f) for f in sorted(changed_forms,key=len,reverse=True))+r')(?!\w)',re.I)
                if changed_forms else None)
     old_refs = {i:json.loads(refs) for i,refs in conn.execute(
