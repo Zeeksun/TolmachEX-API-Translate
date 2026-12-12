@@ -1,5 +1,7 @@
 """Frontier glossary-verification credentials, without glossary web search or automatic HTTP retries."""
 import json
+import re
+import time
 import requests
 from flask import jsonify, request
 import character_store as store
@@ -49,18 +51,34 @@ def provider(body,key_lookup):
         except (TranslationAPIError,AttributeError,TypeError):
             raise store.CharacterError('provider') from None
         def generate(prompt):
-            text,usage=call_model_api(config,prompt,schema=SCHEMA,schema_name='character_verification',
-                                      single_attempt=True,reported_usage_only=True)
-            return text,usage or {}
+            started=time.monotonic()
+            extra={}
+            def diagnostic(event,**metadata):
+                if type(metadata.get('reasoning_tokens')) is int:
+                    extra['reasoning_tokens']=metadata['reasoning_tokens']
+                info={k:metadata[k] for k in ('http','request_id','input_tokens','output_tokens','reasoning_tokens','finish_reason') if metadata.get(k) is not None}
+                prep.LOG.info('Character verification API %s provider=%s model=%s format=%s stage=%s elapsed_ms=%d %s',
+                              prep.PACKET.get(),role,p['model'],p['format'],event,(time.monotonic()-started)*1000,store.dump(info))
+            try:
+                text,usage=call_model_api(config,prompt,schema=SCHEMA,schema_name='character_verification',
+                                          diagnostic=diagnostic,single_attempt=True,reported_usage_only=True,capture_incomplete=True)
+            except TranslationAPIError as exc:
+                exc.usage={**(getattr(exc,'usage',{}) or {}),**extra}
+                raise
+            return text,{**(usage or {}),**extra}
     else:
         def generate(prompt):
             usage={}
             class SingleRequest:
                 def post(self,url,**kwargs):
                     try:
-                        response=requests.post(url,**kwargs)
+                        response=requests.post(url,**{**kwargs,'allow_redirects':False})
                     except requests.RequestException as exc:
                         raise store.CharacterError(prep.failure_reason(exc),502) from None
+                    request_id=response.headers.get('request-id') or response.headers.get('x-request-id') or ''
+                    safe_id=request_id if re.fullmatch(r'[\w.:-]{1,128}',request_id) and key not in request_id else ''
+                    prep.LOG.info('Character verification API %s provider=%s model=%s http=%d request_id=%s',
+                                  prep.PACKET.get(),role,p['model'],response.status_code,safe_id)
                     if not 200<=response.status_code<300:
                         response.close()
                         raise store.CharacterError('auth' if response.status_code in (401,403) else 'api_error',502)
@@ -71,7 +89,17 @@ def provider(body,key_lookup):
                     return response
             fn=frontier_review._anthropic if role=='anthropic' else frontier_review._google
             return fn(prompt,key,p['model'],SingleRequest()),usage
-    return p,generate
+    def redact(text):
+        return re.sub(r'(?i)bearer\s+[A-Za-z0-9._~+/=-]+','[redacted]',text.replace(key,'[redacted]'))
+    def assistant_text(prompt):
+        try:
+            text,usage=generate(prompt)
+        except TranslationAPIError as exc:
+            if getattr(exc,'partial_text',None):
+                exc.partial_text=redact(exc.partial_text)
+            raise
+        return redact(text),usage
+    return p,assistant_text
 
 
 def routes(api,db_path,key_lookup,shutdown):
@@ -88,16 +116,23 @@ def routes(api,db_path,key_lookup,shutdown):
         p=profile(data)
         with store.connection(db_path()) as conn:
             conn.execute('BEGIN')
-            plan=verify.plan(conn,book_id,request.args.get('shared'),data.get('only'))
-            old=verify.latest(conn,book_id,plan['collection'])
-            sig=store.digest([plan['stamp'],plan['packets'],p])
-            done=0
-            if old and old['signature']==sig and old['state'] not in ('undone','completed'):
-                done=conn.execute("SELECT COUNT(*) FROM character_verify_packets WHERE run=? AND state IN ('received','accepted')",(old['id'],)).fetchone()[0]
-            prev=verify.progress(conn,db_path(),old)
-            return jsonify(stamp=sig,collection=plan['collection'],count=plan['count'],disputes=plan['disputes'],
-                           requests=len(plan['packets'])-done,provider=p['provider'],model=p['model'],
-                           retry=old['id'] if prev and prev['uncertain'] else None)
+            shared=request.args.get('shared')
+            plan,old,same,available,_,stamp,retry=verify.inputs(conn,book_id,shared,data.get('only'),p)
+            saved=len(available)
+            local_stamp=stamp
+            local_current=True
+            local_saved=saved
+            if old and old['profile']!=store.dump(p) and old['state']!='undone':
+                _,_,_,prior,_,prior_stamp,_=verify.inputs(conn,book_id,shared,data.get('only'),json.loads(old['profile']))
+                if len(prior)>saved:
+                    local_saved,local_stamp,local_current=len(prior),prior_stamp,False
+            reason=old['reason'] if old else ''
+            if reason=='invalid_response' and not saved==len(plan['packets']):
+                reason='legacy_invalid'
+            return jsonify(stamp=stamp,collection=plan['collection'],count=plan['count'],disputes=plan['disputes'],
+                           requests=len(plan['packets'])-saved,saved=local_saved,localStamp=local_stamp,localCurrent=local_current,reason=reason,
+                           provider=p['provider'],model=p['model'],retry=retry)
+
 
     @api.get(base+'/<run>/report')
     def verification_report(book_id,run):
@@ -112,7 +147,16 @@ def routes(api,db_path,key_lookup,shutdown):
     @api.post(base+'/start')
     def verification_start(book_id):
         data=payload()
-        p,generate=provider(data,key_lookup)
+        if data.get('localOnly') is True:
+            with store.connection(db_path()) as conn:
+                _,cid,_=prep.find(conn,book_id,request.args.get('shared'))
+                old=verify.latest(conn,book_id,cid)
+                if old is None:
+                    raise store.CharacterError('nothing_saved',409)
+                p=profile(data) if data.get('localCurrent') is True else json.loads(old['profile'])
+            generate=None
+        else:
+            p,generate=provider(data,key_lookup)
         return jsonify(job=verify.start(db_path(),book_id,request.args.get('shared'),data,p,generate,shutdown))
 
     @api.post(base+'/pause')

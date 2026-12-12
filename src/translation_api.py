@@ -160,8 +160,8 @@ def _read_message_content(data: Dict[str, Any]) -> str:
     return ''
 
 
-def read_responses_text(data: Dict[str, Any]) -> str:
-    if data.get('status') not in (None, 'completed'):
+def read_responses_text(data: Dict[str, Any], *, include_incomplete: bool = False) -> str:
+    if not include_incomplete and data.get('status') not in (None, 'completed'):
         return ''
     output = data.get('output')
     if not isinstance(output, list):
@@ -371,6 +371,7 @@ def call_model_api(
     single_attempt=False,
     reported_usage_only=False,
     schema_name="glossary_entries",
+    capture_incomplete=False,
 ) -> Tuple[Any, Dict[str, int]]:
     """Use one attempt budget for transport, compatibility and output recovery."""
     responses = config['protocol'] == 'responses'
@@ -528,6 +529,8 @@ def call_model_api(
                     budget = MAX_COMPLETION_TOKENS * 2
                 continue
             if isinstance(exc, TranslationAPIError):
+                if capture_incomplete and code in ('truncated','incomplete'):
+                    exc.partial_text = read_responses_text(data, include_incomplete=True) if responses else _read_message_content(data)
                 exc.usage = {k: metadata[k] for k in ('input_tokens', 'output_tokens') if k in metadata}
                 raise
             message = ('The glossary API returned invalid JSON.' if code == 'json_syntax'

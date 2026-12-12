@@ -12,7 +12,7 @@ import shared_glossary
 from terminology import TerminologyManager
 
 
-VERSION = 7
+VERSION = 8
 GRAMMAR = ('identity', 'pronouns', 'agreement', 'number')
 FIELDS = (*GRAMMAR, 'address')
 RETIRED = {'character', 'voice'}
@@ -96,7 +96,7 @@ def migrate(conn, path):
     conn.execute('BEGIN IMMEDIATE')
     try:
         previous = current()
-        if previous not in (0,1,2,3,4,5,6,VERSION):
+        if previous not in (0,1,2,3,4,5,6,7,VERSION):
             raise CharacterError('schema',503)
         if previous < VERSION:
             # The write reservation serializes migrations. A separate reader backs
@@ -128,7 +128,7 @@ def migrate(conn, path):
             add_preparation_schema(conn)
             from character_verification import add_schema as add_verification_schema
             add_verification_schema(conn)
-            if previous:
+            if 0 < previous < 7:
                 retire_descriptions(conn)
             conn.execute('UPDATE character_schema SET version=?',(VERSION,))
         conn.commit()

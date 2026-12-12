@@ -214,13 +214,19 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         if(initial!==scope() || expectedJob!==page?.job)return;
         open(tr('verify'));
         detail.append(el('p',preview.provider+' · '+preview.model),el('p',i18n.t('cards.verifyPlan',preview)));
+        if(preview.reason)detail.append(el('p',characterPreparationReason(preview.reason)));
+        if(preview.saved)action(tr('savedOnly'),async()=>{
+            if(initial!==scope() || expectedJob!==page?.job)throw Error(character('stale'));
+            await request(url('/verification/start'),post({...settings,only,localOnly:true,localCurrent:preview.localCurrent,collection:preview.collection,stamp:preview.localStamp}));
+            dialog.close();refresh();
+        }).id='applySavedVerification';
         if(preview.retry)detail.append(el('p',character('retry_decision')));
         action(tr('verify'),async()=>{
             if(initial!==scope() || expectedJob!==page?.job)throw Error(character('stale'));
             await request(url('/verification/start'),post({...config,only,stamp:preview.stamp,collection:preview.collection,
                 confirmExternal:true,retry:preview.retry}));
             dialog.close();refresh();
-        },!preview.count).id='confirmBookVerification';
+        },!preview.requests).id='confirmBookVerification';
     }
     by('verifyBookCards').onclick=run(()=>verify());
     by('verificationReports').onclick=()=>{
@@ -228,6 +234,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         for(const item of page.reports){
             const report=item.report,box=el('details','');
             box.append(el('summary',i18n.t('cards.verifyCounts',report)));
+            for(const [code,count] of Object.entries(report.issues||{}))box.append(el('p',characterPreparationReason(code)+' · '+count));
             if(item.state==='undone')box.append(el('p',tr('undone')));
             if(report.input!=null || report.output!=null)box.append(el('p',i18n.t('home.glossary_api_usage',{input:report.input??'—',output:report.output??'—'})));
             const log=el('section','');
@@ -243,13 +250,13 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                     for(const d of data.decisions){
                         const change=d.before!==d.after?displayFact(d.field,d.before)+' → '+displayFact(d.field,d.after):'';
                         log.append(el('p',[d.name,tr('decision_'+d.action),'§ '+d.chapter,change,
-                            d.reason==='evidence'?character('evidence'):d.reason==='conflict'?tr('conflict'):d.reason].filter(Boolean).join(' · ')));
+                            d.technical?characterPreparationReason(d.technical):d.reason==='identity_link'?character('identity_link'):d.reason==='evidence'?character('evidence'):d.reason==='conflict'?tr('conflict'):d.reason].filter(Boolean).join(' · ')));
                         if(d.proof)log.append(el('blockquote',d.proof));
                     }
                     loaded=true;
                 } catch(error){log.textContent=error.message;} finally{loading=false;}
             };
-            if(item.state==='completed'){
+            if(['completed','completed_with_issues'].includes(item.state)){
                 const undo=el('button',tr('undo'));undo.disabled=overview.locked || overview.busy;
                 undo.onclick=run(async()=>{
                     if(!confirm(tr('undo')+'?'))return;
