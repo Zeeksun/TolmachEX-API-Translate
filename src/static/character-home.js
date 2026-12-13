@@ -26,6 +26,34 @@
         return data;
     }
     const panel=bookCardsPanel({request,scope:()=>scope().toString(),edit:options=>action(false,options),refresh:changed});
+    function modelChoices() {
+        const source=by('generalInstructModel');
+        const local=Array.from(source.options).filter(o=>o.value && !/:cloud$/i.test(o.value));
+        for(const role of ['characterExtractor','characterReviewer']){
+            const select=by(role), prep=role==='characterExtractor';
+            const saved=tolmachPrefs.getItem(role);
+            const api=prep ? tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna'
+                : tolmachPrefs.getItem('frontierModel:'+getFrontierProvider()) || getFrontierProvider();
+            const useApi=prep ? tolmachPrefs.getItem('glossaryBackend')==='custom_api'
+                : Boolean(tolmachPrefs.getItem('frontierProvider'));
+            const localName=source.value || local[0]?.value;
+            const selected=saved || (useApi || !localName?'api':'ollama:'+localName);
+            const options=local.map(o=>new Option('Ollama · '+o.value,'ollama:'+o.value));
+            if(selected.startsWith('ollama:') && !options.some(o=>o.value===selected))
+                options.push(new Option('Ollama · '+selected.slice(7),selected));
+            select.replaceChildren(...options,new Option('API · '+api,'api'));
+            select.value=selected;
+            select.onchange=()=>{
+                try {tolmachPrefs.setItem(role,select.value);}
+                catch(error){alert(error.message);modelChoices();}
+                render();
+            };
+        }
+    }
+    const modelList=by('generalInstructModel');
+    new MutationObserver(modelChoices).observe(modelList,{childList:true});
+    modelList.addEventListener('change',modelChoices);
+    modelChoices();
     function render() {
         const url = new URL(editorUrl(current?.book), location.origin);
         if (current?.collection) url.searchParams.set('collection',current.collection);
@@ -40,6 +68,9 @@
         toggle.disabled=disconnected || submitting || liveStreamAttached || lockedTranslation || !!current?.locked || running || !current;
         toggle.checked=lockedTranslation ? Boolean(loaded.character_status) : Boolean(current?.locked || savedMode);
         by('characterWorkspace').inert=!toggle.checked;
+        by('characterExtractor').disabled=!toggle.checked || running || submitting || state==='completed';
+        by('characterReviewer').disabled=!toggle.checked || running || submitting;
+        by('characterModel').hidden=!current?.progress?.model;
         review.inert=!toggle.checked;
         by('characterModel').textContent=i18n.t('settings.model_name')+' · '+(current?.progress?.model || characterPreparationModel(by('generalInstructModel').value) || '—');
         start.disabled = !toggle.checked || submitting || !current || current.locked || running || state === 'completed'

@@ -26,7 +26,7 @@ PREFERENCE_KEYS = {
     'workspaceGenre', 'refinementMode', 'translationModel', 'entityModel', 'judgeModel',
     'refinementModel', 'verifierModel', 'glossaryModel', 'generalInstructModel', 'translationBackend',
     'glossaryBackend', 'glossaryApiIndependentMigrationV1', 'frontierProvider', 'useCharacterCards',
-    'frontierBaseUrl', 'frontierApiFormat',
+    'frontierBaseUrl', 'frontierApiFormat', 'characterExtractor', 'characterReviewer',
 }
 PREFERENCE_PATTERN = re.compile(
     r'(?:translation|glossary)Api(?:BaseUrl|Format|Model|ReasoningEffort)'
@@ -39,6 +39,8 @@ def allowed_preference(key, value):
         return False
     if value is not None and (not isinstance(value, str) or len(value) > 400_000):
         return False
+    if key in ('characterExtractor', 'characterReviewer'):
+        return value is None or value == 'api' or bool(re.fullmatch(r'ollama:[a-zA-Z0-9._:/-]{1,180}', value))
     if key == 'useCharacterCards':
         return value in (None, 'true', 'false')
     if key == 'interfaceLanguage':

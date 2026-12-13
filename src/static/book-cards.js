@@ -98,7 +98,12 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                 entry(info,check);scoped.push([f,check]);
             } else detail.append(el('p',info));
         }
+        if(group?.hints?.length)detail.append(el('p',tr('lookupHints')+' · '+group.hints.join(' · ')));
         if(group?.issues.length)detail.append(el('p',group.issues.map(tr).join(' · ')));
+        for(const fact of group?.questions || []) {
+            detail.append(el('p',[tr('attention'),character(fact.field),displayFact(fact.field,fact.value),'§ '+fact.chapter].join(' · ')),
+                          el('blockquote',fact.quote));
+        }
         for(const row of group?.differences || []) {
             detail.append(el('p',[character(row.field==='alias'?'aliases':row.field),displayFact(row.field,row.previous),displayFact(row.field,row.value),'§ '+row.chapter].filter(Boolean).join(' · ')),
                           el('blockquote',row.quote));
@@ -230,12 +235,13 @@ function bookCardsPanel({request, scope, edit, refresh}) {
     });
     async function verify(only=null) {
         const initial=key, expectedJob=page?.job;
-        const config=frontierReviewSettings('frontier');
+        const config=characterVerificationSettings();
         const {apiKey,...settings}=config;
         const preview=await request(url('/verification/preview'),post({...settings,only}));
         if(initial!==scope() || expectedJob!==page?.job)return;
         open(tr('verify'));
         detail.append(el('p',preview.provider+' · '+preview.model),el('p',i18n.t('cards.verifyPlan',preview)));
+        if(config.provider!=='ollama' && preview.requests)detail.append(el('p',tr('externalCheck')));
         if(preview.reason)detail.append(el('p',characterPreparationReason(preview.reason)));
         if(preview.saved)action(tr('savedOnly'),async()=>{
             if(initial!==scope() || expectedJob!==page?.job)throw Error(character('stale'));
@@ -246,7 +252,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         action(tr('verify'),async()=>{
             if(initial!==scope() || expectedJob!==page?.job)throw Error(character('stale'));
             await request(url('/verification/start'),post({...config,only,stamp:preview.stamp,collection:preview.collection,
-                confirmExternal:true,retry:preview.retry}));
+                confirmExternal:config.provider!=='ollama',retry:preview.retry}));
             dialog.close();refresh();
         },!preview.requests).id='confirmBookVerification';
     }
@@ -275,8 +281,11 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                         log.append(el('p',[d.name,tr('decision_'+d.action),'§ '+d.chapter,change,
                             d.technical?characterPreparationReason(d.technical):d.reason==='identity_link'?character('identity_link'):d.reason==='evidence'?character('evidence'):d.reason==='conflict'?tr('conflict'):d.reason].filter(Boolean).join(' · ')));
                         if(d.proof)log.append(el('blockquote',d.proof));
-                        for(const fact of d.grammar||[])log.append(el('p',[character(fact.field),displayFact(fact.field,fact.value),
-                            fact.applied?tr('appliedFacts'):tr('attention'),fact.applied?fact.reason:characterPreparationReason(fact.reason)].join(' · ')));
+                        for(const fact of d.grammar||[]){
+                            log.append(el('p',[character(fact.field),displayFact(fact.field,fact.value),
+                                fact.applied?tr('appliedFacts'):tr('attention'),fact.applied?fact.reason:characterPreparationReason(fact.reason)].filter(Boolean).join(' · ')));
+                            if(fact.quote)log.append(el('blockquote','§ '+fact.chapter+' · '+fact.quote));
+                        }
                     }
                     loaded=true;
                 } catch(error){log.textContent=error.message;} finally{loading=false;}

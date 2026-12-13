@@ -1331,8 +1331,8 @@
   "characters.shutdown": "توقف التطبيق وحُفظ التقدم.",
   "characters.format_unsupported": "رفض المزوّد تنسيق الاستجابة المنظّمة. راجع السجل قبل إعادة المحاولة.",
   "characters.json_syntax": "أعاد النموذج JSON غير صالح أثناء إعداد الشخصيات.",
-  "cards.verify": "التحقق تلقائيًا (₽)",
-  "cards.verifyOne": "تحقق من هذه الحالة (₽)",
+  "cards.verify": "التحقق تلقائيًا",
+  "cards.verifyOne": "تحقق من هذه الحالة",
   "cards.reports": "تقارير التحقق",
   "cards.undo": "تراجع عن هذا التحقق",
   "cards.undone": "تم التراجع",
@@ -1341,7 +1341,7 @@
   "cards.checked": "المسودات التي تمت مراجعتها · {count}",
   "cards.verifyPlan": "المسودات {count}، المختلف عليها {disputes}، الطلبات {requests}. ستُطبّق التغييرات المعتمدة على هذا الكتاب.",
   "cards.verifyCounts": "المسودات {projects}، الجديدة {created}، المدمجة {merged}، المصححة {corrected}، المرفوضة {rejected}، المعتمدة {approved}، المعلقة {unresolved}.",
-  "cards.verifySettings": "يستخدم التحقق من الشخصيات والروابط هذا النموذج ومفتاح التحقق من المسرد. المصادر هي النص الأصلي والمسرد المختار.",
+  "cards.verifySettings": "يستخدم هذا النموذج والمفتاح للتحقق عبر API. اختر Ollama في قسم الشخصيات للتحقق المحلي.",
   "characters.legacy_snapshot": "تحتوي اللقطة القديمة على حقول محذوفة. احتفظ بالترجمة وابدأ مهمة جديدة من الأصل، أو تابع في الإصدار السابق باستخدام نسخته الاحتياطية.",
   "cards.decision_approve": "معتمد",
   "cards.decision_create": "جديد",
@@ -1372,5 +1372,10 @@
   "cards.noGrammar": "تم تحديد الاسم. ما زالت المعلومات النحوية بحاجة إلى تأكيد.",
   "cards.pendingAdditions": "إضافات قيد المراجعة",
   "cards.appliedFacts": "المعلومات المعتمدة",
-  "cards.grammarCounts": "نحو مؤكّد · {withGrammar}. هوية فقط · {identityOnly}."
+  "cards.grammarCounts": "نحو مؤكّد · {withGrammar}. هوية فقط · {identityOnly}.",
+  "cards.extractModel": "التحضير",
+  "cards.reviewModel": "التحقق",
+  "cards.externalCheck": "يرسل التحقق مقتطفات إلى النموذج الخارجي وقد تترتب رسوم.",
+  "cards.lookupHints": "بدائل البحث",
+  "cards.inWorkspace": "راجع المسودات واعتمدها في قسم الشخصيات على الصفحة الرئيسية."
 }

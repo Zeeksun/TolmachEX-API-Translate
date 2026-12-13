@@ -934,7 +934,13 @@
                             <a id="openCharacterCards" href="/glossary-manager.html#characters" data-i18n="characters.home_review">Review cards and suggestions</a>
                         </div>
                         <span id="characterCounts" class="form-hint" role="status"></span>
-                        <span id="characterModel" class="form-hint"></span>
+                        <div id="characterModels" class="cast-models">
+                            <label><span data-i18n="cards.extractModel">Preparation</span>
+                                <select id="characterExtractor" data-i18n-tech></select></label>
+                            <label><span data-i18n="cards.reviewModel">Verification</span>
+                                <select id="characterReviewer" data-i18n-tech></select></label>
+                        </div>
+                        <span id="characterModel" class="form-hint" hidden></span>
                         <span id="characterRevisionNotice" class="form-hint" role="status" hidden></span>
                     </div>
                     <div id="characterWorkspace" class="character-workspace" inert>

@@ -10,6 +10,7 @@ import unicodedata
 import threading
 import time
 import character_drafts as drafts
+import character_catalog as cast
 import uuid
 from contextlib import contextmanager
 
@@ -60,7 +61,7 @@ def stop_reason(job, state):
     return job['reason']
 
 
-RULES = 5
+RULES = 6
 LIMIT = 3200
 AGREEMENT = {
     'feminine': 'Use feminine grammatical agreement where expressed.',
@@ -85,6 +86,9 @@ def add_schema(conn):
         seq INTEGER NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL, card TEXT,
         FOREIGN KEY(job,seq) REFERENCES character_packets(job,seq))""")
     conn.execute('CREATE INDEX IF NOT EXISTS character_proposals_review ON character_proposals(job,state,seq)')
+    conn.execute("""CREATE TABLE IF NOT EXISTS character_extract_receipts(
+        job TEXT NOT NULL, seq INTEGER NOT NULL, attempt INTEGER NOT NULL, raw TEXT NOT NULL,
+        PRIMARY KEY(job,seq,attempt), FOREIGN KEY(job,seq) REFERENCES character_packets(job,seq))""")
     drafts.add_schema(conn)
 
 
@@ -182,7 +186,7 @@ def view(path, conn, book_id, shared, page=0):
     if sent and state=='interrupted' and job['reason'] in ('timeout','truncated','provider_or_storage'):
         text=json.loads(book['chapters'])[sent['chapter']-1][sent['start']:sent['stop']]
         can_split=split_point(text) is not None
-    return {'job':job['id'],'state':state,'canSplit':can_split,'uncertain':bool(sent and unknown_outcome(stop_reason(job,state))),'reason':stop_reason(job,state),'profile':json.loads(job['profile'])['model'],
+    return {'job':job['id'],'cast':json.loads(job['profile']).get('protocol')==cast.PROTOCOL,'state':state,'canSplit':can_split,'uncertain':bool(sent and unknown_outcome(stop_reason(job,state))),'reason':stop_reason(job,state),'profile':json.loads(job['profile'])['model'],
             'packets':packets,'counts':counts,'proposals':[dict(id=r['id'],etag=store.digest(r['body']),**json.loads(r['body'])) for r in rows]}
 
 
@@ -256,7 +260,8 @@ def schedule(path, book_id, shared, selected_id, profile, generate, retry_job=No
                 conn.execute('INSERT INTO character_preparations VALUES(?,?,?,?,?,?,?,\'running\',\'\')',
                              (jid,book_id,cid,store.dump(profile),store.dump(seeds),book['text_hash'],RULES))
                 chapters=json.loads(book['chapters'])
-                for idx,(ch,start,stop) in enumerate(ranges(chapters)):
+                parts = cast.ranges(chapters) if profile.get('protocol') == cast.PROTOCOL else ranges(chapters)
+                for idx,(ch,start,stop) in enumerate(parts):
                     sig=store.digest([RULES,profile,seeds,ch,start,stop,chapters[ch-1][start:stop]])
                     conn.execute("INSERT INTO character_packets VALUES(?,?,?,?,?,'pending',?)",(jid,idx,ch,start,stop,sig))
             conn.execute("""INSERT INTO character_activity(job,stage,started) VALUES(?,'scan',?)
@@ -505,7 +510,8 @@ def work(path,book_id,jid,generate,guard,shutdown):
             seeds=json.loads(job['seeds']); profile=json.loads(job['profile'])
             shared=conn.execute('SELECT name FROM character_collections WHERE id=? AND archived=0',(job['collection'],)).fetchone()
             cards=store.details(conn,book_id,shared[0] if shared else None)['cards']
-            index=drafts.catalog(conn,jid,cards)
+            catalog = cast.Catalog(conn,jid,cards) if profile.get('protocol') == cast.PROTOCOL else None
+            index = {} if catalog else drafts.catalog(conn,jid,cards)
             local=conn.execute('SELECT glossary FROM workspace_glossaries WHERE document_fingerprint=? AND source_lang=? AND target_lang=?',
                                (book['fingerprint'],book['source_lang'],book['target_lang'])).fetchone()
             try:
@@ -545,7 +551,9 @@ def work(path,book_id,jid,generate,guard,shutdown):
                 if p['signature']!=store.digest([job['rules'],profile,seeds,ch,start,stop,text]):
                     raise store.CharacterError('damaged',409)
                 known=drafts.candidates(index,text)
-                if job['rules']==3:
+                if catalog:
+                    prompt=catalog.prepare(chapters,ch,start,stop,seeds,canon.values(),book['source_lang'],book['target_lang'])
+                elif job['rules']==3:
                     prompt=legacy_prompt(text,seeds,book['source_lang'],book['target_lang'])
                 else:
                     prompt=prompt_for(text,seeds,book['source_lang'],book['target_lang'],known,canon.values())
@@ -570,7 +578,25 @@ def work(path,book_id,jid,generate,guard,shutdown):
             usage=getattr(raw,'usage',{})
             with store.connection(path) as conn:
                 record_usage(conn,jid,usage)
+                if catalog:
+                    conn.execute("""INSERT INTO character_extract_receipts
+                        SELECT ?,?,coalesce(max(attempt),0)+1,? FROM character_extract_receipts WHERE job=? AND seq=?""",
+                        (jid,idx,str(raw),jid,idx))
                 conn.execute("UPDATE character_activity SET stage='consolidating' WHERE job=?",(jid,))
+            if catalog:
+                changed,bad=catalog.consume(raw, book['source_lang'])
+                with store.connection(path) as conn:
+                    conn.execute('BEGIN IMMEDIATE')
+                    for ident in changed:
+                        conn.execute("""INSERT INTO character_proposals VALUES(?,?,?,?,'pending',NULL)
+                            ON CONFLICT(id) DO UPDATE SET body=excluded.body WHERE job=excluded.job""",
+                            (ident,jid,idx,store.dump(catalog.items[ident])))
+                    for n,reason in bad:
+                        conn.execute("INSERT INTO character_proposals VALUES(?,?,?,?,'invalid',NULL)",
+                            (store.digest([jid,idx,n]),jid,idx,store.dump(dict(entry=n,reason=reason))))
+                    conn.execute("UPDATE character_packets SET state='accepted' WHERE job=? AND seq=?",(jid,idx))
+                LOG.info("Cast job=%s packet=%d updated=%d excluded=%d checkpoint=saved",jid,idx+1,len(changed),len(bad))
+                continue
             rejected=[]
             units=[]
             rows=validate(raw,text,ch,start,book['source_lang'],rejected,packet=(jid,idx),units=units,known=known)
@@ -621,6 +647,8 @@ def decide(conn,book_id,shared,body):
     book,cid,job=find(conn,book_id,shared)
     if not job or job['id']!=body.get('job') or cid!=body.get('collection'):
         raise store.CharacterError('stale',409)
+    if json.loads(job['profile']).get('protocol')==cast.PROTOCOL:
+        raise store.CharacterError('protected',409)
     row=conn.execute('SELECT * FROM character_proposals WHERE job=? AND id=?',(job['id'],body.get('proposal'))).fetchone()
     if not row or row['state']!='pending':
         raise store.CharacterError('stale',409)

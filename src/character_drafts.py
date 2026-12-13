@@ -217,6 +217,10 @@ def project(conn, book, shared, job, detail):
     from character_prepare import AGREEMENT
     cid = (detail['collection'] or {}).get('id','')
     cards = {c['id']:c for c in detail['cards']}
+    import character_catalog as cast
+    profile = conn.execute('SELECT profile FROM character_preparations WHERE id=?',(job,)).fetchone()
+    if profile and json.loads(profile[0]).get('protocol') == cast.PROTOCOL:
+        return canonical(conn,book,shared,job,detail,cid,cast.project(conn,job,detail))
     units = {r[0]:json.loads(r[1]) for r in conn.execute('SELECT id,body FROM character_units WHERE job=?',(job,))}
     # Resolve against the final roster too. A second full namesake may first
     # appear after a packet provisionally linked an exact name to the first.
@@ -356,6 +360,10 @@ def project(conn, book, shared, job, detail):
         result.append(dict(id=root,name=name,card=body,contextual=contextual and not existing,issues=sorted(set(issues)),choices=choices,
                            etag=etag,rows=ids,differences=differences,links=links,target=existing and existing['id'],
                            translation=(existing or {}).get('translations',{}).get(name,'')))
+    return canonical(conn,book,shared,job,detail,cid,result)
+
+
+def canonical(conn,book,shared,job,detail,cid,result):
     # Resolve canonical spellings for new cards too.
     if result:
         bookrow=store.book_row(conn,book)

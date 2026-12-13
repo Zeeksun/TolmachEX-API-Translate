@@ -1,5 +1,6 @@
 """Frontier glossary-verification credentials, without glossary web search or automatic HTTP retries."""
 import json
+import character_catalog as cast
 import re
 import time
 import requests
@@ -27,6 +28,11 @@ SCHEMA=schema_object(dict(decisions={'type':'array','items':DECISION},links={'ty
 
 def profile(body):
     provider=body.get('provider')
+    if provider=='ollama':
+        model=store.clean(body.get('model') or '',180,True)
+        if model.lower().endswith(':cloud') or 'translategemma' in model.lower():
+            raise store.CharacterError('provider')
+        return dict(provider=provider, model=model, format='ollama',endpoint_hash='')
     if provider not in PROVIDERS:
         raise store.CharacterError('provider')
     try:
@@ -40,6 +46,13 @@ def profile(body):
 
 def provider(body,key_lookup):
     p=profile(body)
+    if p['provider']=='ollama':
+        from character_prepare_api import provider as prepare_provider
+        _,local=prepare_provider(p,None)
+        def local_review(prompt):
+            result=local(prompt)
+            return str(result),result.usage
+        return p,local_review
     if body.get('confirmExternal') is not True:
         raise store.CharacterError('confirm_external',409)
     role=p['provider']
@@ -68,7 +81,8 @@ def provider(body,key_lookup):
                 prep.LOG.info('Character verification API %s provider=%s model=%s format=%s stage=%s elapsed_ms=%d %s',
                               prep.PACKET.get(),role,p['model'],p['format'],event,(time.monotonic()-started)*1000,store.dump(info))
             try:
-                text,usage=call_model_api(config,prompt,schema=SCHEMA,schema_name='character_verification',
+                schema=cast.REVIEW if prompt.startswith('Review these proposed') else SCHEMA
+                text,usage=call_model_api(config,prompt,schema=schema,schema_name='character_verification',
                                           diagnostic=diagnostic,single_attempt=True,reported_usage_only=True,capture_incomplete=True)
             except TranslationAPIError as exc:
                 exc.usage={**(getattr(exc,'usage',{}) or {}),**extra}

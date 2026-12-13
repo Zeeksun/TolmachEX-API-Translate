@@ -109,14 +109,14 @@ def test_preparation_formats_and_bound_credentials(fmt, operation, top, monkeypa
 @pytest.mark.parametrize('first,reason', [
     (FakeResponse(401),'auth'), (FakeResponse(503),'temporary'), (requests.ReadTimeout(),'timeout'),
     (requests.ConnectionError(),'network'), (reply('broken'),'json_syntax'),
-    (reply('{"entities":{}}'),'invalid_response'), (reply('{"entries":[]}'),'invalid_response')
+    (reply('{"people":{}}'),'invalid_response'), (reply('{"entries":[]}'),'invalid_response')
 ])
 def test_failure_recovery_and_safe_diagnostics(project, monkeypatch, caplog, first, reason):
     client,path=project
     source='Ren spoke of a hidden orchard. '*80
     book=enroll(client,source)
     route=f'/api/characters/books/{book}/preparation'
-    fake=FakeClient([first,reply('{"entities":[]}'),reply('{"entities":[]}')])
+    fake=FakeClient([first,reply('{"people":[]}'),reply('{"people":[]}')])
     monkeypatch.setattr(requests,'post',fake.post)
     caplog.set_level(logging.INFO,logger='translation_logger')
     job=client.post(route+'/start',json=settings()).json['job']

@@ -40,7 +40,20 @@ function getGlossaryApiSettings() {
     };
 }
 
+function castChoice(role) {
+    return document.getElementById(role)?.value || tolmachPrefs.getItem(role) || '';
+}
+
+function characterVerificationSettings() {
+    const choice=castChoice('characterReviewer');
+    if(choice.startsWith('ollama:'))return {provider:'ollama',model:choice.slice(7)};
+    return frontierReviewSettings('frontier');
+}
+
 function characterPreparationModel(localModel) {
+    const choice=castChoice('characterExtractor');
+    if(choice.startsWith('ollama:'))return choice.slice(7);
+    if(choice==='api')return tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna';
     return tolmachPrefs.getItem('glossaryBackend') === 'custom_api'
         ? tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna'
         : localModel || tolmachPrefs.getItem('generalInstructModel') || '';
@@ -57,7 +70,8 @@ function characterPreparationReason(code) {
 
 async function characterPreparationRequest(collection, preparation, localModel) {
     if (tolmachPrefs.getItem('useCharacterCards') !== 'true') throw Error(i18n.t('cards.enable'));
-    const provider = tolmachPrefs.getItem('glossaryBackend') || 'ollama';
+    const choice=castChoice('characterExtractor');
+    const provider=choice ? (choice==='api'?'custom_api':'ollama') : tolmachPrefs.getItem('glossaryBackend') || 'ollama';
     const body = {provider, collection, model:characterPreparationModel(localModel)};
     if (provider === 'custom_api') {
         const api = getGlossaryApiSettings();

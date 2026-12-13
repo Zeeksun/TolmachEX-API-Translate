@@ -15,6 +15,9 @@
 .character-workspace[inert], #openCharacterCards[inert] { opacity:.65; }
 #glossaryPanel .card-column { border-inline-start:1px solid var(--line); }
 #glossaryPanel .character-tools { align-items:flex-start; flex-wrap:wrap; }
+#glossaryPanel .cast-models { display:grid; gap:.4rem; width:100%; min-width:0; }
+#glossaryPanel .cast-models label { display:grid; grid-template-columns:minmax(5rem,32%) minmax(0,1fr); overflow-wrap:anywhere; }
+#glossaryPanel .cast-models select { min-width:0; width:100%; padding:.35rem; font-size:.8rem; }
 #glossaryPanel .card-filters, #glossaryPanel .card-footer, #bookCardActions { display:flex; flex-wrap:wrap; gap:.4rem; padding:.7rem 1rem; }
 #glossaryPanel .card-filters > * { flex:1 1 9rem; min-width:0; max-width:100%; }
 #glossaryPanel .book-card-list { flex:1; min-height:9em; overflow:auto; padding:0 1rem; }

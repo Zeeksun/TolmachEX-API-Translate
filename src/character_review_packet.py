@@ -152,6 +152,9 @@ def message(batch):
 
 def group_packets(parts,limit=18000):
     """Prefer identity neighbours within a bounded request. Related IDs remain visible across batches."""
+    if parts and parts[0].get('cast'):
+        from character_card_review import pack
+        return pack(parts)
     by_root=defaultdict(list)
     for i,p in enumerate(parts):
         by_root[p['project']].append(i)
@@ -186,7 +189,7 @@ def group_packets(parts,limit=18000):
 
 
 def deferred(row,code):
-    return dict(id=row['id'],action='defer',name=row['name'],target='',value=row['value'],proof='',reason=code,issue=code)
+    return dict(id=row['id'],action='defer',name=row.get('name',''),target='',value=row.get('value',''),proof='',reason=code,issue=code)
 
 
 class PacketError(ValueError):
@@ -211,6 +214,9 @@ def decode(raw,batch):
         data=json.loads(raw,object_pairs_hook=unique_object)
     except (json.JSONDecodeError,TypeError):
         raise PacketError('response_json') from None
+    if batch and batch[0].get('cast'):
+        from character_card_review import decode as decode_cards
+        return decode_cards(data,batch)
     if not isinstance(data,dict) or not isinstance(data.get('decisions'),list):
         raise PacketError('response_shape')
     packet=EvidencePacket(batch)

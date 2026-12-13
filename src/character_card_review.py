@@ -1,0 +1,613 @@
+"""Review one complete actor at a time, keeping source coordinates outside the model."""
+from collections import Counter, defaultdict
+import json
+import re
+import uuid
+
+import character_catalog as cast
+import character_store as store
+from character_drafts import key
+from character_catalog import visible, generic
+
+ERROR = store.CharacterError
+
+
+def index_lines(chapters, items):
+    """Retrieve original passages once per chapter, including independent short-name hits."""
+    needed = defaultdict(set)
+    for p in items.values():
+        for a in p['evidence'] + [v['anchor'] for v in p['facts'] + p['forms']]:
+            needed[a['chapter']].add(a['offset'])
+    result = {}
+    for ch,positions in needed.items():
+        lines = list(cast.sentences(chapters[ch-1],ch))
+        for i,a in enumerate(lines):
+            if a['offset'] in positions:
+                result[ch,a['offset']] = lines[max(0,i-1):i+4]
+    return result
+
+
+def examples(person, contexts, chapters):
+    anchors = []
+    for a in [*person['evidence'],*(s['anchor'] for s in person['forms']+person['facts'])]:
+        if a not in anchors:
+            anchors.append(a)
+    results = list(anchors)
+    for a in anchors:
+        near = contexts.get((a['chapter'],a['offset']),[])
+        for other in near:
+            if other not in results and len(results)<18:
+                results.append(other)
+    # Include a real occurrence of a potential abbreviation outside the full name.
+    for form in cast.variants(person['name']):
+        if any(visible(form, re.sub(re.escape(person['name']),'',a['quote'],flags=re.I)) for a in results):
+            continue
+        for a in anchors[:2]:
+            pos = a['offset']
+            start = max(0,pos-800)
+            text = chapters[a['chapter']-1][start:pos+len(a['quote'])+1100]
+            match = next((t for t in cast.sentences(text,a['chapter'],start)
+                          if visible(form,re.sub(re.escape(person['name']),'',t['quote'],flags=re.I))),None)
+            if match and match not in results:
+                results.append(match)
+                break
+    return sorted(results,key=lambda a:(a['chapter'],a['offset']))
+
+
+def plan(conn, row, cid, job, detail, groups, only):
+    from character_verification import entries
+    book = row['id']
+    people = entries(conn,job['id'])
+    chapters = json.loads(row['chapters'])
+    contexts = index_lines(chapters,people)
+    seen = dict(conn.execute('SELECT proposal,signature FROM character_verify_seen WHERE job=?',(job['id'],)))
+    edits = {r[0] for r in conn.execute('SELECT root FROM character_draft_edits WHERE job=?',(job['id'],))}
+    approved = cast.existing_cards(detail['cards'])
+    groupmap = {g['id']:g for g in groups}
+    signatures = {}
+    parts = []
+    for ident,p in people.items():
+        if ident in edits or only and ident != only:
+            continue
+        g = groupmap[ident]
+        related = []
+        for candidate in g['choices']:
+            i = candidate['id']
+            if i in edits:
+                continue
+            if i in approved:
+                owner=approved[i]
+                related.append(dict(id=i,name=owner['name'],protected=True,
+                    values={k:f['value'] for k,f in owner['facts'].items()},aliases=owner['aliases']))
+            elif i in people:
+                related.append(dict(id=i,name=people[i]['name'],samples=people[i]['evidence'][:2]))
+        part = dict(cast=True,project=ident, name=p['name'],canonical=g['translation'],related=related,
+                    source=row['source_lang'],language=row['target_lang'],distinct=p['distinct'],nominated=p['candidates'],
+                    target=g['target'],passages=examples(p,contexts,chapters),
+                    forms=p['forms'],facts=p['facts'],base=p['evidence'],rows=[{'id':ident}])
+        signature = store.digest([part['rows'][0], {k:v for k,v in part.items() if k!='rows'}])
+        if not only and signature==seen.get(ident):
+            continue
+        signatures[ident] = signature
+        parts.append(part)
+    stamp=store.digest([job['id'],cid,detail['revision'],detail['collection'],[(g['id'],g['etag']) for g in groups]])
+    if only and only not in signatures:
+        raise ERROR('stale',409)
+    return dict(book=book,collection=cid,job=job['id'],stamp=stamp,packets=pack(parts),signatures=signatures,
+                count=len(parts),disputes=sum(bool(p['related']) for p in parts))
+
+
+class Packet:
+    def __init__(self,batch):
+        ids = list(dict.fromkeys([p['project'] for p in batch]+[c['id'] for p in batch for c in p['related']]))
+        self.ids = {ident:'p'+str(i) for i,ident in enumerate(ids,1)}
+        self.reverse = {v:k for k,v in self.ids.items()}
+        anchors = {}
+        for p in batch:
+            for a in p['passages']+[s for c in p['related'] for s in c.get('samples',[])]:
+                anchors[(a['chapter'],a['offset'],a['quote'])]=a
+        self.lines = {'s'+str(i):anchors[coord] for i,coord in enumerate(sorted(anchors),1)}
+        tokens = {store.digest(a):i for i,a in self.lines.items()}
+        def tag(a):
+            return tokens[store.digest(a)]
+        people = {}
+        projects = {}
+        for p in batch:
+            ident = self.ids[p['project']]
+            for c in p['related']:
+                people[self.ids[c['id']]]={k:v for k,v in c.items() if k not in ('id','samples')}
+                if 'samples' in c:
+                    people[self.ids[c['id']]]['samples']=[tag(a) for a in c['samples']]
+            projects[ident]=dict(name=p['name'],canonical=p['canonical'],hints=cast.variants(p['name']),
+                anchors=[tag(a) for a in p['base']],context=[tag(a) for a in p['passages']],
+                alternatives=[self.ids[x['id']] for x in p['related']],
+                distinct=[self.ids[i] for i in p['distinct'] if i in self.ids],
+                forms=[[v['form'],tag(v['anchor'])] for v in p['forms']],
+                facts=[[v['field'],v['value'],tag(v['anchor']),v['scope']] for v in p['facts']])
+        for i in projects:
+            people.pop(i,None)
+        self.message = dict(source=batch[0]['source'],target=batch[0]['language'],projects=projects,
+            referenceOnly=people,sentences={k:[a['chapter'],a['quote']] for k,a in self.lines.items()})
+
+
+def prompt(batch):
+    return cast.VERIFY + '\n' + json.dumps(Packet(batch).message,ensure_ascii=False,separators=(',',':'))
+
+
+def pack(parts):
+    if parts and len(parts)<=6 and len(prompt(parts))<=16000:
+        return [parts]
+    pending = {p['project']:p for p in parts}
+    batches = []
+    while pending:
+        batch = [pending.pop(next(iter(pending)))]
+        while pending and len(batch)<6:
+            adjacent = [c['id'] for p in batch for c in p['related'] if c['id'] in pending]
+            i = adjacent[0] if adjacent else next(iter(pending))
+            if len(prompt([*batch,pending[i]]))>16000:
+                break
+            batch.append(pending.pop(i))
+        batches.append(batch)
+    return batches
+
+
+def decode(data, batch):
+    from character_review_packet import PacketError
+    if not isinstance(data,dict) or not isinstance(data.get('cards'),list):
+        raise PacketError('response_shape')
+    packet = Packet(batch)
+    supplied = defaultdict(list)
+    issues = Counter()
+    projects = {p['project'] for p in batch}
+    for d in data['cards']:
+        i = packet.reverse.get(cast.model_text(d.get('id'))) if isinstance(d,dict) else None
+        if i not in projects:
+            issues['foreign_row']+=1
+        else:
+            supplied[i].append(d)
+    answers = {}
+    for p in batch:
+        root = p['project']
+        choices = supplied[root]
+        code = ''
+        d = choices[0] if choices else {}
+        op = cast.model_text(d.get('decision'))
+        target = packet.reverse.get(cast.model_text(d.get('target')))
+        allowed = p['passages']+[a for c in p['related'] for a in c.get('samples',[])]
+        lines = {k:a for k,a in packet.lines.items() if a in allowed}
+        refs = d.get('proof',[])
+        anchors = [lines[r] for r in refs if isinstance(r,str) and r in lines] if isinstance(refs,list) else []
+        if len(choices)!=1:
+            code = 'duplicate_row' if choices else 'missing_row'
+        elif op not in ('approve','merge','reject','defer') or not isinstance(d.get('forms'),list) or not isinstance(d.get('pronouns'),list):
+            code='decision_shape'
+        elif op=='merge' and (not target or target not in {c['id'] for c in p['related']}):
+            code='foreign_target'
+        elif op!='defer' and not anchors:
+            code='foreign_proof' if refs else 'missing_proof'
+        if code:
+            issues[code]+=1
+            answers[root]=dict(id=root,action='defer',target='',issue=code,reason=code)
+            continue
+        forms = []
+        for f in d['forms']:
+            if not isinstance(f,dict):
+                continue
+            form = cast.model_text(f.get('form'))
+            kind = cast.model_text(f.get('kind'))
+            a = cast.anchor(form,f.get('at'),lines)
+            if a and kind in cast.KINDS and key(form) not in cast.PRONOUN_SET|cast.FUNCTION:
+                cast.add_form({'forms':forms},form,kind,a)
+        scope = cast.model_text(d.get('scope'))
+        facts = [dict(field='pronouns',value=t.get('form'),mention=t.get('form'),at=t.get('at'),scope=scope)
+                 for t in d['pronouns'] if isinstance(t,dict)]
+        facts.append(dict(field='agreement',value=d.get('agreement'),mention=d.get('witness'),at=d.get('at'),scope=scope))
+        if d.get('number') in cast.NUMBER and p['base']:
+            first = p['base'][0]
+            text = next((name for name in [p['name'], *(s['form']for s in p['forms'])]
+                         if not generic(name) and visible(name, first['quote'])),None)
+            facts.append(dict(field='number',value=d['number'],mention=text,
+                              at=next((k for k,a in lines.items() if a==first),''),scope=scope))
+        answers[root]=dict(id=root,action=op,target=target if op=='merge' else '',
+            anchors=anchors, forms=forms, facts=list(cast.read_facts(facts,lines,p['source'])),
+            reason=cast.model_text(d.get('reason'),500))
+    return answers,dict(issues)
+
+
+def checked(a,chapters):
+    ch,pos,text = a['chapter'],a['offset'],a['quote']
+    return 0 < ch <= len(chapters) and pos>=0 and 0<len(text)<=1000 and chapters[ch-1].startswith(text,pos)
+
+
+def descriptor(name):
+    return {key(w) for w in name.split() if not generic(w)}
+
+
+def separate(name,quotes):
+    # Signals for review, never a positive identity test.
+    return any(re.search(r'\b(?:another|other|different|second|not|unrelated|distinct)\s+(?:\w+\s+)?'
+                         +re.escape(name)+r'\b',a['quote'],re.I) for a in quotes)
+
+
+def mergeable(p,d,other,all_people):
+    if not other or other['id'] in p['distinct'] or p['project'] in other.get('distinct',[]):
+        return False
+    source,target = p['name'],other['name']
+    left,right = descriptor(source),descriptor(target)
+    refs = d['anchors']
+    if not left or not right or separate(source, refs) or separate(target, refs):
+        return False
+    source_refs = [a for a in p['base'] if a in refs]
+    if not source_refs:
+        return False
+    # A shared surname alone cannot pick one of several named owners.
+    if len(left)==1 and any(i not in (p['project'],other['id']) and left <= descriptor(v['name'])
+                            for i,v in all_people.items()):
+        return False
+    if key(source)==key(target):
+        return (len({(a['chapter'],a['offset']) for a in refs})>=2 and
+                (other.get('card') or any(a not in source_refs for a in refs)) and
+                any(visible(target,a['quote']) for a in refs))
+    if left & right and not (left<=right or right<=left):
+        return False
+    if not any(visible(target,a['quote']) for a in refs):
+        return False
+    independent = [a for a in source_refs if visible(source,re.sub(re.escape(target),'',a['quote'],flags=re.I))]
+    if not independent:
+        return False
+    # A remote alias must be grounded by an explicit connection or two independently linked passages.
+    if not left & right:
+        return bool(d['reason']) and (any(visible(source,a['quote']) and visible(target,a['quote']) for a in refs)
+                                     or other['id'] in p.get('nominated',[]) and len(refs)>=2)
+    return True
+
+
+def attribution(fact, p, person, rivals):
+    """Check that the proposed witness can actually belong to this referent."""
+    a = fact['anchor']
+    text, word = a['quote'],fact['mention']
+    if fact['field']=='number':
+        return True
+    if p['source']!='en':
+        return True
+    group = cast.family(word)
+    if fact['field']=='agreement':
+        required = {'masculine':0,'feminine':1}.get(fact['value'])
+        if required is not None and group!=required:
+            return False
+    # A competing subject between the actor and witness is an attribution risk.
+    positions = [m.start() for m in re.finditer(r'(?<!\w)'+re.escape(word)+r'(?!\w)',text,re.I)]
+    if not positions:
+        return False
+    prefix = text[:positions[0]]
+    own = [person['name'],p['name'],*cast.variants(person['name'])]
+    own += [e['form']for e in p['forms'] if not generic(e['form'])]
+    local = [f for f in own if visible(f,prefix)]
+    named = [f for f in own if visible(f,text)]
+    if local:
+        last = max(prefix.casefold().rfind(v.casefold())+len(v) for v in local)
+        intervening = prefix[last:]
+        if (re.search(r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b',intervening)
+                or any(visible(r,intervening) for r in rivals)):
+            return False
+    if key(word) in ('her','him','them','it') and local:
+        # A lone object pronoun is not evidence that the grammatical subject uses it.
+        if re.search(r'\b(?:at|to|for|with|saw|met|called|watched|asked|told|thanked|greeted|helped|saw|followed|beside)\s*$',prefix,re.I):
+            return False
+    corroborated = any(v['anchor']==a and cast.family(v['mention'])==group for v in p['facts'])
+    if named and not local and any(visible(r,prefix) for r in rivals) and not corroborated:
+        return False
+    if not named and not corroborated:
+        # Check continuity using the surrounding scene already included in the verification packet.
+        previous = [s for s in p['passages'] if s['chapter']==a['chapter'] and s['offset']<a['offset']]
+        recent = [s['quote'] for s in previous[-3:]]
+        if not any(visible(o,t) for o in own for t in recent):
+            return False
+        if any(visible(r,t) for r in rivals for t in recent[-1:]):
+            return False
+    if group in (0,1) and not corroborated and any(
+            cast.family(v['mention'])==1-group for v in p['facts'] if v['field']!='number'):
+        return False
+    return True
+
+
+def scoped(card, form, kind, a):
+    found = list(re.finditer(r'(?<!\w)'+re.escape(form)+r'(?!\w)',a['quote'],re.I))
+    if len(found)!=1:
+        return
+    m=found[0]
+    entry=dict(chapter=a['chapter'],offset=a['offset']+m.start(),quote=m[0],form=m[0],kind=kind,scope='passage')
+    dest=card.setdefault('scopedForms',[])
+    prior=next((v for v in dest if (v['chapter'],v['offset'],v['form'])==
+                (entry['chapter'],entry['offset'],entry['form'])),None)
+    if prior is None:
+        dest.append(entry)
+    elif kind=='title':
+        prior['kind']=kind
+
+
+def proposed(p,d,person,owners,chapters):
+    name=person['name']
+    card=dict(name=name,aliases=[],scopedForms=[],facts={},evidence=[])
+    issues=set()
+    witnesses = [*p['base'],*d['anchors']]
+    if not all(checked(a,chapters) for a in witnesses):
+        raise ERROR('damaged',409)
+    if not (any(a in d['anchors'] for a in p['base']) or any(visible(p['name'],a['quote']) for a in d['anchors'])):
+        return None,{'evidence'}
+    # Some models cite the entire context. Keep the identity endpoints and actual
+    # grammatical witnesses on the card. The full answer remains in the run receipt.
+    origins=list(p['base'])
+    if d['action']=='merge':
+        endpoint=next((a for a in d['anchors'] if visible(name,a['quote']) and a not in origins),None)
+        if endpoint:
+            origins.append(endpoint)
+    for a in origins:
+        e=dict(a,field='source')
+        if e not in card['evidence']:
+            card['evidence'].append(e)
+    ident = person['id']
+    def competing(form):
+        return owners.get(key(form),set())-{ident,p['project']}
+    if competing(name):
+        for a in p['base']:
+            scoped(card,name,'alias',a)
+        if not any(s['form']==name for s in card['scopedForms']):
+            return None,{'identity_link'}
+        card['nameScoped']=True
+    # A short name is globally useful only after actual attribution and a unique owner.
+    for f in d['forms']:
+        form,kind,a=f['form'],f['kind'],f['anchor']
+        if key(form)==key(name) or key(form) in cast.PRONOUN_SET:
+            continue
+        if not checked(a,chapters):
+            raise ERROR('damaged',409)
+        # Never take another named owner's form just because their name is in the same scene.
+        if competing(form) and key(form) not in descriptor(name):
+            issues.add('identity_link')
+            continue
+        if generic(form) or kind in ('address','title','role'):
+            scoped(card,form,'title' if kind!='role' else 'role',a)
+        elif key(form) in {key(v) for v in cast.variants(name)} and not competing(form) and not card.get('nameScoped'):
+            if form not in card['aliases']:
+                card['aliases'].append(form)
+        else:
+            scoped(card,form,kind if kind in ('alias','surname','callsign') else 'alias',a)
+    # A title in a noun phrase names this occurrence only.
+    for f in p['forms']:
+        form=f['form']
+        if key(form.split()[0]).strip('.') in cast.TITLE and descriptor(form) and descriptor(form)<=descriptor(name):
+            scoped(card,form,'title',f['anchor'])
+    if d['action']=='merge' and key(name)!=key(p['name']):
+        short=p['name']
+        if (key(short) in {key(v) for v in cast.variants(name)} and not competing(short)
+                and not card.get('nameScoped') and any(visible(short,re.sub(re.escape(name),'',a['quote'],flags=re.I))
+                                                       for a in p['base'])):
+            if short not in card['aliases']:
+                card['aliases'].append(short)
+        else:
+            for a in p['base']:
+                scoped(card,short,'alias',a)
+    rivals = [form for form,ids in owners.items() if not {ident,p['project']} & ids and len(form)>1]
+    supported=[]
+    uncertain=[]
+    for f in d['facts']:
+        if not checked(f['anchor'],chapters):
+            raise ERROR('damaged',409)
+        if attribution(f,p,person,rivals):
+            supported.append(f)
+        else:
+            uncertain.append(f)
+    # A disputed possessive need not veto an independently supported agreement.
+    # Require the reviewer to have actually selected this value AND the other pronoun.
+    questions={'facts':[]}
+    for f in uncertain:
+        family={'masculine':0,'feminine':1}.get(f['value'])
+        alternate=next((v for v in supported if v['field']=='pronouns' and v['scope']==f['scope']
+                        and v['anchor']['chapter']==f['anchor']['chapter']
+                        and cast.family(v['mention'])==family),None)
+        if (p['source']=='en' and f['field']=='agreement' and family is not None
+                and cast.family(f['mention'])==family and alternate):
+            supported.append(dict(f,anchor=alternate['anchor'],mention=alternate['mention']))
+        else:
+            issues.add('evidence')
+            cast.add_fact(questions,f)
+    # Keep disputed model additions visible for manual review only. Never copy them into the snapshot.
+    card['questions']=questions['facts']
+    for field in ('agreement','pronouns','number'):
+        facts=[f for f in supported if f['field']==field]
+        if not facts:
+            continue
+        vals={f['value'] for f in facts}
+        if field=='pronouns':
+            if len({cast.family(v) for v in vals})>1:
+                issues.add('conflict')
+                continue
+            order=[v for fam in cast.PRONOUNS for v in fam]
+            value='/'.join([v for v in order if v in vals]+sorted(vals-set(order)))
+        elif len(vals)>1:
+            issues.add('conflict')
+            continue
+        else:
+            value=next(iter(vals))
+        if field=='agreement':
+            from character_prepare import AGREEMENT
+            value=AGREEMENT[value]
+        evidence=[]
+        bounded={'facts':[]}
+        for f in facts:
+            cast.add_fact(bounded,f)
+        for f in bounded['facts']:
+            a=f['anchor']
+            if a not in evidence:
+                evidence.append(a)
+            e=dict(a,field=field)
+            if e not in card['evidence']:
+                card['evidence'].append(e)
+        chs={a['chapter'] for a in evidence}
+        # Never extend a disputed or time-bounded property over the whole novel.
+        history=[v for v in p['facts'] if v['field']==field]
+        conflicting=any((cast.family(v['value']) not in {cast.family(x) for x in vals} if field=='pronouns'
+                         else v['value'] not in vals) for v in history)
+        if conflicting:
+            issues.add('conflict')
+        whole=(not conflicting and all(f['scope']=='book' for f in facts) and not card.get('nameScoped')
+               and not any(v['scope']=='chapter' for v in history))
+        record={'value':value,'author':'verification','from':1 if whole else min(chs),'to':len(chapters) if whole else max(chs)}
+        if not whole and (conflicting or len(chs)>1 or any(f['scope']=='passage' for f in facts) or card.get('nameScoped')):
+            record['spans']=evidence
+        card['facts'][field]=record
+    return card,issues
+
+
+def save(conn,book,cid,target,person,proposal,chapters,journal,assigned):
+    """Update only new facts. Never mutate the inherited or manually edited record."""
+    base=person.get('card') or {}
+    shared=base.get('inherited')
+    overlay=None
+    if shared:
+        overlay=conn.execute('SELECT local FROM character_overlays WHERE book=? AND collection=? AND shared=?',
+                             (book,cid,target)).fetchone()
+    local=overlay[0] if overlay else assigned.get(target) or (uuid.uuid4().hex if shared else target)
+    prev=conn.execute('SELECT body FROM character_cards WHERE book_id=? AND id=?',(book,local)).fetchone()
+    body=json.loads(prev[0]) if prev else dict(name=person['name'],aliases=[],facts={},evidence=[])
+    problems=set()
+    for k,f in proposal['facts'].items():
+        old=body['facts'].get(k) or base.get('facts',{}).get(k)
+        if old:
+            if k=='pronouns' and target in assigned and journal['cards'].get(local) is None and not base:
+                forms=set(old['value'].split('/')) | set(f['value'].split('/'))
+                families={cast.family(s) for s in forms}
+                if len(families)==1 and None not in families:
+                    if old.get('spans') and f.get('spans'):
+                        for a in f['spans']:
+                            if a not in old['spans']:
+                                old['spans'].append(a)
+                        old['from']=min(old['from'],f['from'])
+                        old['to']=max(old['to'],f['to'])
+                    elif bool(old.get('spans'))!=bool(f.get('spans')) or (old['from'],old['to'])!=(f['from'],f['to']):
+                        # Do not extend a local form to a wider time interval.
+                        continue
+                    old['value']='/'.join(v for group in cast.PRONOUNS for v in group if v in forms)
+                    continue
+            if old['value']!=f['value']:
+                problems.add('conflict')
+            continue
+        body['facts'][k]=f
+    if proposal.get('nameScoped') and not prev and not base:
+        body['nameScoped']=True
+    for field in ('aliases','scopedForms','evidence'):
+        values=body.setdefault(field,[])
+        for value in proposal.get(field,[]):
+            if value not in values:
+                values.append(value)
+    record=store.validate(body,chapters)
+    for k,f in record['facts'].items():
+        f['author']=body['facts'][k].get('author','user')
+    journal['cards'].setdefault(local,list(prev) if prev else None)
+    if local not in journal['marks']:
+        old=conn.execute('SELECT * FROM character_verify_marks WHERE book=? AND card=?',(book,local)).fetchone()
+        journal['marks'][local]=list(old) if old else None
+    conn.execute("""INSERT INTO character_cards VALUES (?,?,NULL,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body
+                    WHERE character_cards.book_id=excluded.book_id""",(local,book,store.dump(record)))
+    if shared and not overlay:
+        conn.execute('INSERT INTO character_overlays VALUES (?,?,?,?)',(book,cid,target,local))
+        journal['overlays'].append([book,cid,target,local])
+    assigned[target]=local
+    return local,record,problems
+
+
+def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report):
+    from character_verification import entries
+    choices=cast.existing_cards(detail['cards'])
+    people={i:dict(id=i,name=p['name'],distinct=p['distinct']) for i,p in entries(conn,job['id']).items()}
+    people.update({i:dict(id=i,name=c['name'],card=c) for i,c in choices.items()})
+    incoming={p['project']:(p,answers[p['project']]) for p,answers in packets}
+    terminal={}
+    # Resolve each proposed identity edge before writing anything. Reject cycles, chains and missing endpoints.
+    for ident,(p,d) in incoming.items():
+        dest=d.get('target')
+        if d['action']=='merge' and dest in people and (dest in choices or dest in incoming and
+                incoming[dest][1]['action']=='approve') and mergeable(p,d,people[dest],people):
+            # A competing grammar signal must be resolved before identity is widened.
+            candidate = incoming.get(dest, (None,{}))[1]
+            def values(decision, field):
+                return {v['value'] for v in decision.get('facts',[]) if v['field']==field and v['scope']=='book'}
+            def compatible(field):
+                proposed_values=values(d,field)
+                existing=values(candidate,field)
+                stored=choices.get(dest,{}).get('facts',{}).get(field)
+                if stored and not stored.get('spans'):
+                    from character_prepare import AGREEMENT
+                    value=stored['value']
+                    if field=='agreement':
+                        value=next((k for k,v in AGREEMENT.items() if v==value),value)
+                    existing.add(value)
+                return not proposed_values or not existing or proposed_values==existing
+            if all(compatible(field) for field in ('agreement','number')):
+                terminal[ident]=dest
+    owners=defaultdict(set)
+    for i,person in people.items():
+        for form in [person['name'],*cast.variants(person['name']),*person.get('card',{}).get('aliases',[])]:
+            owners[key(form)].add(terminal.get(i,i))
+    held=set()
+    confirmed=set()
+    assigned={}
+    for root in sorted(incoming,key=lambda i:incoming[i][1]['action']=='merge'):
+        p,d=incoming[root]
+        op=d['action']
+        reason=d.get('reason','')
+        target=terminal.get(root,p.get('target') or root)
+        local=None
+        grammar=[]
+        issues=set()
+        if op=='merge' and (root not in terminal or target not in choices and target not in confirmed):
+            op='defer'
+            reason='identity_link'
+        if op=='approve' and not p['target'] and any(key(c['name'])==key(p['name']) and
+                c['id'] not in p['distinct'] and root not in people[c['id']].get('distinct',[]) and
+                terminal.get(c['id'])!=root for c in p['related']):
+            op='defer'
+            reason='identity_link'
+        if op in ('approve','merge'):
+            body,issues=proposed(p,d,people[target],owners,chapters)
+            if body:
+                for f in body.pop('questions'):
+                    grammar.append(dict(field=f['field'],value=f['value'],applied=False,reason='evidence',**f['anchor']))
+            if not body or not body['facts'] and not body.get('scopedForms') and not body['aliases'] and target not in choices:
+                op='defer'
+                reason='evidence'
+            else:
+                local,record,problems=save(conn,book,cid,target,people[target],body,chapters,journal,assigned)
+                issues.update(problems)
+                for k,f in body['facts'].items():
+                    saved=record['facts'].get(k,people[target].get('card',{}).get('facts',{}).get(k,{}))
+                    applied=(set(f['value'].split('/')) <= set(saved.get('value','').split('/'))
+                             if k=='pronouns' else f['value']==saved.get('value'))
+                    grammar.append(dict(field=k,value=f['value'],applied=applied,reason='' if applied else 'conflict'))
+                confirmed.add(local)
+                if not journal['cards'][local] or journal['marks'][local]:
+                    conn.execute('INSERT OR REPLACE INTO character_verify_marks VALUES(?,?,?,?)',
+                                 (book,local,store.digest(record),run))
+                if op=='merge':
+                    report['merged']+=1
+                if issues:
+                    reason='conflict' if 'conflict' in issues else 'evidence'
+        if op=='defer' or issues:
+            held.add(root)
+        if op=='reject':
+            report['rejected']+=1
+        if op!='defer':
+            previous=conn.execute('SELECT state,card FROM character_proposals WHERE job=? AND id=?',(job['id'],root)).fetchone()
+            journal['rows'][root]=list(previous)
+            state='rejected' if op=='reject' else 'pending' if issues else 'accepted'
+            conn.execute('UPDATE character_proposals SET state=?,card=? WHERE job=? AND id=?',(state,local,job['id'],root))
+        prev=conn.execute('SELECT * FROM character_verify_seen WHERE job=? AND proposal=?',(job['id'],root)).fetchone()
+        journal['seen'][root]=list(prev) if prev else None
+        conn.execute('INSERT OR REPLACE INTO character_verify_seen VALUES(?,?,?,?)',(job['id'],root,original[root],run))
+        a=p['base'][0]
+        report['decisions'].append(dict(project=root,name=p['name'],row=root,field='mention',action=op,
+            target=local,reason=reason,grammar=grammar,chapter=a['chapter'],offset=a['offset'],evidence=store.digest(a)[:14],
+            technical=d.get('issue'),proof=a['quote'],before='',after='',partial=bool(issues)))
+    report.update(created=sum(old is None for old in journal['cards'].values()),approved=len(confirmed),unresolved=len(held))
+    return confirmed,held

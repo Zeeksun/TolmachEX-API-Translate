@@ -1321,8 +1321,8 @@
   "characters.shutdown": "应用已停止，进度已保存。",
   "characters.format_unsupported": "服务提供方拒绝了结构化响应格式，请在重试前查看日志。",
   "characters.json_syntax": "角色准备模型返回了无效的 JSON。",
-  "cards.verify": "自动核验（₽）",
-  "cards.verifyOne": "核验此项（₽）",
+  "cards.verify": "自动核验",
+  "cards.verifyOne": "核验此项",
   "cards.reports": "核验报告",
   "cards.undo": "撤销本次核验",
   "cards.undone": "已撤销核验",
@@ -1331,7 +1331,7 @@
   "cards.checked": "已核验草稿 · {count}",
   "cards.verifyPlan": "草稿 {count}，有争议的草稿 {disputes}，请求数 {requests}。核验通过的更改将应用于本书。",
   "cards.verifyCounts": "草稿 {projects}，新建 {created}，合并 {merged}，修正 {corrected}，拒绝 {rejected}，通过 {approved}，待处理 {unresolved}。",
-  "cards.verifySettings": "人物核验及争议处理使用此模型和术语表核验密钥，以原文和所选术语表为依据。",
+  "cards.verifySettings": "此模型和密钥用于 API 核验。如需本地核验，请在人物区域选择 Ollama。",
   "characters.legacy_snapshot": "旧快照包含已移除的字段。请保留译文，从原文新建任务，或使用旧版和对应备份继续。",
   "cards.decision_approve": "通过",
   "cards.decision_create": "创建",
@@ -1362,5 +1362,10 @@
   "cards.noGrammar": "姓名已确认，语法信息尚待核实。",
   "cards.pendingAdditions": "待审核补充信息",
   "cards.appliedFacts": "已确认的信息",
-  "cards.grammarCounts": "语法已确认 · {withGrammar}。仅确认身份 · {identityOnly}。"
+  "cards.grammarCounts": "语法已确认 · {withGrammar}。仅确认身份 · {identityOnly}。",
+  "cards.extractModel": "准备",
+  "cards.reviewModel": "核验",
+  "cards.externalCheck": "核验会将片段发送至外部模型，可能产生费用。",
+  "cards.lookupHints": "搜索候选项",
+  "cards.inWorkspace": "在主页人物区域核验并批准草稿。"
 }

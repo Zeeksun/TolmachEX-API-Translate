@@ -1325,8 +1325,8 @@
   "characters.shutdown": "La aplicación se detuvo y guardó el progreso.",
   "characters.format_unsupported": "El proveedor rechazó el formato estructurado. Consulte el registro antes de reintentar.",
   "characters.json_syntax": "El modelo devolvió JSON no válido para los personajes.",
-  "cards.verify": "Verificar automáticamente (₽)",
-  "cards.verifyOne": "Verificar este caso (₽)",
+  "cards.verify": "Verificar automáticamente",
+  "cards.verifyOne": "Verificar este caso",
   "cards.reports": "Informes de verificación",
   "cards.undo": "Deshacer esta verificación",
   "cards.undone": "Verificación deshecha",
@@ -1335,7 +1335,7 @@
   "cards.checked": "Proyectos revisados · {count}",
   "cards.verifyPlan": "Proyectos · {count}. En disputa · {disputes}. Solicitudes · {requests}. Los cambios verificados se aplicarán a este libro.",
   "cards.verifyCounts": "Proyectos · {projects}. Creados · {created}. Fusionados · {merged}. Corregidos · {corrected}. Rechazados · {rejected}. Aprobados · {approved}. Pendientes · {unresolved}.",
-  "cards.verifySettings": "La verificación de personajes usa este modelo y la clave de verificación del glosario. Las fuentes son el original y el glosario seleccionado.",
+  "cards.verifySettings": "Este modelo y esta clave se usan para la verificación por API. Para la revisión local selecciona Ollama en personajes.",
   "characters.legacy_snapshot": "Esta instantánea contiene campos retirados. Conserve la traducción e inicie otra tarea desde el original, o use la copia de seguridad con la beta anterior.",
   "cards.decision_approve": "Aprobado",
   "cards.decision_create": "Creado",
@@ -1366,5 +1366,10 @@
   "cards.noGrammar": "Nombre identificado. Los datos gramaticales siguen sin confirmar.",
   "cards.pendingAdditions": "Adiciones pendientes",
   "cards.appliedFacts": "Datos aprobados",
-  "cards.grammarCounts": "Con gramática confirmada · {withGrammar}. Solo identidad · {identityOnly}."
+  "cards.grammarCounts": "Con gramática confirmada · {withGrammar}. Solo identidad · {identityOnly}.",
+  "cards.extractModel": "Preparación",
+  "cards.reviewModel": "Verificación",
+  "cards.externalCheck": "La verificación enviará fragmentos al modelo externo y puede generar gastos.",
+  "cards.lookupHints": "Variantes de búsqueda",
+  "cards.inWorkspace": "Revisa y aprueba los proyectos en la sección de personajes de la página principal."
 }

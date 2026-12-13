@@ -1325,8 +1325,8 @@
   "characters.shutdown": "L’application s’est arrêtée et la progression a été enregistrée.",
   "characters.format_unsupported": "Le fournisseur a refusé le format structuré. Consultez le journal avant de réessayer.",
   "characters.json_syntax": "Le modèle a renvoyé un JSON invalide pour les personnages.",
-  "cards.verify": "Vérifier automatiquement (₽)",
-  "cards.verifyOne": "Vérifier ce cas (₽)",
+  "cards.verify": "Vérifier automatiquement",
+  "cards.verifyOne": "Vérifier ce cas",
   "cards.reports": "Rapports de vérification",
   "cards.undo": "Annuler cette vérification",
   "cards.undone": "Vérification annulée",
@@ -1335,7 +1335,7 @@
   "cards.checked": "Projets vérifiés · {count}",
   "cards.verifyPlan": "Projets · {count}. Litigieux · {disputes}. Requêtes · {requests}. Les corrections validées seront appliquées à ce livre.",
   "cards.verifyCounts": "Projets · {projects}. Créés · {created}. Fusionnés · {merged}. Corrigés · {corrected}. Rejetés · {rejected}. Approuvés · {approved}. Non résolus · {unresolved}.",
-  "cards.verifySettings": "La vérification des personnages utilise ce modèle et la clé de vérification du glossaire. Les sources sont le livre et le glossaire sélectionné.",
+  "cards.verifySettings": "Ce modèle et cette clé sont utilisés pour la vérification par API. Pour la vérification locale, sélectionnez Ollama dans la section des personnages.",
   "characters.legacy_snapshot": "Cet instantané contient des champs supprimés. Conservez la traduction et relancez depuis l’original, ou utilisez la sauvegarde avec la version bêta précédente.",
   "cards.decision_approve": "Approuvé",
   "cards.decision_create": "Créé",
@@ -1366,5 +1366,10 @@
   "cards.noGrammar": "Nom établi. Les données grammaticales restent à confirmer.",
   "cards.pendingAdditions": "Compléments à vérifier",
   "cards.appliedFacts": "Informations approuvées",
-  "cards.grammarCounts": "Grammaire confirmée · {withGrammar}. Identité seule · {identityOnly}."
+  "cards.grammarCounts": "Grammaire confirmée · {withGrammar}. Identité seule · {identityOnly}.",
+  "cards.extractModel": "Préparation",
+  "cards.reviewModel": "Vérification",
+  "cards.externalCheck": "La vérification enverra des extraits au modèle externe et peut entraîner des frais.",
+  "cards.lookupHints": "Variantes de recherche",
+  "cards.inWorkspace": "Vérifiez et validez les projets dans la section des personnages de la page principale."
 }

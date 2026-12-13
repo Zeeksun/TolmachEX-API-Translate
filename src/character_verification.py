@@ -7,6 +7,8 @@ import time
 import uuid
 
 import character_review_packet as protocol
+import character_card_review as review
+import character_catalog as cast
 import character_semantics as semantics
 import character_drafts as drafts
 import character_prepare as prep
@@ -103,6 +105,8 @@ def index_people(detail,groups):
 
 def plan(conn,book,shared,only=None):
     row,cid,job,detail,groups=source_data(conn,book,shared)
+    if json.loads(job['profile']).get('protocol')==cast.PROTOCOL:
+        return review.plan(conn,row,cid,job,detail,groups,only)
     chapters=json.loads(row['chapters'])
     raw=entries(conn,job['id'])
     workspace=conn.execute('SELECT glossary FROM workspace_glossaries WHERE document_fingerprint=? AND source_lang=? AND target_lang=?',
@@ -235,14 +239,17 @@ def state_stamp(conn,book,job):
 
 def apply_answers(conn,book,shared,run,packets,original):
     row,cid,job,detail,groups=source_data(conn,book,shared)
-    people,_=index_people(detail,groups)
     chapters=json.loads(row['chapters'])
-    existing={c['id']:c for c in detail['cards'] if not c.get('parent') and not c.get('bindingConflict')}
-    groupmap={g['id']:g for g in groups}
-    incoming=entries(conn,job['id'])
     report=dict(projects=len({p['project'] for p,_ in packets}),created=0,merged=0,corrected=0,rejected=0,
                 approved=0,unresolved=0,decisions=[])
     journal=dict(cards={},rows={},marks={},seen={},overlays=[])
+    if packets and packets[0][0].get('cast'):
+        confirmed,held=review.apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
+        return finalize(conn,book,shared,run,job,report,journal,confirmed,held,original)
+    people,_=index_people(detail,groups)
+    existing={c['id']:c for c in detail['cards'] if not c.get('parent') and not c.get('bindingConflict')}
+    groupmap={g['id']:g for g in groups}
+    incoming=entries(conn,job['id'])
     def remember(table, sql, ident, args):
         if ident not in journal[table]:
             old=conn.execute(sql,args).fetchone()
@@ -512,6 +519,10 @@ def apply_answers(conn,book,shared,run,packets,original):
                                         reason=reason,grammar=additions if card_id else [],chapter=r['chapter'],offset=r['offset'],evidence=d.get('evidence_id') or protocol.eid(r),technical=d.get('issue'),proof=proof if anchored else '',before=old_value,after=value if op!='defer' else old_value))
     report.update(created=sum(value is None for value in journal['cards'].values()),merged=len(merged),corrected=len(corrected),
                   rejected=len(rejected),approved=len(confirmed),unresolved=len(held))
+    return finalize(conn,book,shared,run,job,report,journal,confirmed,held,original)
+
+
+def finalize(conn,book,shared,run,job,report,journal,confirmed,held,original):
     report['withGrammar']=sum(bool(set(json.loads(conn.execute('SELECT body FROM character_cards WHERE book_id=? AND id=?',
                         (book,ident)).fetchone()[0])['facts']) & {'agreement','pronouns','number'}) for ident in confirmed)
     report['identityOnly']=len(confirmed)-report['withGrammar']
@@ -602,7 +613,7 @@ def raw_answers(conn,run,seq,packet,batch):
         cached=json.loads(packet['answer'])
         # Beta.5 retained the model's normalized decisions but no longer had their wire envelope.
         # Apply today's evidence/identity checks before reusing them. New partials retain their specific errors.
-        if all('evidence_id' not in d and 'issue' not in d for d in cached.values()):
+        if not batch[0].get('cast') and all('evidence_id' not in d and 'issue' not in d for d in cached.values()):
             return protocol.decode(store.dump({'decisions':list(cached.values())}),batch)
         return cached,{}
     return {},{}
@@ -762,7 +773,8 @@ def work(path,book,shared,run,planned,only,generate,guard,shutdown):
             try:
                 transport_issue=None
                 try:
-                    raw,usage=generate(protocol.INSTRUCTIONS+'\n'+store.dump(protocol.message(batch)))
+                    message = review.prompt(batch) if batch[0].get('cast') else protocol.INSTRUCTIONS+'\n'+store.dump(protocol.message(batch))
+                    raw,usage=generate(message)
                 except Exception as exc:
                     transport_issue=prep.failure_reason(exc)
                     if transport_issue not in ('truncated','incomplete','empty','http_json','refusal','filtered'):

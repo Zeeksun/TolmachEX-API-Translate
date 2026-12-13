@@ -126,7 +126,8 @@
         by('prep-coverage').textContent=packets.map(p=>'§ '+p.chapter+' ['+p.start+', '+p.stop+') · '+tr('prep_'+p.state)+(p.rejected?' · '+tr('prep_excluded')+' '+p.rejected:'')).join('\n');
         const list=by('prep-results');list.replaceChildren();
         const local=book.cards.filter(c=>!c.parent && !c.inherited && !c.bindingConflict);
-        for(const row of running ? [] : data.proposals || []) {
+        if(data.cast && data.counts?.pending)list.append(prepText('p',i18n.t('cards.inWorkspace')));
+        for(const row of running || data.cast ? [] : data.proposals || []) {
             const box=document.createElement('fieldset');
             box.append(prepText('legend',row.name+' · '+fieldLabel(row.field)+' · '+tr('prep_'+row.basis)));
             box.append(prepText('p',row.mention+(row.value?' → '+valueLabel(row.field,row.value):'')),prepText('blockquote','§ '+row.chapter+' · '+row.quote));
@@ -151,7 +152,7 @@
             if(!enabled || book.locks?.some(lock=>lock.local)) box.disabled=true;
             list.append(box);
         }
-        const total=data.counts?.pending || 0;
+        const total=data.cast?0:data.counts?.pending || 0;
         by('prep-back').hidden=prepPage===0;
         by('prep-next').hidden=(prepPage+1)*20>=total;
         if(running)prepTimer=setTimeout(()=>run(refreshPreparation)(),1800);

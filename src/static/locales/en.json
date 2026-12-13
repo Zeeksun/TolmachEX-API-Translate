@@ -1325,8 +1325,8 @@
   "characters.shutdown": "The application stopped and saved progress.",
   "characters.format_unsupported": "The provider rejected the structured response format. Review the log before another attempt.",
   "characters.json_syntax": "The model returned invalid JSON for character preparation.",
-  "cards.verify": "Verify automatically (₽)",
-  "cards.verifyOne": "Verify this case (₽)",
+  "cards.verify": "Verify automatically",
+  "cards.verifyOne": "Verify this case",
   "cards.reports": "Verification reports",
   "cards.undo": "Undo this verification",
   "cards.undone": "Verification undone",
@@ -1335,7 +1335,7 @@
   "cards.checked": "Projects reviewed · {count}",
   "cards.verifyPlan": "Projects · {count}. Disputed projects · {disputes}. Requests · {requests}. Verified changes will be applied to this book.",
   "cards.verifyCounts": "Projects · {projects}. Created · {created}. Merged · {merged}. Corrected · {corrected}. Rejected · {rejected}. Approved · {approved}. Unresolved · {unresolved}.",
-  "cards.verifySettings": "Character verification and disputed links use this model and the glossary verification key, with the original book and selected glossary as sources.",
+  "cards.verifySettings": "This model and key are used for API verification. Choose Ollama in the character section for local review.",
   "characters.legacy_snapshot": "This older snapshot contains retired fields. Keep the existing translation and start a new job from its source, or continue in the previous beta with its backup.",
   "cards.decision_approve": "Approved",
   "cards.decision_create": "Created",
@@ -1366,5 +1366,10 @@
   "cards.noGrammar": "Name established. Grammar has yet to be confirmed.",
   "cards.pendingAdditions": "Pending additions",
   "cards.appliedFacts": "Approved facts",
-  "cards.grammarCounts": "With confirmed grammar · {withGrammar}. Identity only · {identityOnly}."
+  "cards.grammarCounts": "With confirmed grammar · {withGrammar}. Identity only · {identityOnly}.",
+  "cards.extractModel": "Preparation",
+  "cards.reviewModel": "Verification",
+  "cards.externalCheck": "Verification sends excerpts to the external model and may incur charges.",
+  "cards.lookupHints": "Lookup candidates",
+  "cards.inWorkspace": "Review and approve projects in the character section on the home page."
 }

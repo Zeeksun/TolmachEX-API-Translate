@@ -12,7 +12,7 @@ import shared_glossary
 from terminology import TerminologyManager
 
 
-VERSION = 8
+VERSION = 9
 GRAMMAR = ('identity', 'pronouns', 'agreement', 'number')
 FIELDS = (*GRAMMAR, 'address')
 RETIRED = {'character', 'voice'}
@@ -96,7 +96,7 @@ def migrate(conn, path):
     conn.execute('BEGIN IMMEDIATE')
     try:
         previous = current()
-        if previous not in (0,1,2,3,4,5,6,7,VERSION):
+        if previous not in (0,1,2,3,4,5,6,7,8,VERSION):
             raise CharacterError('schema',503)
         if previous < VERSION:
             # The write reservation serializes migrations. A separate reader backs
@@ -128,6 +128,24 @@ def migrate(conn, path):
             add_preparation_schema(conn)
             from character_verification import add_schema as add_verification_schema
             add_verification_schema(conn)
+            conn.execute('CREATE TABLE IF NOT EXISTS character_archived_cards(id TEXT PRIMARY KEY)')
+            if 0 < previous <= 8:
+                # Keep the original data. Exclude only unchanged, automatically created cards
+                # with no publication, manual links, or active translation depending on them.
+                for ident,body,expected in conn.execute('''
+                        SELECT c.id,c.body,m.body_hash FROM character_cards c
+                        JOIN character_verify_marks m ON m.card=c.id AND m.book=c.book_id
+                        JOIN character_verifications v ON v.id=m.run
+                        WHERE c.parent IS NULL AND v.state IN ('completed','completed_with_issues')
+                        AND NOT EXISTS(SELECT 1 FROM character_shared_cards WHERE origin_card=c.id)
+                        AND NOT EXISTS(SELECT 1 FROM character_cards WHERE parent=c.id)
+                        AND NOT EXISTS(SELECT 1 FROM character_overlays WHERE local=c.id)
+                        AND NOT EXISTS(SELECT 1 FROM character_runs WHERE book_id=c.book_id AND locked=1)'''):
+                    if digest(json.loads(body))==expected:
+                        conn.execute('INSERT OR IGNORE INTO character_archived_cards VALUES(?)',(ident,))
+                # Quarantine experimental jobs without deleting evidence or touching published/manual cards.
+                for table in ('character_preparations','character_verifications'):
+                    conn.execute(f"UPDATE {table} SET collection='archived:' || id WHERE collection NOT LIKE 'archived:%'")
             if 0 < previous < 7:
                 retire_descriptions(conn)
             conn.execute('UPDATE character_schema SET version=?',(VERSION,))
@@ -242,8 +260,11 @@ def validate(body, chapters):
 
 
 def load_cards(conn, book_id):
+    sql='SELECT id,parent,body FROM character_cards WHERE book_id=?'
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='character_archived_cards'").fetchone():
+        sql+=' AND id NOT IN (SELECT id FROM character_archived_cards)'
     return [dict(id=row['id'], parent=row['parent'], **json.loads(row['body']))
-            for row in conn.execute('SELECT id,parent,body FROM character_cards WHERE book_id=? ORDER BY rowid', (book_id,))]
+            for row in conn.execute(sql+' ORDER BY rowid', (book_id,))]
 
 
 def attach_overlays(conn, book, collection_id, local, inherited):

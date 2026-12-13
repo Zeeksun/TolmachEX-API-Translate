@@ -1,5 +1,7 @@
 """Explicit background character preparation in the character editor."""
 import json
+import re
+import character_catalog as cast
 import time
 import requests
 import character_drafts as drafts
@@ -36,6 +38,10 @@ ADVICE_FORMAT=object_schema({'target':{'type':'string'},'reason':{'type':'string
 
 
 def response_format(prompt):
+    if prompt.startswith('Build the cast'):
+        return 'character_cast',cast.EXTRACTION
+    if prompt.startswith('Review these proposed'):
+        return 'character_review',cast.REVIEW
     if prompt.startswith('Review disputed identity'):
         return 'character_advice', ADVICE_FORMAT
     if prompt.startswith('Extract character designations'):
@@ -82,9 +88,10 @@ def provider(body,key_lookup):
                                      event,name,(time.monotonic()-started)*1000,json.dumps(safe))
             text,usage=call_model_api(config,prompt,schema=schema,schema_name=name,diagnostic=diagnostic,
                                       single_attempt=True,reported_usage_only=True)
+            text=re.sub(r'(?i)bearer\s+[A-Za-z0-9._~+/=-]+','[redacted]',text.replace(key,'[redacted]'))
             return Reply(text,usage or {},schema)
-        return profile,generate
-    if backend!='ollama' or model.endswith(':cloud') or 'translategemma' in model.lower():
+        return dict(profile,protocol=cast.PROTOCOL),generate
+    if backend!='ollama' or model.lower().endswith(':cloud') or 'translategemma' in model.lower():
         raise store.CharacterError('provider')
     def local(prompt):
         # Ollama may proxy cloud-backed tags. Check its installed definition before generation.
@@ -99,7 +106,7 @@ def provider(body,key_lookup):
             started=time.monotonic()
             preparation.LOG.info("Characters Ollama %s dispatch schema=%s", preparation.PACKET.get(),name)
             reply=session.post('http://localhost:11434/api/generate',json={'model':model,'prompt':prompt,
-                       'format':schema,'stream':False,'think':False,'options':{'temperature':0,'num_ctx':8192}},
+                       'format':schema,'stream':False,'think':False,'options':{'temperature':0,'num_ctx':12288 if schema in (cast.EXTRACTION,cast.REVIEW) else 8192}},
                        timeout=(5,300),allow_redirects=False)
             preparation.LOG.info("Characters Ollama %s http=%d elapsed_ms=%d",preparation.PACKET.get(),
                                  reply.status_code,(time.monotonic()-started)*1000)
@@ -116,7 +123,7 @@ def provider(body,key_lookup):
                 data.get('prompt_eval_count') if type(data.get('prompt_eval_count')) is int else None,
                 data.get('eval_count') if type(data.get('eval_count')) is int else None)
             return Reply(data['response'],usage,schema)
-    return {'provider':backend,'model':model},local
+    return {'provider':backend,'model':model,'protocol':cast.PROTOCOL},local
 
 
 def routes(api,db_path,key_lookup,shutdown):
@@ -148,8 +155,8 @@ def routes(api,db_path,key_lookup,shutdown):
             row = conn.execute('SELECT id FROM character_books WHERE fingerprint=? AND source_lang=? AND target_lang=?',
                                (request.args.get('fingerprint'), source, target)).fetchone()
             book = row['id'] if row else None
-            local = conn.execute('SELECT count(*) FROM character_cards WHERE book_id=? AND parent IS NULL',
-                                 (book,)).fetchone()[0]
+            local = conn.execute('''SELECT count(*) FROM character_cards WHERE book_id=? AND parent IS NULL
+                                    AND id NOT IN (SELECT id FROM character_archived_cards)''', (book,)).fetchone()[0]
             inherited = conn.execute(
                 '''SELECT count(*) FROM character_shared_cards
                    WHERE collection_id=? AND (? IS NULL OR origin_book IS NOT ?)''', (cid, book, book),
@@ -202,6 +209,20 @@ def routes(api,db_path,key_lookup,shutdown):
             _,cid,job=preparation.find(conn,book_id,shared)
             if job and job['state']=='completed':
                 detail,groups=drafts.review(conn,book_id,shared,job['id'])
+                if groups and json.loads(job['profile']).get('protocol')==cast.PROTOCOL:
+                    # Only the last answer about this project can explain a pending addition.
+                    pending={g['id']:g for g in groups if 'unresolved' in g['issues']}
+                    if pending:
+                        for body,ids in conn.execute('''SELECT v.report,json_group_array(s.proposal)
+                                FROM character_verify_seen s JOIN character_verifications v ON v.id=s.run
+                                WHERE s.job=? AND v.report IS NOT NULL AND v.state!='undone' GROUP BY s.run''',(job['id'],)):
+                            reviewed=pending.keys() & set(json.loads(ids))
+                            if reviewed:
+                                for decision in json.loads(body)['decisions']:
+                                    i=decision['project']
+                                    if i in reviewed:
+                                        pending[i]['questions']=[f for f in decision['grammar']
+                                                                 if not f['applied'] and f.get('quote')]
                 for group in groups:
                     group.pop('rows',None)
                     advice=conn.execute('SELECT body FROM character_advice WHERE job=? AND signature=?',(job['id'],group['adviceKey'])).fetchone()
