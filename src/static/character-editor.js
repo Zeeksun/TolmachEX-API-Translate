@@ -40,13 +40,10 @@
             const parent = cards.find(c => c.id === card.parent);
             button.textContent = [card.name, card.translations?.[card.name], ...card.aliases.map(form =>
                 card.translations?.[form] ? form + ' → ' + card.translations[form] : form),
-                parent && '↳ ' + parent.name, card.inherited && current?.name, card.bindingConflict && tr('binding_conflict')].filter(Boolean).join(' · ');
+                parent && '↳ ' + parent.name, kind(card), card.additions && label('additions'), card.conflicts && conflictText(card.conflicts)].filter(Boolean).join(' · ');
             button.type = 'button';
             button.onclick = run(async () => { if (!mayLeave()) return;
-                if (card.inherited) {
-                    by('form').hidden = true; active = null; edited = false;
-                    status([card.name,...Object.entries(card.facts).map(([k,f]) => tr(k) + ' — ' + f.value)].join(' · '));
-                } else openCard(card);
+                openCard(card);
             });
             item.append(button);
             if (card.missingShortForms?.length) {
@@ -57,7 +54,11 @@
             return item;
         }));
     }
-    let displayed = [];
+    let displayed = [], sharedMode=false, collection=null, sharedRevision=null;
+    const label = k=>i18n.t('cards.'+k);
+    const kind = c=>label(c?.inherited?'sharedCard':c?.linked?'linked':'localCard');
+    const conflictText = fields=>label('conflict')+' · '+fields.map(tr).join(', ');
+
     let prepPage=0, prepTimer, prepState=null;
     const prepBox=by('preparation');
     const prepUrl=action=>bookUrl()+'/preparation'+action+'?'+new URLSearchParams({...Object.fromEntries(params()),page:prepPage});
@@ -175,6 +176,7 @@
     async function reload(preferred = by('book').value) {
         const attempt = ++serial;
         clearExchange();
+        by('new-shared').hidden=true;
         clearPreparation();
         ++chapterRequest;
         book = active = null; edited = false; displayed = [];
@@ -185,8 +187,8 @@
         if (attempt !== serial) return;
         const available = options.books.filter(b => !chosen || (b.source_lang === chosen.sourceLanguage && b.target_lang === chosen.targetLanguage));
         const query = new URLSearchParams(location.search);
-        if (!preferred && query.has('book')) preferred = query.get('book');
-        if (!preferred && query.get('fingerprint')) preferred = available.find(b=>
+        if (attempt===1 && !preferred && query.has('book')) preferred = query.get('book');
+        if (attempt===1 && !preferred && query.get('fingerprint')) preferred = available.find(b=>
             b.fingerprint===query.get('fingerprint') && b.source_lang===query.get('sourceLanguage')
             && b.target_lang===query.get('targetLanguage'))?.id;
         selectOptions(by('book'), [['','—'], ...available.map(b=>[b.id,b.title + ' · ' + b.source_lang + ' → ' + b.target_lang])]);
@@ -199,7 +201,18 @@
         const selection = id ? await fetchData(root + '/books/' + id + '?' + params()) :
             chosen ? await fetchData(root + '/shared?' + new URLSearchParams(chosen)) : {cards:[]};
         if (attempt !== serial) return;
-        book = id ? selection : null; displayed = selection.cards; cardsList(displayed);
+        book = id ? selection : null;
+        collection=selection.collection;sharedRevision=selection.sharedRevision;
+        displayed=selection.cards;
+        if(book && chosen){
+            const series=await fetchData(root+'/shared?'+new URLSearchParams(chosen));
+            if(attempt!==serial)return;
+            if(series.collection.id!==collection.id || series.collection.revision!==collection.revision)throw Error(tr('stale'));
+            displayed=[...book.cards.filter(c=>!c.inherited),...series.cards];
+        }
+        cardsList(displayed);
+        by('new-shared').hidden=!chosen;
+        by('new').hidden=!book && !!chosen;
         let localLocked=false;
         for (const lock of selection.locks || []) {
             const row=document.createElement('p');
@@ -217,16 +230,23 @@
         if(book && prepBox.open)await refreshPreparation();
         const q=new URLSearchParams(location.search);
         if(book && homeActionPending && q.get('book')===book.id) {
-            const selected=book.cards.find(c=>c.id===q.get('card') && !c.inherited);
+            const selected=displayed.find(c=>c.id===q.get('card'));
             homeActionPending=false;
             if(q.get('add')==='1' && !localLocked)openCard(null);
-            if(selected) {
-                openCard(selected);
-                if(q.get('sync')==='1')by('sync').click();
-            }
+            if(selected)openCard(selected);
         }
     }
-    function openCard(card) {
+    function openCard(card, shared=!!card?.inherited) {
+        sharedMode=shared;
+        by('kind').textContent=[shared?label('sharedCard')+' · '+current.name:kind(card)+' · '+book.title,
+            card?.conflicts && conflictText(card.conflicts),card?.additions && label('additions')].filter(Boolean).join(' · ');
+        by('translation').value=(shared?card?.translations?.[card.name]:card?.localTranslation) || '';
+        by('translation').defaultValue=by('translation').value;
+        by('delete').hidden=!card;
+        for(const id of ['sources','parent','merge','split'])by(id).hidden=shared;
+        by('sync').hidden=by('sync-notes').parentElement.hidden=shared || !card || !current || !!card.excluded;
+        i18n.bind(by('sync'),card?.sharedId?'cards.updateOne':'cards.addOne');
+
         active = card; edited = false; status(''); by('sync-notes').checked=false;
         by('form').hidden = false; by('name').value = card?.name || ''; by('aliases').value = (card?.aliases || []).join('\n');
         by('facts').replaceChildren(...fields.map(key => {
@@ -235,6 +255,7 @@
             const legend = document.createElement('legend'); i18n.bind(legend,'characters.'+key); box.append(legend);
             const value = document.createElement('input'); value.id='cf-'+key; value.maxLength=300;
             value.value=fact?.value || ''; value.setAttribute('aria-label',tr(key)); box.append(value);
+            if(shared)return box;
             for (const [kind,label,n] of [['from','from',fact?.from || 1],['to','to',fact?.to || book.chapterCount]]) {
                 const el = document.createElement('label'); el.append(tr(label)+' ');
                 const input=document.createElement('input'); input.type='number'; input.id='cf-'+key+'-'+kind;
@@ -243,6 +264,8 @@
             return box;
         }));
         quotes = (card?.evidence || []).map(q=>({...q}));
+        by('form').scrollIntoView({block:'nearest'});
+        if(shared)return;
         selectOptions(by('field'), ['mention',...fields].map(k=>[k,tr(k)]));
         by('chapter').max = book.chapterCount; by('chapter').value=1; loadedChapter=0;
         by('source-text').value=''; by('sources').open=false;
@@ -273,14 +296,19 @@
         }));
     }
     async function mutate(action,extra) {
-        if(writing || !book) return;
-        const targetBook=book.id, version=serial;
+        if(writing || !book && !sharedMode) return;
+        const targetBook=book?.id || '', version=serial;
         writing=true;
         try {
-            const data=await fetchData(bookUrl()+'/'+action,post({revision:book.revision,id:active?.id,...extra}));
+            const shared=sharedMode;
+            if(shared && dirty && extra.translation)throw Error(i18n.t('home.unsaved_changes'));
+            const url=shared?root+'/shared/'+action+'?'+new URLSearchParams(selected()):bookUrl()+'/'+action;
+            const data=await fetchData(url,post({revision:book?.revision,collection,id:active?.id,
+                termRevision:shared?sharedRevision:book?.termRevision,previousName:active?.name,...extra}));
             if(version !== serial) return;
             edited=false; await reload(targetBook);
-            const saved=book?.cards.find(c=>c.id===data.id); if(saved) openCard(saved);
+            const saved=displayed.find(c=>c.id===data.id); if(saved) openCard(saved);
+            if(shared && extra.translation)await refreshTerms();
         } finally {writing=false;}
     }
     by('form').addEventListener('input',event=>{if(event.target!==by('sync-notes'))edited=true;});
@@ -288,9 +316,12 @@
         const facts={};
         for(const k of fields) {
             const val=document.getElementById('cf-'+k).value.trim();
-            if(val) facts[k]={...active?.facts[k],value:val,from:Number(document.getElementById('cf-'+k+'-from').value),to:Number(document.getElementById('cf-'+k+'-to').value)};
+            if(val) facts[k]=sharedMode?{value:val}:{...active?.facts[k],value:val,from:Number(document.getElementById('cf-'+k+'-from').value),to:Number(document.getElementById('cf-'+k+'-to').value)};
         }
-        await mutate(active?'save':'create',{card:{name:by('name').value, aliases:by('aliases').value.split('\n').map(s=>s.trim()).filter(Boolean), facts,scopedForms:active?.scopedForms || [],nameScoped:active?.nameScoped && by('name').value===active.name,evidence:quotes}});
+        const t=by('translation'), translation=t.value.trim();
+        const changed=translation!==t.defaultValue || translation && by('name').value.trim()!==active?.name;
+        if(changed && !translation)throw Error(label('keepTerm'));
+        await mutate(active?'save':'create',{...(changed?{translation}:{}),card:{name:by('name').value, aliases:by('aliases').value.split('\n').map(s=>s.trim()).filter(Boolean), facts,scopedForms:active?.scopedForms || [],nameScoped:active?.nameScoped && by('name').value===active.name,evidence:quotes}});
     });
     by('upload').onsubmit=run(async()=>{
         if(!mayLeave()) return;
@@ -301,6 +332,10 @@
     by('local').onclick=run(async()=>{if(canLeave()) {loadDraft(null);}});
     by('refresh').onclick=run(async()=>{if(mayLeave()) await reload();});
     by('find').oninput=()=>cardsList(displayed);
+    by('new-shared').onclick=()=>{if(mayLeave())openCard(null,true);};
+    by('delete').onclick=run(async()=>{
+        if(confirm(active.name+' · '+label(sharedMode?'deleteShared':'deleteLocal')))await mutate('delete',{});
+    });
     by('new').onclick=()=>{if(mayLeave())openCard(null);};
     by('chapter').onchange=run(loadChapter);
     by('sources').ontoggle=run(async()=>{if(by('sources').open && !loadedChapter)await loadChapter();});
@@ -312,20 +347,23 @@
     by('merge').onclick=run(async()=>{if(mayLeave() && confirm(tr('apply')))await mutate('merge',{parent:by('parent').value});});
     by('split').onclick=run(async()=>{if(mayLeave() && confirm(tr('apply')))await mutate('split',{});});
     by('sync').onclick=run(async()=>{
-        if(edited)throw new Error(tr('stale'));
-        const url=bookUrl()+'/sync/', suffix='?'+params(), data={id:active.id,publishNotes:by('sync-notes').checked}, seq=serial;
-        const preview=await fetchData(url+'preview'+suffix,post(data));
+        if(edited || dirty)throw Error(i18n.t('home.unsaved_changes'));
+        const id=active.id, seq=serial;
+        const result=await fetchData(bookUrl()+'/preparation/publish?'+params(),post({
+            id,revision:book.revision,collection:book.collection,publishNotes:by('sync-notes').checked}));
         if(seq!==serial)return;
-        const values=card=>({name:card?.name||'',aliases:(card?.aliases||[]).join(', '),
-            ...Object.fromEntries(fields.map(key=>[key,card?.facts?.[key]?.value||'']))});
-        const before=values(preview.previous), after=values(preview.proposed);
-        const changes=Object.keys(after).filter(key=>before[key]!==after[key])
-            .map(key=>tr(key)+'\n'+(before[key]||'—')+' → '+(after[key]||'—'));
-        if(!changes.length) {status(tr('up_to_date'));return;}
-        if(preview.homonyms.length)changes.unshift(tr('homonyms'));
-        if(!confirm([preview.name,...changes,tr('apply')].join('\n\n')))return;
-        await fetchData(url+'apply'+suffix,post({...data,confirmation:preview.confirmation}));await reload();
+        await reload();
+        openCard(displayed.find(c=>c.id===id));
+        status(result.conflicts.length ? conflictText(result.conflicts[0].fields) :
+            result.added || result.updated ? i18n.t('cards.report', {...result,conflicts:0}) : tr('up_to_date'));
+        await refreshTerms();
     });
+    async function refreshTerms(){
+        if(!current || dirty)return;
+        const before=current, fresh=await api('open',selected());
+        if(current!==before || dirty)return;
+        current=fresh;draft=fresh.entries.map(row=>({...row}));renderTerms();await refreshLibrary();
+    }
     let exchange = null;
     function clearExchange() {
         exchange=null; by('exchange-view').replaceChildren(); by('exchange-file').value='';

@@ -126,7 +126,7 @@
                     <form id="char-upload" class="toolbar section"><input id="char-file" aria-label="Book" data-i18n-aria-label="characters.book" type="file" accept=".txt,.epub,.pdf,.docx" required>
                         <label><span data-i18n="characters.source">Source language</span> <select id="char-source"></select></label> <label><span data-i18n="characters.target">Target language</span> <select id="char-target"></select></label>
                         <button data-i18n="characters.open">Open book</button></form></details>
-                <div class="toolbar section"><label><span data-i18n="characters.find">Find a character or alias</span> <input id="char-find" type="search"></label><button type="button" id="char-new" data-i18n="characters.add">Add character</button></div>
+                <div class="toolbar section"><label><span data-i18n="characters.find">Find a character or alias</span> <input id="char-find" type="search"></label><button type="button" id="char-new" data-i18n="cards.newLocal">Add local character</button><button type="button" id="char-new-shared" hidden data-i18n="cards.newShared">Add shared character</button></div>
                 <details id="char-exchange"><summary data-i18n="characters.exchange">Import and export</summary>
                     <button id="char-exchange-export" type="button" data-i18n="characters.preview_export">Preview export</button>
                     <label><span data-i18n="characters.preview_import">Preview import</span> <input type="file" id="char-exchange-file" accept=".json,application/json"></label>
@@ -136,7 +136,9 @@
                 </details>
                 <ul id="char-list" class="library-list"></ul>
                 <form id="char-form" hidden>
+                    <h3 id="char-kind"></h3>
                     <label><span data-i18n="characters.name">Original name</span> <input id="char-name" required maxlength="180" dir="auto"></label>
+                    <label><span data-i18n="characters.translation">Name translation</span> <input id="char-translation" maxlength="200" dir="auto"></label>
                     <label><span data-i18n="characters.aliases">Aliases, one per line</span> <textarea id="char-aliases" dir="auto"></textarea></label>
                     <div id="char-facts"></div>
                     <details id="char-sources"><summary><span data-i18n="characters.quote">Evidence in the source</span></summary>
@@ -145,6 +147,7 @@
                         <select id="char-field" aria-label="Field" data-i18n-aria-label="characters.field_label"></select><button type="button" id="char-anchor" data-i18n="characters.anchor">Attach selected passage</button>
                         <ul id="char-evidence"></ul></details>
                     <div class="toolbar section"><button class="primary" data-i18n="glossary.save">Save</button>
+                        <button type="button" id="char-delete" data-i18n="portable.remove_2">Delete</button>
                         <select id="char-parent" aria-label="Merge with selected character" data-i18n-aria-label="characters.merge"></select><button type="button" id="char-merge" data-i18n="characters.merge">Merge with selected character</button><button type="button" id="char-split" data-i18n="characters.split">Separate this record</button><label><input type="checkbox" id="char-sync-notes"> <span data-i18n="characters.share_notes">Include book-wide user notes</span></label><button type="button" id="char-sync" data-i18n="characters.sync">Review transfer to glossary</button></div>
                 </form>
             </section>

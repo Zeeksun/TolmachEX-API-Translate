@@ -311,7 +311,8 @@ def details(conn, book_id, shared_name=None):
         for card in cards:
             if card['id'] in bindings and card['id'] not in linked:
                 card['bindingConflict'] = True
-        cards.extend(c for c in inherited if c['originBook'] != book_id)
+        local_ids = {c['id'] for c in cards}
+        cards.extend(c for c in inherited if c['originBook'] != book_id or c['originCard'] not in local_ids)
         choices.update((t.source.casefold(), t.target) for t in shared_glossary.load(conn, scope))
     annotate_glossary_forms(cards, choices)
     locks = [dict(r) for r in conn.execute(
@@ -336,8 +337,16 @@ def change(conn, book_id, action, payload, *, new_id=None):
     item = payload.get('id')
     if action != 'create' and (not isinstance(item, str) or item not in cards):
         raise CharacterError('missing', 404)
+    if action in ('save','delete'):
+        conn.execute('DELETE FROM character_verify_marks WHERE book=? AND card=?',(book_id,item))
     if action in ('create', 'save'):
-        record = dump(validate(payload.get('card'), json.loads(book['chapters'])))
+        validated = validate(payload.get('card'), json.loads(book['chapters']))
+        if action == 'save':
+            for key, fact in validated['facts'].items():
+                prior = cards[item]['facts'].get(key)
+                if prior and dict(prior, author='user') == fact:
+                    fact['author'] = prior['author']
+        record = dump(validated)
         if action == 'create':
             item = new_id or uuid.uuid4().hex
             conn.execute('INSERT INTO character_cards VALUES (?,?,NULL,?)', (item, book_id, record))
@@ -425,7 +434,11 @@ def sync(conn, book_id, target, payload, apply):
         chapters = len(json.loads(book['chapters']))
         facts.update((k,{'value':f['value'],'author':'user','protected':True})
                      for k,f in card['facts'].items() if k == 'address' and not f.get('spans') and f['from']==1 and f['to']==chapters)
-    body = {'name': card['name'], 'aliases': card['aliases'], 'facts': facts, 'evidence': []}
+    from character_drafts import context_only
+    if context_only(card['name'],book['source_lang']):
+        raise CharacterError('sync_single',409)
+    body = {'name': card['name'], 'aliases': [a for a in card['aliases'] if not context_only(a,book['source_lang'])],
+            'facts': facts, 'evidence': []}
     if overlay:
         body['facts']={**current['facts'],**body['facts']}
         body['aliases']=list(dict.fromkeys([*current['aliases'],*body['aliases']]))

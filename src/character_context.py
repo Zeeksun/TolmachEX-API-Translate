@@ -87,17 +87,41 @@ def book_has_references(cards, chapters):
                for chapter in chapters for m in pattern.finditer(chapter))
 
 
+def with_canon(conn, book, cid, local):
+    # Work on fresh records only. Never reinterpret an existing frozen snapshot.
+    inherited = shared_cards(conn,cid)
+    attach_overlays(conn,book,cid,local,inherited)
+    count = len(json.loads(book_row(conn,book)['chapters'])) if inherited else 0
+    by_id = {c['id']:c for c in local}
+    extra = []
+    for shared in inherited:
+        if shared['originBook']==book and shared['originCard'] in by_id:
+            owner = by_id[shared['originCard']]
+            owner['aliases'] = list(dict.fromkeys([*owner['aliases'],shared['name'],*shared['aliases']]))
+            owner['aliases'] = [a for a in owner['aliases'] if a!=owner['name']]
+            for field, canon in shared['facts'].items():
+                fact = owner['facts'].get(field)
+                if not fact or (not fact.get('spans') and fact['from']==1 and fact['to']==count):
+                    owner['facts'][field] = dict(canon, **{'from':1,'to':count})
+            continue
+        extra.append(shared)
+        owner = by_id.get(shared['parent'])
+        if owner:
+            for field in shared['facts'].keys() & owner['facts'].keys():
+                fact = owner['facts'][field]
+                if fact.get('spans') or fact['from']!=1 or fact['to']!=count:
+                    del shared['facts'][field]
+                else:
+                    del owner['facts'][field]
+    return local + extra
+
+
 def freeze(conn, job, fingerprint, source, target, title, chapters, shared, terms):
     coll = collection(conn, shared)
     book_id = register(conn, fingerprint, source, target, title, chapters)
     book = book_row(conn, book_id)
     local = load_cards(conn, book_id)
-    inherited = shared_cards(conn, coll['id']) if coll else []
-    # The origin book already owns these records. Never materialize inherited
-    # cards in book storage when a user changes a glossary selection.
-    inherited = [c for c in inherited if c['originBook'] != book_id]
-    attach_overlays(conn,book_id,coll['id'] if coll else None,local,inherited)
-    cards = local + inherited
+    cards = with_canon(conn,book_id,coll['id'],local) if coll else local
     if not cards:
         raise CharacterError('none', 409)
     forms = {s.casefold() for c in cards for s in [c['name'], *c['aliases'], *(s['form'] for s in c.get('scopedForms',[]))]}
@@ -223,9 +247,7 @@ def card_changes(conn, frozen):
         coll = conn.execute('SELECT archived FROM character_collections WHERE id=?', (cid,)).fetchone()
         archived = not coll or bool(coll[0])
         if not archived:
-            inherited=[c for c in shared_cards(conn,cid) if c['originBook']!=frozen['book']]
-            attach_overlays(conn,frozen['book'],cid,current,inherited)
-            current+=inherited
+            current = with_canon(conn,frozen['book'],cid,current)
     old = {c['id']:c for c in frozen['cards']}
     new = {c['id']:c for c in current}
     return current, {i for i in old.keys() | new.keys() if old.get(i) != new.get(i)}, archived

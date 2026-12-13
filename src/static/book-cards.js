@@ -1,4 +1,4 @@
-// Review remains local to the selected book. Shared writes require a fresh server preview.
+// Review remains local to the selected book. Only explicit actions publish approved book records.
 function bookCardsPanel({request, scope, edit, refresh}) {
     const by=id=>document.getElementById(id);
     const tr=k=>i18n.t('cards.'+k), character=k=>i18n.t('characters.'+k);
@@ -52,7 +52,8 @@ function bookCardsPanel({request, scope, edit, refresh}) {
     }
     function tags(group,card) {
         if(group) return ['pending',...(group.issues.length?['attention']:[]),...(group.issues.includes('conflict')?['conflict']:[])];
-        return [card.inherited?'inherited':card.verified?'aiApproved':'confirmed',...(card.partial?['partial']:[]),...(card.bindingConflict?['conflict','attention']:[])];
+        return [card.inherited?'inherited':card.verified?'aiApproved':'confirmed',...(card.partial?['partial']:[]),...(!card.inherited?[card.linked?'linked':'localCard']:[]),
+            ...(card.additions?['additions']:[]),...(card.conflicts || card.bindingConflict?['conflict','attention']:[])];
     }
     async function submit(groups,kind,extra={}) {
         if(key!==scope() || !page)throw Error(character('stale'));
@@ -147,9 +148,13 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             if(group.issues.length)action(tr('verifyOne'),()=>verify(group.id),locked || overview.busy);
             action(character('prep_reject'),()=>submit([group],'reject'),locked);
         } else if(!card.inherited) {
-            action(i18n.t('characters.home_review'),()=>edit({card:card.id}));
+            action(tr('editCard'),()=>edit({card:card.id}),locked);
+            if(page.collection && !card.excluded && !card.parent)
+                action(tr(card.sharedId?'updateOne':'addOne'),()=>publish(card.id),locked);
+            if(card.conflicts)detail.append(el('p',card.conflicts.map(character).join(' · ')));
+            if(card.sharedId)action(tr('sharedCard'),()=>edit({card:card.sharedId}));
             action(i18n.t('portable.remove_2'),async()=>{
-                if(!confirm(i18n.t('portable.remove_2')+' · '+card.name+'?'))return;
+                if(!confirm(card.name+' · '+tr('deleteLocal')))return;
                 await request('/api/characters/books/'+overview.book+'/delete',post({id:card.id,revision:page.revision}));
                 dialog.close();refresh();
             },locked);
@@ -187,6 +192,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         by('verifyBookCards').disabled=!groups.length || overview?.locked || overview?.busy;
         by('verificationReports').hidden=!page?.reports?.length;
         for(const id of ['compareBookCards','pullBookCards','publishBookCards'])by(id).disabled=!page?.collection;
+        by('publishBookCards').disabled=!page?.collection || !overview?.book || overview.locked || overview.busy;
         by('addBookCard').disabled=overview?.locked || !(overview?.book || selectedFile || by('textInput')?.value.trim());
     }
     async function load(value,newKey,isCurrent) {
@@ -226,13 +232,28 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         }
     });
     by('pullBookCards').onclick=run(async()=>{by('cardFilter').value='inherited';refresh();});
-    by('publishBookCards').onclick=run(async()=>{
+    async function publish(id){
+        const initial=key, source=overview.book;
+        if(initial!==scope())throw Error(character('stale'));
+        const failed=await flushWorkspaceGlossarySave();
+        if(initial!==scope() || source!==overview?.book || failed && failed===workspaceGlossaryContext)throw Error(character('stale'));
+        const report=await request(url('/publish'),post({id,revision:page.revision,
+            collection:{id:page.collection,revision:page.collectionRevision}}));
+        if(initial!==scope() || source!==overview?.book)return;
         open(tr('publish'));
-        const options=page.cards.filter(c=>!c.inherited && !c.parent);
-        if(!options.length){detail.append(el('p',tr('empty')));return;}
-        const chosen=select(character('name'),options.map(c=>[c.id,c.name]));
-        action(character('sync'),()=>edit({card:chosen.value,sync:'1'}));
-    });
+        detail.append(el('p',i18n.t('cards.report',{...report,conflicts:report.conflicts.length})));
+        for(const issue of report.conflicts){
+            const row=el('p',[issue.name,...issue.fields.map(character)].join(' · '));
+            for(const [target,label] of [[issue.id,'localCard'],[issue.sharedId,'sharedCard']]){
+                if(!target)continue;
+                const button=el('button',tr(label));button.type='button';
+                button.onclick=run(()=>edit({card:target}));row.append(' ',button);
+            }
+            detail.append(row);
+        }
+        refresh();
+    }
+    by('publishBookCards').onclick=run(()=>publish());
     async function verify(only=null) {
         const initial=key, expectedJob=page?.job;
         const config=characterVerificationSettings();
@@ -301,5 +322,6 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             detail.append(box);
         }
     };
-    return {load,clear,render,counts:()=>({groups:page?.groups?.length??0,conflicts:page?.groups.filter(g=>g.issues.includes('conflict')).length??0})};
+    return {load,clear,render,counts:()=>({groups:page?.groups?.length??0,conflicts:page ?
+        page.groups.filter(g=>g.issues.includes('conflict')).length + page.cards.filter(c=>c.conflicts).length : 0})};
 }

@@ -128,7 +128,7 @@ def test_home_prepares_characters_only_after_explicit_confirmation(project, tmp_
       row.querySelector('select').value='new';row.querySelector('button').click();
       await wait(()=>get('char-list').innerText.includes('Ren'));
       get('char-list').querySelector('button').click();win().confirm=()=>true;get('char-sync').click();
-      await wait(()=>get('char-form').hidden);
+      await wait(()=>get('char-list').innerText.includes(win().i18n.t('cards.linked')));
       fr.src='/';await wait(()=>get('openCharacterCards') && win().eval('!!selectedDocumentFingerprint') && counts(1,0));
       get('glossaryOptionsBtn').click();set('sharedGlossaryName','South');await wait(()=>counts(1,0)&&get('characterCounts').textContent.includes('Not started'));
       upload('Next.txt','Ren returned.');await wait(()=>win().eval("selectedFile?.name==='Next.txt' && !!selectedDocumentFingerprint") && counts(0,0));

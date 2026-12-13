@@ -10,6 +10,7 @@ from glossary_progress import ProgressError
 from translation_api import build_translation_api_config, call_model_api, TranslationAPIError
 import character_prepare as preparation
 import character_store as store
+import character_publish
 
 
 # Constrain local generation to the same fields validated before committing a packet.
@@ -159,7 +160,8 @@ def routes(api,db_path,key_lookup,shutdown):
                                     AND id NOT IN (SELECT id FROM character_archived_cards)''', (book,)).fetchone()[0]
             inherited = conn.execute(
                 '''SELECT count(*) FROM character_shared_cards
-                   WHERE collection_id=? AND (? IS NULL OR origin_book IS NOT ?)''', (cid, book, book),
+                   WHERE collection_id=? AND (? IS NULL OR origin_book IS NOT ? OR NOT EXISTS
+                   (SELECT 1 FROM character_cards WHERE id=origin_card))''', (cid, book, book),
             ).fetchone()[0]
             job = conn.execute('SELECT id,state,reason,profile FROM character_preparations WHERE book=? AND collection=?',
                                (book, cid)).fetchone()
@@ -201,6 +203,29 @@ def routes(api,db_path,key_lookup,shutdown):
             conn.execute('BEGIN')
             return jsonify(preparation.view(db_path(),conn,book_id,request.args.get('shared'),page))
 
+    @api.post(path+'/publish')
+    def publish_cards(book_id):
+        shared = request.args.get('shared')
+        data = request.get_json(silent=True)
+        if not shared or not isinstance(data, dict):
+            raise store.CharacterError('invalid')
+        with store.connection(db_path()) as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            _, cid, job = preparation.find(conn,book_id,shared)
+            groups = []
+            if job and job['state']=='completed' and 'id' not in data:
+                detail, groups = drafts.review(conn,book_id,shared,job['id'])
+            else:
+                detail = store.details(conn,book_id,shared)
+            if (data.get('collection')!=detail['collection'] or data.get('revision')!=detail['revision']
+                    or 'id' in data and not isinstance(data['id'],str)):
+                raise store.CharacterError('stale',409)
+            result = character_publish.project(conn,detail,shared,apply=True,only=data.get('id'),
+                                               notes=data.get('publishNotes') is True and 'id' in data)
+            known = {c['id'] for c in detail['cards']}
+            result['skipped'] += sum((g['target'] or g['id']) not in known for g in groups)
+            return jsonify(result)
+
     @api.get(path+'/cards')
     def review_cards(book_id):
         shared=request.args.get('shared')
@@ -240,7 +265,9 @@ def routes(api,db_path,key_lookup,shutdown):
                 card['partial']=card['id'] in partial
             reports=[dict(id=i,state=state,report=json.loads(report)) for i,state,report in conn.execute(
                 "SELECT id,state,json_remove(report,'$.decisions') FROM character_verifications WHERE book=? AND collection=? AND report IS NOT NULL ORDER BY rowid DESC",(book_id,cid))]
-            return jsonify(collection=cid,job=job['id'] if job else None,groups=groups,reports=reports,
+            character_publish.project(conn,detail,shared)
+            return jsonify(collection=cid,collectionRevision=(detail['collection'] or {}).get('revision'),
+                           job=job['id'] if job else None,groups=groups,reports=reports,
                            cards=detail['cards'],revision=detail['revision'],chapters=detail['chapterCount'])
 
     @api.post(path+'/cards')

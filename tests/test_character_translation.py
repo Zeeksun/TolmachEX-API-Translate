@@ -67,23 +67,24 @@ def test_frozen_selection_and_collision(project):
     book=enroll(client)
     manager(client,'create','A')
     manager(client,'create','B')
-    card=create(client,book,aliases=['Captain'],facts={'agreement':{'value':'feminine'}})
+    card=create(client,book,aliases=['Captain','Raven'],facts={'agreement':{'value':'feminine'}})
     publish(client,book,card,'A')
-    book2=enroll(client,'Captain answered.')
+    book2=enroll(client,'Raven answered.')
     with store.connection(path) as conn:
         conn.execute('BEGIN IMMEDIATE')
         job=conn.execute("INSERT INTO translations(filename,source_lang,target_lang,model,status) VALUES ('x','en','ru','stub','in_progress')").lastrowid
-        snap=context.freeze(conn,job,hashlib.sha256(b'Captain answered.').hexdigest(),'en','ru','x',['Captain answered.'],('A','en','ru'),[])
+        snap=context.freeze(conn,job,hashlib.sha256(b'Raven answered.').hexdigest(),'en','ru','x',['Raven answered.'],('A','en','ru'),[])
     assert view(client,book2,'B')['cards']==[]
     with store.connection(path) as conn:
         assert context.resume_snapshot(conn,job)==snap
-        single=context.Scenes(snap,['Captain answered.'],['Captain answered.'],[0])
-        assert 'feminine' in single.select(0,'Captain answered.','','')[0]
+        assert snap['cards'][0]['aliases']==['Raven']
+        single=context.Scenes(snap,['Raven answered.'],['Raven answered.'],[0])
+        assert 'feminine' in single.select(0,'Raven answered.','','')[0]
         ambiguous=json.loads(json.dumps(snap))
         twin=dict(ambiguous['cards'][0],id='twin',name='Another captain')
         ambiguous['cards'].append(twin)
-        assert not context.Scenes(ambiguous,['Captain answered.'],['Captain answered.'],[0]).select(0,'Captain answered.','','')[0]
-        assert 'Ren' not in single.select(0,'Captain answered.','','')[0]
+        assert not context.Scenes(ambiguous,['Raven answered.'],['Raven answered.'],[0]).select(0,'Raven answered.','','')[0]
+        assert 'Ren' not in single.select(0,'Raven answered.','','')[0]
 
 
 def test_interrupted_run_releases_only_one_reader_and_reuses_snapshot(project):

@@ -9,6 +9,7 @@ from flask import Blueprint, jsonify, request
 from languages import LANG_NAMES
 import character_store as store
 import character_context
+import character_publish
 import character_exchange
 import character_prepare_api
 import shared_glossary
@@ -60,7 +61,10 @@ def register(app, db_path, upload_dir, read_book, upload_error, key_lookup, shut
     def get_book(book_id):
         with store.connection(db_path()) as conn:
             conn.execute('BEGIN')
-            return jsonify(store.details(conn, book_id, request.args.get('shared')))
+            shared = request.args.get('shared')
+            detail = store.details(conn, book_id, shared)
+            character_publish.project(conn, detail, shared)
+            return jsonify(detail)
 
     @api.get('/books/<book_id>/chapter/<int:number>')
     def chapter(book_id, number):
@@ -73,7 +77,10 @@ def register(app, db_path, upload_dir, read_book, upload_error, key_lookup, shut
     @api.post('/books/<book_id>/<action>')
     def change(book_id, action):
         with store.connection(db_path()) as conn:
-            item = store.change(conn, book_id, action, request.get_json(silent=True))
+            payload = request.get_json(silent=True)
+            item = store.change(conn, book_id, action, payload)
+            if action in ('create','save'):
+                character_publish.edit_local_term(conn, store.book_row(conn,book_id), payload)
             return jsonify(id=item, revision=store.book_row(conn, book_id)['revision'])
 
     @api.post('/books/<book_id>/sync/<operation>')
@@ -133,7 +140,13 @@ def register(app, db_path, upload_dir, read_book, upload_error, key_lookup, shut
             coll = store.collection(conn, scope)
             cards = store.shared_cards(conn, coll['id'])
             store.annotate_glossary_forms(cards, {t.source.casefold(): t.target for t in shared_glossary.load(conn, scope)})
-            return jsonify(collection=coll, cards=cards)
+            return jsonify(collection=coll, cards=cards, sharedRevision=shared_glossary.revision(conn,scope))
+
+    @api.post('/shared/<action>')
+    def edit_shared(action):
+        with store.connection(db_path()) as conn:
+            scope = (request.args.get('name'), request.args.get('sourceLanguage'), request.args.get('targetLanguage'))
+            return jsonify(id=character_publish.edit_shared(conn,scope,action,request.get_json(silent=True)))
 
     character_prepare_api.routes(api,db_path,key_lookup,shutdown)
     app.register_blueprint(api)
