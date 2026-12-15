@@ -142,6 +142,28 @@ def test_temporary_server_error_is_retried(monkeypatch):
     assert sleeps == [2]
 
 
+def test_preparation_retries_connect_timeout_and_logs_only_safe_diagnostics():
+    waits, events = [], []
+    client = FakeClient([requests.ConnectTimeout('private network details'), FakeResponse(503), _success()])
+    call_model_api(_config(), 'private prompt', client=client, preparation_retry_wait=waits.append,
+                   diagnostic=lambda event, **info: events.append((event, info)))
+    assert waits == [2, 5]
+    assert [event for event, _ in events] == [
+        'dispatch', 'network_timeout', 'dispatch', 'http_error', 'dispatch', 'accepted',
+    ]
+    assert events[1][1]['category'] == 'ConnectTimeout'
+    assert all(info['elapsed_ms'] >= 0 for event, info in events if event != 'dispatch')
+    assert 'private' not in repr(events) and 'test-secret' not in repr(events)
+
+
+def test_translation_retains_its_transport_retry_policy(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr('translation_api.time.sleep', sleeps.append)
+    client = FakeClient([requests.ReadTimeout(), requests.ConnectionError(), _success()])
+    call_model_api(_config(), 'Translate.', client=client)
+    assert sleeps == [2, 5] and len(client.calls) == 3
+
+
 def test_retry_after_header_is_respected_with_cap(monkeypatch):
     sleeps = []
     monkeypatch.setattr('translation_api.time.sleep', sleeps.append)

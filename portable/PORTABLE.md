@@ -2,7 +2,7 @@
 
 TolmachEX is an independently maintained fork of Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). TolmachEX modifications and development are maintained by Zeeksun.
 
-For the private 1.3.0-beta.11 preview, see [the testing and data-copy guide](BETA_RU.md). The preview uses a separate directory and has no automatic update channel.
+For the private 1.3.0-beta.12 preview, see [the testing and data-copy guide](BETA_RU.md). The preview uses a separate directory and has no automatic update channel.
 
 ## Launch
 
@@ -28,6 +28,10 @@ The application header displays the installed version.
 6. Compare Source, Draft, and Final in the **Review desk**, run the needed **Quality Check** items, and export the result.
 
 Prepare stores a book's glossary separately for each book and language pair. You can review and edit it before Start.
+
+The preparation clock keeps running while the window reconnects to the local task. The percentage shows the last reported progress. If a stop request remains unconfirmed for ten seconds, you can retry it for the same task. After confirmation, TolmachEX waits for the current response and saves valid results before stopping.
+
+When closing an active task, wait for the window to close automatically. Closing it again offers an early exit. **No** keeps waiting. Exiting early preserves committed checkpoints but may lose a response you have already paid for. Review the provider's request history before resuming after a lost response or HTTP 409. **Resume preparation** with the same book and settings reuses compatible checkpoints. Starting over replaces them.
 
 Local terminology detection and neural quality checks prompt you to download their components when first used. Manage those components in **Settings → Manage Components**. Components run on the CPU. COMET-Kiwi requires access to its model on Hugging Face; an optional read token can be supplied for one installation session.
 

@@ -7,7 +7,6 @@ import os
 import shutil
 import sys
 import threading
-import time
 import traceback
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -102,6 +101,12 @@ def install_webview_hooks(winforms, service, state_file):
 
         def on_script_notify(self, sender, args):
             signal = str(args.get_WebMessageAsJson())
+            if signal in ('"preparation-disconnected"', '"preparation-reconnected"'):
+                source = str(args.Source)
+                if same_origin(source) and urlsplit(source).path in ('/', '/index.html'):
+                    # The normal HTTP channel may be blocked. Log only the fixed event.
+                    logging.getLogger('translation_logger').info('Workspace polling: %s', signal)
+                return
             if signal not in ('"settings-dirty"', '"settings-clean"', '"settings-close"'):
                 return super().on_script_notify(sender, args)
             source = str(args.Source)
@@ -232,23 +237,33 @@ def run_window(root):
                 break
     window = webview.create_window(caption(root), service.origin, min_size=(760, 520), **options)
     allow_close = threading.Event()
+    exit_now = threading.Event()
     waiting = False
+    log = logging.getLogger('translation_logger')
 
     def drain():
         while service.busy() or service.components.installing:
-            time.sleep(0.15)
+            if exit_now.wait(0.15):
+                return
+        log.info('Desktop shutdown: active tasks finished')
         allow_close.set()
         window.destroy()
 
     def closing():
         nonlocal waiting
         if waiting and not allow_close.is_set():
-            return False
+            # Second close only. Yes/No, warning icon, default No.
+            if message(root, 'desktop.exit_without_waiting', 0x134) != 6:
+                return False
+            log.warning('Desktop shutdown: user chose to leave before tasks finished')
+            exit_now.set()
+            return True
         if not allow_close.is_set() and not window.native.browser.confirm_settings_close():
             return False
         if not allow_close.is_set() and (service.busy() or service.components.installing):
             if message(root, 'desktop.close_active_task', 0x24) != 6:
                 return False
+            log.info('Desktop shutdown: waiting for active tasks')
             service.begin_shutdown()
             waiting = True
             window.native.Text = translate(root, 'desktop.finishing_tasks')
@@ -275,7 +290,10 @@ def run_window(root):
         webview.start(gui='edgechromium', private_mode=True,
                       storage_path=os.environ['WEBVIEW2_USER_DATA_FOLDER'])
     finally:
-        service.close()
+        # begin_shutdown already stopped new work. After explicit confirmation
+        # let the process release daemon workers without blocking on local HTTP.
+        if not exit_now.is_set():
+            service.close()
 
 
 def main():

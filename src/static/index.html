@@ -1946,9 +1946,7 @@
                 workspaceGlossaryContext = context;
                 restoreSharedGlossaryChoice();
                 loadSharedMarks();
-                const response = await fetch(workspaceGlossaryUrl(context));
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+                const data = await localJson(workspaceGlossaryUrl(context));
                 if (loadToken !== workspaceGlossaryLoadToken || workspaceGlossaryContext !== context) return;
 
                 // Typing must win over a slow lookup for a previously saved
@@ -3894,6 +3892,47 @@
         let shownPreparation = null;
         let preparedGlossaryToCopy = '';
         let uncertainWorkspaceRequest = false;
+        let preparationDisconnected = false;
+        let stopRequest = null;
+
+        // The deadline covers the response body too. Never replay a model request.
+        async function localJson(url, options = {}) {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 10000);
+            try {
+                const response = await fetch(url, {...options, signal: controller.signal});
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return await response.json();
+            } finally {
+                clearTimeout(timeout);
+            }
+        }
+
+        function setPreparationDisconnected(disconnected) {
+            if (preparationDisconnected === disconnected) return;
+            preparationDisconnected = disconnected;
+            if (portableMode) window.chrome.webview.postMessage(
+                disconnected ? 'preparation-disconnected' : 'preparation-reconnected');
+        }
+
+        function renderPreparationStatus() {
+            const job = watchedPreparation;
+            if (job?.state !== 'running') return;
+            const stop = document.getElementById('stopPrepare');
+            const stopping = job.stopping || stopRequest?.state === 'accepted';
+            const pending = stopRequest?.state === 'pending';
+            stop.disabled = stopping || pending;
+            document.getElementById('pauseJobBtn').disabled = stopping || pending;
+            let message;
+            if (stopping) message = i18n.message('prepare.stopping');
+            else if (pending) message = i18n.message('prepare.requesting_stop');
+            else if (stopRequest?.state === 'failed') message = i18n.message('prepare.stop_unconfirmed');
+            else message = i18n.message('prepare.running', {
+                stage: i18n.message(`prepare.stage.${job.stage}`), progress: Math.round(job.progress || 0),
+            });
+            if (preparationDisconnected) message = i18n.join(message, ' ', i18n.message('prepare.reconnecting'));
+            i18n.write(document.getElementById('prepareStatus'), message);
+        }
 
         function workspaceJobsUrl(context) {
             return workspaceGlossaryUrl(context).replace('/workspace-glossary/', '/workspace-jobs/');
@@ -3901,6 +3940,9 @@
 
         function resetPreparationObserver() {
             clearTimeout(workspaceJobsTimer);
+            workspaceJobsRequest = stopRequest = null;
+            uncertainWorkspaceRequest = preparationDisconnected = false;
+            document.getElementById('pauseJobBtn').disabled = false;
             if (currentJobId === stoppablePrepareId && stoppablePrepareId) {
                 clearActiveJob();
                 document.getElementById('progressSection').style.display = 'none';
@@ -3921,31 +3963,41 @@
         }
 
         async function refreshWorkspaceJobs(context = verificationContext()) {
-            if (!context || context !== verificationContext() || workspaceJobsRequest === context) return;
-            workspaceJobsRequest = context;
+            if (!context || context !== verificationContext() || workspaceJobsRequest?.context === context) return;
+            const request = workspaceJobsRequest = {context};
             let snapshot = null;
             try {
-                const response = await fetch(workspaceJobsUrl(context), {cache: 'no-store'});
-                if (!response.ok) throw new Error();
-                snapshot = await response.json();
-                if (context !== verificationContext()) return;
+                snapshot = await localJson(workspaceJobsUrl(context), {cache: 'no-store'});
+                if (context !== verificationContext() || workspaceJobsRequest !== request) return;
+                if (preparationDisconnected && !snapshot.prepare && context === workspaceGlossaryContext) {
+                    const status = document.getElementById('prepareStatus');
+                    i18n.bind(status, status.dataset.i18nDataDefault, JSON.parse(status.dataset.i18nArgs || '{}'));
+                }
+                setPreparationDisconnected(false);
                 if (context === workspaceGlossaryContext) await displayPreparation(snapshot.prepare, context);
                 await displayVerification(snapshot.verification, context);
-                if (snapshot.prepare?.state === 'running' || snapshot.verification?.state === 'running') {
+                if (workspaceJobsRequest === request &&
+                        (snapshot.prepare?.state === 'running' || snapshot.verification?.state === 'running')) {
                     watchWorkspaceJobs(context);
                 }
                 return snapshot;
             } catch {
-                if (context === verificationContext() &&
-                        (watchedPreparation?.state === 'running' || verificationRunning
-                         || uncertainWorkspaceRequest)) watchWorkspaceJobs(context);
+                if (context !== verificationContext() || workspaceJobsRequest !== request) return;
+                if (watchedPreparation?.state === 'running' || uncertainWorkspaceRequest || prepareLookupPending) {
+                    setPreparationDisconnected(true);
+                    if (watchedPreparation?.state === 'running') renderPreparationStatus();
+                    else i18n.write(document.getElementById('prepareStatus'), i18n.message('prepare.reconnecting'));
+                }
+                if (preparationDisconnected || verificationRunning) watchWorkspaceJobs(context);
                 return null;
             } finally {
-                if (workspaceJobsRequest === context) workspaceJobsRequest = null;
-                if (snapshot) uncertainWorkspaceRequest = false;
-                if (context === workspaceGlossaryContext) {
-                    if (!uncertainWorkspaceRequest) prepareLookupPending = false;
-                    setPrepareEnabled(Boolean(selectedFile || fileFromPastedText()));
+                if (workspaceJobsRequest === request) {
+                    workspaceJobsRequest = null;
+                    if (snapshot) uncertainWorkspaceRequest = false;
+                    if (context === workspaceGlossaryContext) {
+                        if (!uncertainWorkspaceRequest && !preparationDisconnected) prepareLookupPending = false;
+                        setPrepareEnabled(Boolean(selectedFile || fileFromPastedText()));
+                    }
                 }
             }
         }
@@ -3961,11 +4013,11 @@
                 document.getElementById('prepareCheckpointActions').hidden = true;
                 status.classList.remove('has-errors');
                 const phase = i18n.message(`prepare.stage.${job.stage}`);
-                i18n.write(status, i18n.message('prepare.running', {stage: phase, progress: Math.round(job.progress || 0)}));
                 glossary.setAttribute('aria-busy', 'true');
-                if (stoppablePrepareId !== job.job_id) stop.disabled = false;
+                if (stoppablePrepareId !== job.job_id) stopRequest = null;
                 stoppablePrepareId = job.job_id;
                 stop.hidden = false;
+                renderPreparationStatus();
                 if (!liveStreamAttached && (!currentJobId || currentJobId === job.job_id)) {
                     registerActiveJob(job.job_id);
                     setJobPaused(Boolean(job.paused));
@@ -3981,6 +4033,8 @@
                 document.getElementById('progressSection').style.display = 'none';
             }
             stoppablePrepareId = null;
+            stopRequest = null;
+            document.getElementById('pauseJobBtn').disabled = false;
             stop.hidden = true;
             glossary.removeAttribute('aria-busy');
             if (shownPreparation === job.job_id) return;
@@ -4001,8 +4055,7 @@
                     showPreparedGlossary(job);
                     return;
                 }
-                const response = await fetch(workspaceGlossaryUrl(context)).catch(() => null);
-                const draft = response?.ok ? await response.json().catch(() => null) : null;
+                const draft = await localJson(workspaceGlossaryUrl(context)).catch(() => null);
                 if (context !== workspaceGlossaryContext) return;
                 if (!draft?.found) {
                     // Retry the local draft read without resubmitting preparation.
@@ -4042,7 +4095,7 @@
 
         function prepareReason(code, fallback) {
             const reasons = ['process_interrupted', 'auth', 'billing', 'temporary', 'timeout', 'network', 'http_json',
-                'api_error', 'reasoning_unsupported', 'filtered', 'refusal', 'truncated', 'incomplete',
+                'api_error', 'provider_conflict', 'uncertain', 'reasoning_unsupported', 'filtered', 'refusal', 'truncated', 'incomplete',
                 'empty', 'json_syntax', 'json_structure', 'busy', 'invalid_action', 'incompatible',
                 'confirm_restart', 'damaged', 'cancelled', 'storage', 'not_active'];
             return reasons.includes(code) ? i18n.message(`prepare.reason.${code}`) : i18n.ui(fallback);
@@ -4065,17 +4118,18 @@
 
         async function stopGlossaryPreparation() {
             const id = stoppablePrepareId;
-            if (!id) return;
-            const button = document.getElementById('stopPrepare');
-            button.disabled = true;
+            if (!id || document.getElementById('stopPrepare').disabled) return;
+            const request = stopRequest = {state: 'pending'};
+            renderPreparationStatus();
             try {
-                const response = await fetch(`${API_URL}/prepare/cancel/${encodeURIComponent(id)}`, {method: 'POST'});
-                if (!response.ok) throw new Error();
-                if (stoppablePrepareId === id) {
-                    i18n.write(document.getElementById('prepareStatus'), i18n.message('prepare.stopping'));
-                }
+                const data = await localJson(`${API_URL}/prepare/cancel/${encodeURIComponent(id)}`, {method: 'POST'});
+                request.state = data.stopping ? 'accepted' : 'failed';
             } catch {
-                if (stoppablePrepareId === id) button.disabled = false;
+                request.state = 'failed';
+            }
+            if (stoppablePrepareId === id && stopRequest === request) {
+                renderPreparationStatus();
+                if (request.state === 'failed') refreshWorkspaceJobs();
             }
         }
 
@@ -4158,6 +4212,8 @@
                 const data = await response.json().catch(() => ({}));
                 if (context !== workspaceGlossaryContext) return;
                 if (data.job) {
+                    // A status read started before this submission may describe the previous job.
+                    workspaceJobsRequest = null;
                     await displayPreparation(data.job, context);
                     watchWorkspaceJobs(context);
                     return;
@@ -5001,10 +5057,12 @@
             value.classList.toggle('has-violations', !connected);
         }
 
+        let statsPending = false;
         async function loadStats() {
+            if (statsPending) return;
+            statsPending = true;
             try {
-                const metricsResponse = await fetch(`${API_URL}/metrics?ollama=${ollamaMetricsEnabled ? '1' : '0'}`);
-                const data = await metricsResponse.json();
+                const data = await localJson(`${API_URL}/metrics?ollama=${ollamaMetricsEnabled ? '1' : '0'}`);
                 
                 const tm = data.translation_metrics;
                 const sm = data.system_metrics;
@@ -5036,13 +5094,20 @@
             } catch (error) {
                 console.error('Error loading stats:', error);
                 setOllamaStatus(false);
+            } finally {
+                statsPending = false;
             }
         }
 
-        async function loadTranslations() {
+        let historyRequest = null;
+        function loadTranslations() {
+            if (!historyRequest) historyRequest = refreshTranslations().finally(() => { historyRequest = null; });
+            return historyRequest;
+        }
+
+        async function refreshTranslations() {
             try {
-                const response = await fetch(`${API_URL}/translations`);
-                const data = await response.json();
+                const data = await localJson(`${API_URL}/translations`);
                 allTranslations = data.translations || [];
                 renderHistoryList();
                 reconcileWorkspaceFromHistory();

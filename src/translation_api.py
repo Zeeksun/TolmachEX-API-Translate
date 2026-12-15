@@ -368,6 +368,7 @@ def call_model_api(
     validate=None,
     diagnostic=None,
     check_active=None,
+    preparation_retry_wait=None,
     single_attempt=False,
     reported_usage_only=False,
     schema_name="glossary_entries",
@@ -386,10 +387,16 @@ def call_model_api(
         'Accept': 'application/json',
     }
     remaining_delays = iter(RETRY_DELAYS)
+    # Only paid terminology preparation opts into conservative transport
+    # retries. Character jobs and translation keep their existing budgets.
+    preparing = preparation_retry_wait is not None
+    wait_retry = preparation_retry_wait if preparing else time.sleep
     totals = {'input_tokens': 0, 'output_tokens': 0, 'cached_input_tokens': 0}
 
     def report(event, **details):
         if diagnostic is not None:
+            if preparing and event != 'dispatch':
+                details['elapsed_ms'] = round((time.monotonic() - started) * 1000)
             diagnostic(event, attempt=attempt, model=config['model'],
                        api_format=config['api_format'], mode=mode,
                        selected_reasoning=config.get('reasoning_effort', 'auto'),
@@ -404,7 +411,9 @@ def call_model_api(
             check_active()
         payload = _request_payload(config, prompt, token_field, budget, mode, schema, correction, schema_name)
         can_retry = attempt < max_attempts
-        if diagnostic is not None and single_attempt:
+        if preparing:
+            started = time.monotonic()
+        if diagnostic is not None and (single_attempt or preparing):
             report('dispatch')
         try:
             response = client.post(
@@ -412,11 +421,19 @@ def call_model_api(
                 timeout=(15, READ_TIMEOUT_SECONDS), allow_redirects=False,
             )
         except requests.RequestException as exc:
+            if preparing and not isinstance(exc, requests.ConnectTimeout):
+                # A dropped response doesn't establish that the POST failed.
+                report('network_timeout' if isinstance(exc, requests.Timeout) else 'network_error',
+                       category=type(exc).__name__, retry=False, uncertain=True)
+                raise TranslationAPIError(
+                    'The provider may have processed this request. Resuming may incur another charge.',
+                    'uncertain',
+                ) from None
             delay = next(remaining_delays, None) if can_retry else None
             report('network_timeout' if isinstance(exc, requests.Timeout) else 'network_error',
-                   retry=delay is not None)
+                   retry=delay is not None, **({'category': 'ConnectTimeout'} if preparing else {}))
             if delay is not None:
-                time.sleep(delay)
+                wait_retry(delay)
                 continue
             if isinstance(exc, requests.Timeout):
                 raise TranslationAPIError('The API timed out after repeated attempts.', 'timeout') from None
@@ -464,8 +481,10 @@ def call_model_api(
                 if delay is not None:
                     delay = retry_delay(response, delay)
                     response.close()
-                    time.sleep(delay)
+                    wait_retry(delay)
                     continue
+                if preparing and status == 409:
+                    raise TranslationAPIError('The provider reported an HTTP 409 conflict.', 'provider_conflict')
                 code = 'auth' if status in {401, 403} else 'temporary' if status in RETRYABLE_STATUSES else 'api_error'
                 raise TranslationAPIError(_response_error_message(response), code)
             malformed_envelope = False

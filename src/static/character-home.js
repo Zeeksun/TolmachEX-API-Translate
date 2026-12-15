@@ -48,6 +48,21 @@
     new MutationObserver(modelChoices).observe(modelList,{childList:true});
     modelList.addEventListener('change',modelChoices);
     modelChoices();
+    let preparationClock;
+    function renderPreparationDetail() {
+        clearTimeout(preparationClock);
+        const stage = watchedPreparation;
+        if (stage?.state !== 'running') return;
+        const parts = [], cp = stage.checkpoint, usage = stage.glossary_api_usage;
+        if (cp?.excerpt_total) parts.push(cp.excerpts+' / '+cp.excerpt_total);
+        if (stage.started_at) {
+            const elapsed = Math.max(0, Math.floor(Date.now()/1000)-stage.started_at);
+            parts.push(Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0'));
+            preparationClock = setTimeout(renderPreparationDetail, 1000);
+        }
+        if (usage) parts.push(i18n.t('home.glossary_api_usage',{input:usage.input_tokens,output:usage.output_tokens}));
+        by('operationDetail').textContent = parts.join(' · ');
+    }
     function render() {
         const shared = sharedGlossaryName();
         i18n.write(by('characterCollection'), shared ? i18n.message('characters.home_collection',{name:shared})
@@ -87,13 +102,7 @@
             else if(!terms && p.total) meter.value=100*p.done/p.total;
             else meter.removeAttribute('value');
             if(terms) {
-                const stage=watchedPreparation,cp=stage.checkpoint,usage=stage.glossary_api_usage;
-                if(cp?.excerpt_total)parts.push(cp.excerpts+' / '+cp.excerpt_total);
-                if(stage.started_at){
-                    const elapsed=Math.max(0,Math.floor(Date.now()/1000)-stage.started_at);
-                    parts.push(Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0'));
-                }
-                if(usage)parts.push(i18n.t('home.glossary_api_usage',{input:usage.input_tokens,output:usage.output_tokens}));
+                renderPreparationDetail();
             } else {
                 parts.push(verification && operationState==='undone'?i18n.t('cards.undone'):i18n.t('characters.prep_'+operationState),p.done+' / '+p.total);
                 if(verification)parts.push(i18n.t('cards.checked',{count:p.checked}));
@@ -103,8 +112,8 @@
                 if(disconnected)parts.push(i18n.t('log.reconnecting'));
                 if(p.elapsed!=null)parts.push(Math.floor(p.elapsed/60)+':'+String(p.elapsed%60).padStart(2,'0'));
                 if(p.input!=null || p.output!=null)parts.push(i18n.t('home.glossary_api_usage',{input:p.input??'—',output:p.output??'—'}));
+                by('operationDetail').textContent=parts.join(' · ');
             }
-            by('operationDetail').textContent=parts.join(' · ');
         }
         const rail=by('characterRail');
         rail.hidden=terms || !p?.job || !!currentJobId || liveStreamAttached || !!currentTranslationId;

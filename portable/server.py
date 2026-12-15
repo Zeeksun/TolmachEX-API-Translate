@@ -152,6 +152,8 @@ class DesktopServer:
             self.backend.SHUTDOWN_REQUESTED.set()
             for event in self.backend.RUN_PAUSE_EVENTS.values():
                 event.set()
+            for event in getattr(self.backend, 'PREPARE_CANCEL', {}).values():
+                event.set()  # Wake the paid glossary worker during retry backoff.
         self.components.cancel()
 
     def close(self):

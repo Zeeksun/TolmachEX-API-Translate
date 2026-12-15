@@ -211,9 +211,10 @@ def pause_run(run_id) -> bool:
     key = str(run_id)
     with RUN_PAUSE_LOCK:
         event = RUN_PAUSE_EVENTS.get(key)
-    if event is None:
-        return False
-    event.clear()
+        stopping = PREPARE_CANCEL.get(key)
+        if event is None or SHUTDOWN_REQUESTED.is_set() or (stopping and stopping.is_set()):
+            return False
+        event.clear()
     return True
 
 
@@ -700,6 +701,7 @@ class BookTranslator(QualityTests):
         self.character_review_hint = ""
         self.glossary_progress = None
         self.glossary_check_active = None
+        self.glossary_retry_wait = None
         self.glossary_api_usage_totals = {
             'input_tokens': 0,
             'output_tokens': 0,
@@ -2712,6 +2714,7 @@ class BookTranslator(QualityTests):
                 self.glossary_api_config, prompt, temperature=temperature,
                 schema=response_schema(stage), validate=validate, diagnostic=diagnostic,
                 check_active=self.glossary_check_active,
+                preparation_retry_wait=self.glossary_retry_wait,
             )
             if progress is not None:
                 progress.save(stage, number, prompt_hash, entries, usage, rejected=rejections)
@@ -4679,6 +4682,9 @@ def workspace_job_status(document_fingerprint):
         preparation['checkpoint'] = progress.summary() | {'signature': saved['signature']}
     if preparation:
         preparation['paused'] = preparation['state'] == 'running' and is_run_paused(preparation['job_id'])
+        with RUN_PAUSE_LOCK:
+            cancel = PREPARE_CANCEL.get(preparation['job_id'])
+            preparation['stopping'] = preparation['state'] == 'running' and bool(cancel and cancel.is_set())
     return jsonify(prepare=preparation, verification=jobs.latest('verification', context))
 
 
@@ -6121,6 +6127,7 @@ def prepare():
 
         if checkpoint is not None:
             translator.glossary_check_active = check_active
+            translator.glossary_retry_wait = cancel_requested.wait
 
         def emit_prepare_stage(stage, frac, message=None, **extra):
             nonlocal current_stage, last_progress
@@ -6296,6 +6303,13 @@ def prepare():
                     event['checkpoint'] = checkpoint.summary() | {'signature': checkpoint.signature}
                 jobs.update(prepare_id, event, 'interrupted')
             except (TranslationAPIError, ProgressError) as e:
+                # Preserve the billing warning if delivery is ambiguous. A late
+                # provider rejection must not mask an acknowledged stop.
+                if isinstance(e, TranslationAPIError) and e.code != 'uncertain':
+                    if SHUTDOWN_REQUESTED.is_set():
+                        e = ProgressError('process_interrupted')
+                    elif cancel_requested.is_set():
+                        e = ProgressError('cancelled')
                 event = {'progress': last_progress, 'stage': 'error', 'prepare_id': prepare_id,
                          'error': str(e), 'error_code': e.code, 'backend': glossary_backend}
                 if checkpoint is not None:
@@ -6335,6 +6349,7 @@ def prepare():
                 book_guard.release()
                 with RUN_PAUSE_LOCK:
                     PREPARE_CANCEL.pop(prepare_id, None)
+                logger.translation_logger.info('Stage 0 worker finished: %s stage=%s', prepare_id, current_stage)
 
         register_pause_event(prepare_id)
         with RUN_PAUSE_LOCK:
@@ -6618,8 +6633,12 @@ def cancel_preparation(run_id):
         event = PREPARE_CANCEL.get(run_id)
         if event is None:
             return jsonify({'error_code': 'not_active'}), 404
+        repeated = event.is_set()
         event.set()
-    resume_run(run_id)
+        pause = RUN_PAUSE_EVENTS.get(run_id)
+        if pause is not None:
+            pause.set()
+    logger.translation_logger.info('Stage 0 stop accepted: %s repeated=%s', run_id, repeated)
     return jsonify({'stopping': True})
 
 
