@@ -186,7 +186,8 @@ def review(conn, book, shared, job, *, save=False):
     local=conn.execute('SELECT revision FROM workspace_glossaries WHERE document_fingerprint=? AND source_lang=? AND target_lang=?',
                        (detail['fingerprint'],detail['sourceLanguage'],detail['targetLanguage'])).fetchone()
     canon=store.shared_glossary.revision(conn,(shared,detail['sourceLanguage'],detail['targetLanguage'])) if shared else None
-    stamp=store.digest([detail['revision'],detail['collection'],local[0] if local else None,canon])
+    # Invalidate cached beta.10 projections only. Saved edits and approved cards stay intact.
+    stamp=store.digest(['grammar-v2',detail['revision'],detail['collection'],local[0] if local else None,canon])
     cached=conn.execute('SELECT groups_json FROM character_draft_views WHERE job=? AND stamp=?',(job,stamp)).fetchone()
     if cached:
         groups=json.loads(cached[0])

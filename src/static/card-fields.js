@@ -84,15 +84,17 @@ const cardFields = (() => {
                     if(initial && displayFact(k,shared)!==displayFact(k,initial))range.open=true;
                     value.oninput=()=>{range.open=true;};
                 }
-                if(!f.spans) {
+                if(!f.spans || ['agreement','number','pronouns'].includes(k)) {
                     const choices=[['book',character('book')],['chapter',character('rangeLabel')]];
-                    scope=options(range,character('scope'),choices,f.scope || (f.from>1 || f.to<chapters?'chapter':'book'));
+                    if(f.spans)choices.unshift(['passage',character('passage')]);
+                    scope=options(range,character('scope'),choices,f.spans?'passage':f.scope || (f.from>1 || f.to<chapters?'chapter':'book'));
                     start=field(range,character('from'),f.from||1,'number');
                     end=field(range,character('to'),f.to||chapters,'number');
                     for(const n of [start,end]){n.min=1;n.max=chapters;}
-                    scope.onchange=()=>{start.disabled=end.disabled=scope.value==='book';};
+                    scope.onchange=()=>{start.disabled=end.disabled=scope.value!=='chapter';};
                     scope.onchange();
-                } else for(const q of f.spans)range.append(node('small','§ '+q.chapter+' · '+q.quote));
+                }
+                for(const q of f.spans||[])range.append(node('small','§ '+q.chapter+' · '+q.quote));
             }
             readers.push(facts=>{
                 let v=value.value.trim();
@@ -102,10 +104,11 @@ const cardFields = (() => {
                 else if(code)v=k==='agreement'?[...agreementNames].find(([,a])=>a===code)[0]:code;
                 const next={...f,value:v};
                 if(chapters) {
-                    if(scope){
+                    if(scope && scope.value!=='passage'){
+                        delete next.spans;
                         next.from=scope.value==='book'?1:Number(start.value);
                         next.to=scope.value==='book'?chapters:Number(end.value);
-                        if(f.scope || scope.value==='chapter')next.scope=scope.value;
+                        if(f.scope || f.spans || scope.value==='chapter')next.scope=scope.value;
                     }
                     if(override.checked)next.override=true;else delete next.override;
                 }

@@ -389,31 +389,39 @@ def proposed(p,d,person,owners,chapters):
             for a in p['base']:
                 scoped(card,short,'alias',a)
     rivals = [form for form,ids in owners.items() if not {ident,p['project']} & ids and len(form)>1]
+    if not all(checked(f['anchor'],chapters) for f in d['facts']):
+        raise ERROR('damaged',409)
+    apply_grammar(p,d['facts'],person,rivals,card,issues,len(chapters),verified=True)
+    return card,issues
+
+
+def apply_grammar(p, observations, person, rivals, card, issues, chapter_count, *, verified=False):
+    """Keep evidence at its literal position, independently of the property's reach."""
     supported=[]
     uncertain=[]
-    for f in d['facts']:
-        if not checked(f['anchor'],chapters):
-            raise ERROR('damaged',409)
+    for f in observations:
         if attribution(f,p,person,rivals):
             supported.append(f)
         else:
             uncertain.append(f)
     # A disputed possessive need not veto an independently supported agreement.
-    # Require the reviewer to have actually selected this value AND the other pronoun.
+    # Require the model to have actually selected this value AND the other pronoun.
     questions={'facts':[]}
     for f in uncertain:
         family={'masculine':0,'feminine':1}.get(f['value'])
         alternate=next((v for v in supported if v['field']=='pronouns' and v['scope']==f['scope']
                         and v['anchor']['chapter']==f['anchor']['chapter']
                         and cast.family(v['mention'])==family),None)
-        if (p['source']=='en' and f['field']=='agreement' and family is not None
-                and cast.family(f['mention'])==family and alternate):
+        if (p['source']=='en' and f['field']=='agreement' and family is not None and alternate
+                and (cast.family(f['mention'])==family or
+                     not verified and cast.family(f['mention']) is None and f['anchor']==alternate['anchor'])):
             supported.append(dict(f,anchor=alternate['anchor'],mention=alternate['mention']))
         else:
             issues.add('evidence')
             cast.add_fact(questions,f)
     # Keep disputed model additions visible for manual review only. Never copy them into the snapshot.
-    card['questions']=questions['facts']
+    if verified:
+        card['questions']=questions['facts']
     for field in ('agreement','pronouns','number'):
         facts=[f for f in supported if f['field']==field]
         if not facts:
@@ -430,6 +438,15 @@ def proposed(p,d,person,owners,chapters):
             continue
         else:
             value=next(iter(vals))
+        history=[v for v in p['facts'] if v['field']==field]
+        limits=[v for v in history if v['scope']!='book']
+        if verified and limits:
+            # A different witness must not move a deliberate exception to another scene.
+            facts=[f for f in facts if any(v['anchor']==f['anchor'] or
+                   v['scope']=='chapter' and v['anchor']['chapter']==f['anchor']['chapter'] for v in limits)]
+            if not facts or vals!={f['value'] for f in facts}:
+                issues.add('conflict')
+                continue
         if field=='agreement':
             from character_prepare import AGREEMENT
             value=AGREEMENT[value]
@@ -446,19 +463,20 @@ def proposed(p,d,person,owners,chapters):
                 card['evidence'].append(e)
         chs={a['chapter'] for a in evidence}
         # Never extend a disputed or time-bounded property over the whole novel.
-        history=[v for v in p['facts'] if v['field']==field]
         conflicting=any((cast.family(v['value']) not in {cast.family(x) for x in vals} if field=='pronouns'
                          else v['value'] not in vals) for v in history)
         if conflicting:
             issues.add('conflict')
-        whole=(not conflicting and all(f['scope']=='book' for f in facts) and not card.get('nameScoped')
-               and not any(v['scope']=='chapter' for v in history))
-        record={'value':value,'author':'verification','from':1 if whole else min(chs),'to':len(chapters) if whole else max(chs)}
-        if not whole and (conflicting or len(chs)>1 or any(f['scope']=='passage' for f in facts) or card.get('nameScoped')):
+        # A card-wide verdict cannot silently lift an explicit limit on one field.
+        scopes={v['scope'] for v in facts+history}
+        whole=not conflicting and not card.get('nameScoped') and scopes=={'book'}
+        record={'value':value,'from':1 if whole else min(chs),'to':chapter_count if whole else max(chs)}
+        if verified:
+            record['author']='verification'
+        if not whole and (conflicting or len(chs)>1 or 'passage' in scopes or card.get('nameScoped')):
             record['spans']=evidence
         record['scope']='book' if whole else 'passage' if record.get('spans') else 'chapter'
         card['facts'][field]=record
-    return card,issues
 
 
 def save(conn,book,cid,target,person,proposal,chapters,journal,assigned):

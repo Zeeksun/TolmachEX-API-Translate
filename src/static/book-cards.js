@@ -120,7 +120,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             name=field(character('name'),card.name);aliases=field(character('aliases'),card.aliases.join('\n'),true);
         } else if(card.aliases.length) detail.append(el('p',card.aliases.join(' · ')));
         for(const [k,f] of Object.entries(card.facts)) {
-            const label=character(k)+(f.from?' · § '+f.from+'–'+f.to:'')+(f.override?' · '+character('override'):'')+(f.spans?' · '+character('passage'):'');
+            const label=character(k)+(f.scope==='book'?' · '+character('book'):f.from?' · § '+f.from+'–'+f.to:'')+(f.override?' · '+character('override'):'')+(f.spans?' · '+character('passage'):'');
             if(k==='identity' && !group){
                 const box=el('details','');box.append(el('summary',character('additional')),el('p',label+' · '+displayFact(k,f.value)));
                 detail.append(box);continue;

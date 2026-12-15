@@ -391,6 +391,14 @@ def change(conn, book_id, action, payload, *, new_id=None):
                 prior = cards[item]['facts'].get(key)
                 if prior and dict(prior, author='user') == fact:
                     fact['author'] = prior['author']
+                if prior and prior.get('spans') and not fact.get('spans'):
+                    # In older manual cards the range may be the only copy of the proof.
+                    for anchor in prior['spans']:
+                        evidence=dict(anchor,field=key)
+                        if evidence not in validated['evidence']:
+                            validated['evidence'].append(evidence)
+            if len(validated['evidence'])>10000:
+                raise CharacterError('evidence')
         record = dump(validated)
         if action == 'create':
             item = new_id or uuid.uuid4().hex

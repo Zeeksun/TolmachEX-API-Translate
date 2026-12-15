@@ -8,7 +8,8 @@ from glossary_progress import GlossaryProgress, ProgressError
 
 from character_store import attach_overlays, CharacterError, book_row, collection, digest, dump, load_cards, register, shared_cards
 
-RULE_VERSION = 6
+RULE_VERSION = 7
+OVERRIDE_PRIORITY = 7
 REFERENCE_HEADER = 'Character references for agreement. Preserve the visible designation and the speaker’s wording. Do not reveal identities.\n'
 
 SCHEMA = (
@@ -113,12 +114,15 @@ def with_canon(conn, book, cid, local):
     return local+extra
 
 
-def priority(card, fact, count):
+def priority(card, fact, count, rules):
     from character_store import restricted
     narrow = restricted(fact,count)
     specificity = 2 if fact.get('spans') else int(narrow)
     if fact.get('override'):
-        return 6 + specificity
+        return OVERRIDE_PRIORITY + specificity
+    if rules>=7 and card.get('inherited'):
+        # A local limit describes where a fact holds, not permission to replace canon.
+        return 6
     if narrow:
         return 3 + specificity
     if card.get('inherited') or fact.get('author')=='user':
@@ -267,7 +271,7 @@ def card_changes(conn, frozen):
 class Scenes:
     def __init__(self, snapshot, chapters, chunks, chapter_map):
         compatible(snapshot)
-        if snapshot['rules'] not in (1, 2, 3, 4, 5, RULE_VERSION) or digest(chapters) != snapshot['textHash']:
+        if snapshot['rules'] not in (1, 2, 3, 4, 5, 6, RULE_VERSION) or digest(chapters) != snapshot['textHash']:
             raise CharacterError('source_changed',409)
         self.snapshot = snapshot
         self.chapter_count = len(chapters)
@@ -392,7 +396,7 @@ class Scenes:
                         continue
                     if fact.get('from',chapter) <= chapter <= fact.get('to',chapter):
                         if self.snapshot['rules']>=6:
-                            rank = priority(card,fact,self.chapter_count)
+                            rank = priority(card,fact,self.chapter_count,self.snapshot['rules'])
                             if rank < ranks[field]:
                                 continue
                             if rank > ranks[field]:
@@ -401,6 +405,13 @@ class Scenes:
                                 ranks[field]=rank
                         values[field].add(fact['value'])
                         sources[field].append((card['id'],field))
+            if self.snapshot['rules']>=7 and ranks['agreement']>=OVERRIDE_PRIORITY and values['pronouns']:
+                # An explicit neutral exception must not leak gender via the pronoun hint.
+                from character_prepare import AGREEMENT
+                from character_catalog import family
+                if (values['agreement'] & {'neutral',AGREEMENT['neutral']} and
+                        any(family(word) in (0,1) for v in values['pronouns'] for word in re.findall(r'\w+',v))):
+                    values.pop('pronouns')
             candidates.append((root, forms, values, sources, {}))
 
         # Give all grounded speakers their agreement information before

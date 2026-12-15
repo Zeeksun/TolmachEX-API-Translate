@@ -2,10 +2,123 @@
 import json
 import sqlite3
 
+import pytest
+
 import character_context as context
 import character_store as store
 import shared_glossary
 from test_character_database import PAIR, character_project, create, enroll, manager, view  # noqa: F401
+
+
+@pytest.mark.parametrize('manual',[True,False])
+def test_wolfe_from_cast_to_translation_and_next_book(project,monkeypatch,manual):
+    from test_character_catalog import submit, person, card, fact, form
+    import character_catalog as cast
+    client,path=project
+    series='Trilogy'
+    manager(client,'create',series)
+    chunks=['Jackson Wolfe waited.', 'Jackson Wolfe said he would stay.', 'Jackson Wolfe returned.',
+            'Captain Wolfe called Alyson Winters.', 'Stevenson nodded.', 'Rauven listened.']
+    raw=[fact('he','s2'),dict(fact('he','s2'),field='agreement',value='masculine'),
+         dict(fact('Jackson Wolfe'),field='number',value='singular')]
+    people=[person('Jackson Wolfe',facts=raw,forms=[form('Captain Wolfe','s4','title')]),
+            person('Alyson Winters','s4'),person('Stevenson','s5'),person('Rauven','s6')]
+    def accept(page,post):
+        wolf=next(g for g in page['groups'] if g['name']=='Jackson Wolfe')
+        assert all(f['scope']=='book' and 'spans' not in f for f in wolf['card']['facts'].values())
+        post('/cards',dict(action='accept',items={wolf['id']:wolf['etag']},resolve=True,
+                           job=page['job'],collection=page['collection'],card=wolf['card']))
+    def answers(packet):
+        out=[]
+        for i,p in packet['projects'].items():
+            if p['name']=='Jackson Wolfe':
+                assert not manual
+                out.append(card(i,'s2','he','masculine',['he'],[form('Captain Wolfe','s4','title')],proof=['s1','s2']))
+            else:
+                out.append(card(i,p['anchors'][0]))
+        if manual:
+            assert len(out)==3
+            out.append(card('p4','s1',gender='feminine'))
+        return out
+    book,_,page,report,post=submit(project,monkeypatch,' '.join(chunks),people,answers,
+                                  shared=series,before_review=accept if manual else None)
+    assert 'per key in projects' in cast.VERIFY and 'Include ALL named persons' not in cast.VERIFY
+    assert report['issues']==({'foreign_row':1} if manual else {})
+    assert report['approved']==(3 if manual else 4) and report['unresolved']==0
+    assert not page['groups'] and len(page['cards'])==4
+    wolf=next(c for c in page['cards'] if c['name']=='Jackson Wolfe')
+    expected={'agreement','pronouns','number'}
+    assert set(wolf['facts'])==expected
+    assert {q['field'] for q in wolf['evidence']} >= expected
+    assert all(f['scope']=='book' and f['author']==('user' if manual else 'verification')
+               for f in wolf['facts'].values())
+    def check_translation(item,parts):
+        with store.connection(path) as db:
+            row=store.book_row(db,item)
+            chapters=json.loads(row['chapters'])
+            db.execute("INSERT INTO translations(id,filename,source_lang,target_lang,model,status) VALUES(301,'test','en','ru','local','in_progress')")
+            snap=context.freeze(db,301,row['fingerprint'],'en','ru','Trial',chapters,(series,'en','ru'),[])
+            scenes=context.Scenes(snap,chapters,parts,[0]*len(parts))
+            for i,chunk in enumerate(parts):
+                hint,refs=scenes.select(i,chunk,'','')
+                assert 'masculine' in hint and 'singular' in hint and '"he"' in hint
+                assert {k for ref in refs for _,k in ref['facts']}==expected
+                assert 'Captain' not in hint
+            db.rollback()
+    check_translation(book,[chunks[0],'Jackson Wolfe said',chunks[2]])
+    def update(state):
+        result=post('/publish',dict(stamp=state['publishStamp'],revision=state['revision'],
+                    collection=dict(id=state['collection'],revision=state['collectionRevision'])))
+        assert result==state['comparison'] and not result['conflicts']
+        return result
+    assert update(page)['added']==4
+    saved=client.get(f'/api/characters/books/{book}/preparation/cards',query_string={'shared':series}).json
+    assert update(saved)['unchanged']==4
+    shared=next(c['common'] for c in saved['cards'] if c['id']==wolf['id'])
+    assert set(shared['facts'])==expected and 'Captain Wolfe' not in shared['aliases']
+    sequel='Jackson Wolfe opened the door.'
+    check_translation(enroll(client,sequel),[sequel])
+
+
+def test_beta10_manual_spans_survive_until_explicit_edit(project):
+    client,path=project
+    first='Ren came.'
+    text=first+' Ren answered.'
+    book=enroll(client,text)
+    proof=dict(chapter=1,offset=0,quote=first)
+    item=create(client,book,facts={'number':dict(value='singular',spans=[proof]),
+                                  'pronouns':dict(value='he',scope='passage',spans=[proof])})
+    def edit(change):
+        state=view(client,book)
+        old=state['cards'][0]
+        change(old)
+        assert client.post(f'/api/characters/books/{book}/save',
+                           json=dict(id=item,revision=state['revision'],card=old)).status_code==200
+        return view(client,book)['cards'][0]
+    same=edit(lambda c:c['aliases'].append('R'))
+    assert same['facts']['number']['spans']==[proof] and not same['evidence']
+    saved=edit(lambda c:c['facts'].update(number=dict(value='singular',scope='book')))
+    assert not store.restricted(saved['facts']['number'],1)
+    assert saved['evidence']==[dict(proof,field='number')]
+    assert saved['facts']['pronouns']==same['facts']['pronouns']
+
+
+def test_neutral_exception_and_canon_keep_v6_snapshot_semantics():
+    text=['Ren enters.', 'Ren leaves.', 'Ren waits.']
+    base=dict(name='Ren',aliases=[],evidence=[])
+    shared=dict(base,id='canon',inherited=True,parent='L',
+                facts={'agreement':dict(value='masculine'),'pronouns':dict(value='he/his'),'number':dict(value='singular')})
+    local=dict(base,id='L',facts={'agreement':{'value':'neutral','from':2,'to':2,'scope':'chapter'}})
+    def hint(rules,i=1):
+        snap=dict(cards=[local,shared],rules=rules,textHash=store.digest(text),canonical={})
+        return context.Scenes(snap,text,text,[0,1,2]).select(i,text[i],'','')[0]
+    assert 'neutral' in hint(6) and 'he/his' in hint(6)
+    assert 'masculine' in hint(context.RULE_VERSION)
+    local['facts']['agreement']['override']=True
+    masked=hint(context.RULE_VERSION)
+    assert 'neutral' in masked and 'singular' in masked and 'he/his' not in masked
+    assert 'he/his' in hint(6)
+    assert all('masculine' in hint(context.RULE_VERSION,i) for i in [0,2])
 
 
 def test_exception_applies_only_inside_its_scope():

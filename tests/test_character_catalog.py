@@ -33,7 +33,7 @@ def card(i,at='s1',word='',gender='unknown',pronouns=(),forms=(),scope='book',**
     return {**data,**overrides}
 
 
-def submit(project,mp,source,people,answers,local=(True,True),shared='',book=None):
+def submit(project,mp,source,people,answers,local=(True,True),shared='',book=None,before_review=None):
     client,path=project
     book=book or enroll(client,source)
     cid=(view(client,book,shared)['collection'] or {}).get('id','')
@@ -80,6 +80,8 @@ def submit(project,mp,source,people,answers,local=(True,True),shared='',book=Non
         post('/start',dict(config,provider='ollama' if local[0] else 'custom_api',collection=cid,model='cast-model'))
         await_job(client,route+('?shared='+shared if shared else ''),'completed')
         before=client.get(route+'/cards',query_string={'shared':shared}).json
+        if before_review:
+            before_review(before,post)
         plan=post('/verification/preview',verify)
         assert plan['requests']==1,plan
         r=post('/verification/start',dict(verify,collection=cid,stamp=plan['stamp']))
@@ -100,6 +102,45 @@ def finish_any(path,job):
             break
         time.sleep(.025)
     pytest.fail('verification did not commit '+str(state)[:80])
+
+
+@pytest.mark.parametrize('limited',['chapter','passage'])
+def test_stable_late_grammar_does_not_lift_a_pronoun_limit(limited):
+    import character_card_review as review
+    chapters=['Robin arrived.', 'Robin said she would stay.', 'Robin returned.']
+    anchor=dict(chapter=2,offset=0,quote=chapters[1])
+    facts=[dict(field=k,value=v,mention=w,anchor=anchor,scope=limited if k=='pronouns' else 'book')
+           for k,v,w in [('pronouns','she','she'),('agreement','feminine','she'),('number','singular','Robin')]]
+    p=dict(name='Robin',source='en',forms=[],facts=facts,evidence=[anchor],passages=[anchor])
+    manual,_=cast.projected(p,dict(sourceLanguage='en',chapterCount=3),{'robin':{'r'}},'r')
+    auto=dict(name='Robin',aliases=[],facts={},evidence=[])
+    issues=set()
+    review.apply_grammar(p,[dict(f,scope='book') for f in facts],p,[],auto,issues,3,verified=True)
+    assert not issues
+    for saved in [manual,auto]:
+        assert saved['facts']['pronouns']['scope']==limited
+        assert store.restricted(saved['facts']['pronouns'],3)
+        assert all(not store.restricted(saved['facts'][k],3) for k in ('agreement','number'))
+        snap=dict(cards=[dict(saved,id='r',parent=None)],rules=context.RULE_VERSION,canonical={},
+                  textHash=store.digest(chapters))
+        scenes=context.Scenes(snap,chapters,chapters,[0,1,2])
+        for i,chunk in enumerate(chapters):
+            hint=scenes.select(i,chunk,'','')[0]
+            assert 'feminine' in hint and 'singular' in hint
+            assert ('"she"' in hint)==(i==1)
+    other=dict(chapter=3,offset=0,quote='Robin said she would leave.')
+    unresolved=dict(facts={},evidence=[])
+    review.apply_grammar(p,[dict(facts[0],anchor=other,scope='book')],p,[],unresolved,issues,3,verified=True)
+    assert 'conflict' in issues and 'pronouns' not in unresolved['facts']
+
+
+def test_manual_draft_excludes_rival_witness(project,monkeypatch):
+    text='Paul Lane watched Zoe as she signed.'
+    people=[person('Paul Lane',facts=[fact('she'),dict(fact('she'),field='agreement',value='feminine'),
+                                      dict(fact('Paul Lane'),field='number',value='singular')]),person('Zoe')]
+    _,before,_,_,_=submit(project,monkeypatch,text,people,[card('p1'),card('p2')])
+    paul=next(g for g in before['groups'] if g['name']=='Paul Lane')
+    assert 'evidence' in paul['issues'] and set(paul['card']['facts'])=={'number'}
 
 
 @pytest.mark.parametrize('local',[(True,True),(True,False),(False,True),(False,False)])
