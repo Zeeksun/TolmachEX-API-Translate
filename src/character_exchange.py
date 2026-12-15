@@ -34,11 +34,13 @@ def records(conn, scope):
 def export(conn, query):
     conn.execute('BEGIN')
     scope,_,_=target(conn,query)
-    return {'format':FORMAT,'version':1,'scope':scope,'cards':records(conn,scope)}
+    cards=records(conn,scope)
+    extended=any('scope' in f or f.get('override') for c in cards for f in c['facts'].values())
+    return {'format':FORMAT,'version':2 if extended else 1,'scope':scope,'cards':cards}
 
 
 def checked_packet(packet, scope, chapters):
-    if not isinstance(packet,dict) or packet.get('format')!=FORMAT or packet.get('version')!=1:
+    if not isinstance(packet,dict) or packet.get('format')!=FORMAT or packet.get('version') not in (1,2):
         raise store.CharacterError('invalid')
     origin=packet.get('scope')
     if not isinstance(origin,dict) or any(scope[k]!=origin.get(k) for k in ('kind','source','target')):
@@ -62,7 +64,9 @@ def checked_packet(packet, scope, chapters):
         body=store.validate(store.without_descriptions(record),chapters if chapters is not None else [''])
         if scope['kind']=='shared':
             for fact in body['facts'].values():
-                fact.pop('from');fact.pop('to')
+                if fact.get('override') or store.restricted(fact,1):
+                    raise store.CharacterError('invalid')
+                fact.pop('from');fact.pop('to');fact.pop('scope',None)
         incoming[key]={'id':key,'parent':identity(record['parent']) if record['parent'] is not None else None,**body}
     for record in incoming.values():
         parents=set()
@@ -87,6 +91,14 @@ def imported(conn, query, payload, apply):
         key=uuid.uuid5(uuid.NAMESPACE_URL,'TolmachEX/'+scope['id']+'/'+origin['id']+'/'+source_id).hex if foreign else source_id
         after={**record,'id':key}
         before=current.get(key)
+        for field,fact in after['facts'].items():
+            old = before and before['facts'].get(field)
+            # Ignore incoming authority. Preserve the trusted local provenance
+            # only if the saved value and its applicability coincide.
+            if old and dict(old,author='user',protected=True)==fact:
+                after['facts'][field]=old
+            else:
+                fact['author']='import'
         preview.append({'id':key,'state':'new' if before is None else 'same' if before==after else 'changed',
                         'before':before,'after':after,
                         'homonym': before is None and any(c['name'].casefold()==after['name'].casefold() for c in current.values())})

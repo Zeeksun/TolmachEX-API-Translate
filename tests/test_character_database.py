@@ -128,7 +128,17 @@ def test_scopes_copy_switch_archive_and_recreate(project):
     assert len(visible)==1 and not visible[0].get('bindingConflict')
     assert client.post(f'/api/characters/books/{one}/save',json={'id':local,'revision':1,
                        'card':{'name':'Ren','facts':{'agreement':{'value':'clarified'}}}}).status_code==200
-    publish(client,one,local,'Renamed')
+    # A renamed collection still protects existing user facts on the legacy route.
+    url=f'/api/characters/books/{one}/sync/'
+    preview=client.post(url+'preview?shared=Renamed',json={'id':local}).json
+    assert preview['conflicts'][0]['fields']==['agreement']
+    assert client.post(url+'apply?shared=Renamed',json={'id':local,'confirmation':preview['confirmation']}).status_code==409
+    params={**PAIR,'name':'Renamed'}
+    data=client.get('/api/characters/shared',query_string=params).json
+    assert data['cards'][0]['facts']['agreement']['value']=='женский род'
+    assert client.post('/api/characters/shared/save',query_string=params,json={
+        'id':data['cards'][0]['id'],'collection':data['collection'],
+        'card':{'name':'Ren','facts':{'agreement':{'value':'clarified'}}}}).status_code==200
     assert view(client,two,'Renamed')['cards'][0]['facts']['agreement']['value']=='clarified'
     assert view(client,two,'Copied')['cards'][0]['facts']['agreement']['value']=='женский род'
     assert not view(client,two,'Fresh')['cards']

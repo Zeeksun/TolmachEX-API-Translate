@@ -127,6 +127,88 @@ def provider(body,key_lookup):
     return {'provider':backend,'model':model,'protocol':cast.PROTOCOL},local
 
 
+def attach_questions(conn,job,groups):
+    pending={g['id']:g for g in groups if 'unresolved' in g['issues']}
+    if not pending:
+        return
+    resolved={(i,w) for i,w in conn.execute(
+        'SELECT proposal,witness FROM character_witness_decisions WHERE job=?',(job,))}
+    for body,ids in conn.execute("""SELECT v.report,json_group_array(s.proposal)
+            FROM character_verify_seen s JOIN character_verifications v ON v.id=s.run
+            WHERE s.job=? AND v.report IS NOT NULL AND v.state!='undone' GROUP BY s.run""",(job,)):
+        reviewed=pending.keys() & set(json.loads(ids))
+        if not reviewed:
+            continue
+        for d in json.loads(body)['decisions']:
+            ident=d['project']
+            if ident not in reviewed:
+                continue
+            g=pending[ident]
+            questions=[]
+            for fact in d['grammar']:
+                if fact['applied'] or not fact.get('quote'):
+                    continue
+                witness=store.digest([g['target'],fact])
+                if (ident,witness) not in resolved:
+                    questions.append(dict(fact,witness=witness))
+            g['questions']=questions
+            g['otherIssues']=d['reason']!='evidence' or any(
+                not f['applied'] and not f.get('quote') for f in d['grammar'])
+
+
+def decide_witness(conn,book,shared,data):
+    conn.execute('BEGIN IMMEDIATE')
+    row,cid,job=preparation.find(conn,book,shared)
+    if not job or job['id']!=data.get('job') or job['state']!='completed':
+        raise store.CharacterError('stale',409)
+    detail,groups=drafts.review(conn,book,shared,job['id'])
+    if detail['collection']!=data.get('collection') or detail['revision']!=data.get('revision'):
+        raise store.CharacterError('stale',409)
+    if any(lock['local'] for lock in detail['locks']):
+        raise store.CharacterError('locked',409)
+    attach_questions(conn,job['id'],groups)
+    group=next((g for g in groups if g['id']==data.get('proposal') and g['etag']==data.get('etag')),None)
+    if not group:
+        raise store.CharacterError('stale',409)
+    question=next((q for q in group.get('questions',[]) if q['witness']==data.get('witness')),None)
+    card=next((c for c in detail['cards'] if c['id']==group['target'] and not c.get('inherited')),None)
+    if not question or not card:
+        raise store.CharacterError('stale',409)
+    decision=data.get('decision')
+    if decision not in ('accept','reject'):
+        raise store.CharacterError('invalid')
+    if decision=='accept':
+        field,value=question['field'],question['value']
+        anchor={k:question[k] for k in ('chapter','offset','quote')}
+        previous=card['facts'].get(field)
+        if field=='agreement':
+            value=preparation.AGREEMENT.get(value,value)
+        if previous:
+            actual=previous['value']
+            supported=character_publish.equivalent(field,value,actual) or (
+                field=='pronouns' and character_publish.forms(value)<=character_publish.forms(actual))
+            if not supported:
+                raise store.CharacterError('protected',409)
+        else:
+            card['facts'][field]={'value':value,'scope':'passage','spans':[anchor],
+                                  'from':anchor['chapter'],'to':anchor['chapter']}
+        evidence=dict(anchor,field=field)
+        if evidence not in card['evidence']:
+            card['evidence'].append(evidence)
+        body=store.validate(card,json.loads(row['chapters']))
+        for k,f in body['facts'].items():
+            f['author']=card['facts'][k].get('author','user')
+        conn.execute('UPDATE character_cards SET body=? WHERE id=?',(store.dump(body),card['id']))
+        conn.execute('DELETE FROM character_verify_marks WHERE card=?',(card['id'],))
+    conn.execute('INSERT INTO character_witness_decisions VALUES(?,?,?,?)',
+                 (job['id'],group['id'],question['witness'],decision))
+    if len(group['questions'])==1 and not group['otherIssues']:
+        conn.execute("UPDATE character_proposals SET state='accepted' WHERE id=? AND job=?",
+                     (group['id'],job['id']))
+    conn.execute('UPDATE character_books SET revision=revision+1 WHERE id=?',(book,))
+    return {'ok':True}
+
+
 def routes(api,db_path,key_lookup,shutdown):
     import character_verification as verification
     import character_verify_api
@@ -158,11 +240,16 @@ def routes(api,db_path,key_lookup,shutdown):
             book = row['id'] if row else None
             local = conn.execute('''SELECT count(*) FROM character_cards WHERE book_id=? AND parent IS NULL
                                     AND id NOT IN (SELECT id FROM character_archived_cards)''', (book,)).fetchone()[0]
-            inherited = conn.execute(
-                '''SELECT count(*) FROM character_shared_cards
-                   WHERE collection_id=? AND (? IS NULL OR origin_book IS NOT ? OR NOT EXISTS
-                   (SELECT 1 FROM character_cards WHERE id=origin_card))''', (cid, book, book),
-            ).fetchone()[0]
+            # Count a linked pair once, including overlays from subsequent books.
+            series=conn.execute('SELECT count(*) FROM character_shared_cards WHERE collection_id=?',(cid,)).fetchone()[0]
+            inherited=series
+            if book and cid:
+                origins=conn.execute("""SELECT id,origin_book AS originBook,origin_card AS originCard
+                    FROM character_shared_cards WHERE collection_id=? AND origin_book=?""",(cid,book))
+                links=store.links_for(conn,book,cid,origins)
+                local_ids={r[0] for r in conn.execute("""SELECT id FROM character_cards WHERE book_id=?
+                    AND id NOT IN (SELECT id FROM character_archived_cards)""",(book,))}
+                inherited-=len({v for k,v in links.items() if v and k in local_ids})
             job = conn.execute('SELECT id,state,reason,profile FROM character_preparations WHERE book=? AND collection=?',
                                (book, cid)).fetchone()
             pending = conn.execute("SELECT count(*) FROM character_proposals WHERE job=? AND state='pending'",
@@ -191,7 +278,6 @@ def routes(api,db_path,key_lookup,shutdown):
                 busy=False
             terms=conn.execute('SELECT count(*) FROM shared_glossary_terms WHERE name=? AND source_lang=? AND target_lang=?',
                                (shared,source,target)).fetchone()[0]
-            series=conn.execute('SELECT count(*) FROM character_shared_cards WHERE collection_id=?',(cid,)).fetchone()[0]
             return jsonify(book=book,collection=cid,cards=local+inherited,pending=pending,locked=bool(locked),
                            terms=terms,series=series,state=state,progress=progress,busy=busy,
                            verification=verification.progress(conn,db_path(),verification.latest(conn,book,cid)))
@@ -203,6 +289,25 @@ def routes(api,db_path,key_lookup,shutdown):
             conn.execute('BEGIN')
             return jsonify(preparation.view(db_path(),conn,book_id,request.args.get('shared'),page))
 
+    @api.post(path+'/link')
+    def link(book_id):
+        with store.connection(db_path()) as conn:
+            return jsonify(character_publish.link(conn,book_id,request.args.get('shared'),payload()))
+
+    @api.post(path+'/witness')
+    def witness(book_id):
+        with store.connection(db_path()) as conn:
+            return jsonify(decide_witness(conn,book_id,request.args.get('shared'),payload()))
+
+    def publication(conn,detail,shared,groups,**options):
+        # Unapproved projects without a card are skipped in both the preview and the receipt.
+        known={c['id'] for c in detail['cards']}
+        detail['pendingDigest']=store.digest([(g['id'],g['etag']) for g in groups])
+        report=character_publish.project(conn,detail,shared,**options)
+        if report is not None and options.get('only') is None:
+            report['skipped']+=sum((g['target'] or g['id']) not in known for g in groups)
+        return report
+
     @api.post(path+'/publish')
     def publish_cards(book_id):
         shared = request.args.get('shared')
@@ -213,17 +318,15 @@ def routes(api,db_path,key_lookup,shutdown):
             conn.execute('BEGIN IMMEDIATE')
             _, cid, job = preparation.find(conn,book_id,shared)
             groups = []
-            if job and job['state']=='completed' and 'id' not in data:
+            if job and job['state']=='completed':
                 detail, groups = drafts.review(conn,book_id,shared,job['id'])
             else:
                 detail = store.details(conn,book_id,shared)
             if (data.get('collection')!=detail['collection'] or data.get('revision')!=detail['revision']
                     or 'id' in data and not isinstance(data['id'],str)):
                 raise store.CharacterError('stale',409)
-            result = character_publish.project(conn,detail,shared,apply=True,only=data.get('id'),
-                                               notes=data.get('publishNotes') is True and 'id' in data)
-            known = {c['id'] for c in detail['cards']}
-            result['skipped'] += sum((g['target'] or g['id']) not in known for g in groups)
+            result = publication(conn,detail,shared,groups,apply=True,only=data.get('id'),
+                                               notes=data.get('publishNotes') is True and 'id' in data,stamp=data.get('stamp'))
             return jsonify(result)
 
     @api.get(path+'/cards')
@@ -235,19 +338,7 @@ def routes(api,db_path,key_lookup,shutdown):
             if job and job['state']=='completed':
                 detail,groups=drafts.review(conn,book_id,shared,job['id'])
                 if groups and json.loads(job['profile']).get('protocol')==cast.PROTOCOL:
-                    # Only the last answer about this project can explain a pending addition.
-                    pending={g['id']:g for g in groups if 'unresolved' in g['issues']}
-                    if pending:
-                        for body,ids in conn.execute('''SELECT v.report,json_group_array(s.proposal)
-                                FROM character_verify_seen s JOIN character_verifications v ON v.id=s.run
-                                WHERE s.job=? AND v.report IS NOT NULL AND v.state!='undone' GROUP BY s.run''',(job['id'],)):
-                            reviewed=pending.keys() & set(json.loads(ids))
-                            if reviewed:
-                                for decision in json.loads(body)['decisions']:
-                                    i=decision['project']
-                                    if i in reviewed:
-                                        pending[i]['questions']=[f for f in decision['grammar']
-                                                                 if not f['applied'] and f.get('quote')]
+                    attach_questions(conn,job['id'],groups)
                 for group in groups:
                     group.pop('rows',None)
                     advice=conn.execute('SELECT body FROM character_advice WHERE job=? AND signature=?',(job['id'],group['adviceKey'])).fetchone()
@@ -265,10 +356,12 @@ def routes(api,db_path,key_lookup,shutdown):
                 card['partial']=card['id'] in partial
             reports=[dict(id=i,state=state,report=json.loads(report)) for i,state,report in conn.execute(
                 "SELECT id,state,json_remove(report,'$.decisions') FROM character_verifications WHERE book=? AND collection=? AND report IS NOT NULL ORDER BY rowid DESC",(book_id,cid))]
-            character_publish.project(conn,detail,shared)
-            return jsonify(collection=cid,collectionRevision=(detail['collection'] or {}).get('revision'),
+            comparison=publication(conn,detail,shared,groups)
+            cards=detail['cards']
+            return jsonify(locks=detail['locks'],comparison=comparison,publishStamp=detail.get('publishStamp'),
+                           termRevision=detail.get('termRevision'),collection=cid,collectionRevision=(detail['collection'] or {}).get('revision'),
                            job=job['id'] if job else None,groups=groups,reports=reports,
-                           cards=detail['cards'],revision=detail['revision'],chapters=detail['chapterCount'])
+                           cards=cards,revision=detail['revision'],chapters=detail['chapterCount'])
 
     @api.post(path+'/cards')
     def decide_cards(book_id):

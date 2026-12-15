@@ -456,6 +456,7 @@ def proposed(p,d,person,owners,chapters):
         record={'value':value,'author':'verification','from':1 if whole else min(chs),'to':len(chapters) if whole else max(chs)}
         if not whole and (conflicting or len(chs)>1 or any(f['scope']=='passage' for f in facts) or card.get('nameScoped')):
             record['spans']=evidence
+        record['scope']='book' if whole else 'passage' if record.get('spans') else 'chapter'
         card['facts'][field]=record
     return card,issues
 
@@ -490,6 +491,8 @@ def save(conn,book,cid,target,person,proposal,chapters,journal,assigned):
                         continue
                     old['value']='/'.join(v for group in cast.PRONOUNS for v in group if v in forms)
                     continue
+            if k=='pronouns' and set(f['value'].split('/'))<=set(old['value'].split('/')):
+                continue
             if old['value']!=f['value']:
                 problems.add('conflict')
             continue
@@ -523,6 +526,44 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
     people={i:dict(id=i,name=p['name'],distinct=p['distinct']) for i,p in entries(conn,job['id']).items()}
     people.update({i:dict(id=i,name=c['name'],card=c) for i,c in choices.items()})
     incoming={p['project']:(p,answers[p['project']]) for p,answers in packets}
+    # Establish series links only from a review decision with independent evidence.
+    blocked=store.excluded_pairs(conn,book)
+    claims=defaultdict(set)
+    for ident,(p,d) in incoming.items():
+        dest=d.get('target')
+        label=key(p['name'])
+        candidates={c['id'] for c in p['related'] if c['id'] not in p['distinct']
+                    and label in {key(c['name']),*(key(n) for n in c.get('aliases',[]))}}
+        if d['action']=='approve' and not p['target'] and len(candidates)==1:
+            candidate=next(iter(candidates))
+            if candidate in p['nominated'] and choices.get(candidate,{}).get('inherited'):
+                dest=candidate
+                d.update(action='merge',target=dest)
+        if not choices.get(dest,{}).get('inherited'):
+            continue
+        actor=choices[dest]
+        refs=d.get('anchors',[])
+        exact=label==key(actor['name'])
+        direct=sum(visible(p['name'],a['quote']) for a in refs)
+        alias=label in {key(n) for n in actor['aliases']}
+        explicit=any(visible(actor['name'],a['quote']) and
+                     visible(p['name'],re.sub(re.escape(actor['name']),'',a['quote'],flags=re.I)) for a in refs)
+        bridge=any(not generic(v['form']) and key(v['form'])!=label and
+                   any(visible(v['form'],a['quote']) and visible(actor['name'],a['quote']) for a in refs)
+                   for v in d.get('forms',[]))
+        # Two mentions of a bare surname are still only a surname. A name plus an
+        # independently attested alias can also identify a returning mononym.
+        reliable=(exact and (direct>=2 and len(descriptor(actor['name']))>1 or bridge) or not exact and explicit and
+                  (alias or bool(d.get('reason')) or len(descriptor(p['name']))>1))
+        if (not reliable or candidates-{dest} or (ident,dest) in blocked or
+                generic(p['name']) or p['target'] and p['target']!=dest):
+            d.update(action='defer',reason='identity_link')
+        else:
+            claims[dest].add(ident)
+    for owners_for_card in claims.values():
+        if len(owners_for_card)>1:
+            for ident in owners_for_card:
+                incoming[ident][1].update(action='defer',reason='identity_link')
     terminal={}
     # Resolve each proposed identity edge before writing anything. Reject cycles, chains and missing endpoints.
     for ident,(p,d) in incoming.items():
@@ -544,7 +585,12 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
                         value=next((k for k,v in AGREEMENT.items() if v==value),value)
                     existing.add(value)
                 return not proposed_values or not existing or proposed_values==existing
-            if all(compatible(field) for field in ('agreement','number')):
+            stored_pronouns=choices.get(dest,{}).get('facts',{}).get('pronouns',{}).get('value','')
+            proposed_pronouns=values(d,'pronouns')
+            safe_pronouns=(not stored_pronouns or not proposed_pronouns or
+                           {cast.family(v) for v in stored_pronouns.split('/')}==
+                           {cast.family(v) for v in proposed_pronouns})
+            if safe_pronouns and all(compatible(field) for field in ('agreement','number')):
                 terminal[ident]=dest
     owners=defaultdict(set)
     for i,person in people.items():

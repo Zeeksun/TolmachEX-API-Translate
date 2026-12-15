@@ -6,6 +6,8 @@
     <script src="/i18n.js"></script>
     <script src="/update.js" defer></script>
     <script src="/character-preparation.js" defer></script>
+    <link rel="stylesheet" href="/card-fields.css">
+    <script src="/card-fields.js" defer></script>
     <script src="/book-cards.js" defer></script>
     <script src="/character-home.js" defer></script>
     <script src="/character-recheck.js" defer></script>
@@ -931,7 +933,9 @@
                     <div class="character-tools">
                         <span id="characterCollection"></span>
                         <div class="actions">
-                            <a id="openCharacterCards" href="/glossary-manager.html#characters" data-i18n="characters.home_review">Review cards and suggestions</a>
+                            <button type="button" id="openCharacterCards" data-i18n="characters.home_review"></button>
+                            <button type="button" id="sourceCoverage" data-i18n="characters.prep_coverage" hidden></button>
+                            <div id="characterLocks" hidden></div>
                         </div>
                         <span id="characterCounts" class="form-hint" role="status"></span>
                         <div id="characterModels" class="cast-models">
@@ -953,7 +957,7 @@
                         <button type="button" id="acceptBookCards" data-i18n="cards.acceptAll"></button>
                         <button type="button" id="verificationReports" data-i18n="cards.reports" hidden></button>
                         <button type="button" id="compareBookCards" data-i18n="cards.compare"></button>
-                        <button type="button" id="pullBookCards" data-i18n="cards.pull"></button>
+                        <button type="button" id="bookExchange" data-i18n="characters.exchange"></button>
                         <button type="button" id="publishBookCards" data-i18n="cards.publish"></button>
                         <button type="button" id="addBookCard" data-i18n="characters.add"></button>
                         <button type="button" id="verifyBookCards" data-i18n="cards.verify"></button>
@@ -995,7 +999,14 @@
         </form>
 
         <dialog id="bookCardDialog" aria-labelledby="bookCardHeading"><header><h2 id="bookCardHeading"></h2>
-            <button type="button" id="closeBookCard" data-i18n="home.cancel"></button></header>
+            <button type="button" id="closeBookCard" data-i18n="update.close"></button></header>
+                            <details id="char-exchange" hidden><summary data-i18n="characters.exchange"></summary>
+                    <button id="char-exchange-export" type="button" data-i18n="characters.preview_export"></button>
+                    <label><span data-i18n="characters.preview_import"></span> <input type="file" id="char-exchange-file" accept=".json,application/json"></label>
+                    <div id="char-exchange-view"></div>
+                    <label id="char-exchange-cross" hidden><input type="checkbox" id="char-copy-ok"> <span data-i18n="characters.cross_copy"></span></label>
+                    <button type="button" id="char-exchange-action" hidden></button>
+                </details>
             <section id="bookCardDetail"></section><footer id="bookCardActions"></footer></dialog>
         <dialog id="sharedStartReview" aria-labelledby="sharedStartReviewTitle">
             <form method="dialog">

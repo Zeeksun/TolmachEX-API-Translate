@@ -229,6 +229,8 @@ class DesktopServer:
                     db.execute('SELECT state,body FROM character_proposals LIMIT 1').fetchone()
                     db.execute('SELECT state,report,post_stamp FROM character_verifications LIMIT 1').fetchone()
                     db.execute('SELECT state,answer FROM character_verify_packets LIMIT 1').fetchone()
+                    db.execute('SELECT local,shared FROM character_distinct LIMIT 1').fetchone()
+                    db.execute('SELECT job,proposal,witness,decision FROM character_witness_decisions LIMIT 1').fetchone()
         write_json(self.updates.folder / 'boot-ok', {})
 
     def prefs(self):

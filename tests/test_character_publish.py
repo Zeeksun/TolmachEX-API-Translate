@@ -23,9 +23,16 @@ def test_additive_publish_conflict_and_independent_deletion(project):
 
     shared = change('create', card=dict(name='Ren', aliases=['R']), translation='Рен').json['id']
     assert change('save', id=shared, card=dict(name='Ren', aliases=['R'], facts={'number':{'value':'singular'}}),
-                  translation='Рэн').json['id'] == shared
+                  translation='Рэн').status_code == 409
+    assert change('save', id=shared, card=dict(name='Ren', aliases=['R'], facts={'number':{'value':'singular'}}),
+                  translation='Рэн',confirmedTerms={'Ren':'Рен'}).json['id'] == shared
     ren = create(client, book, aliases=['Captain','Admiral','Renny'], facts={
         'pronouns':{'value':'she'}, 'agreement':{'value':'local','spans':[dict(chapter=1,offset=8,quote='Ren')]}})
+    # A name alone no longer silently joins a book record to the series.
+    assert publish(id=ren)['conflicts'][0]['fields']==['name']
+    state=view(client,book,'Series')
+    assert client.post(url+'preparation/link?shared=Series',json=dict(
+        id=ren,target=shared,action='link',collection=state['collection'],revision=state['revision'])).status_code==200
     assert publish(id=ren)['updated']==1
     card, = series()['cards']
     assert card['id']==shared and card['translations']['Ren']=='Рэн'

@@ -206,26 +206,38 @@ def test_preparation_tab_in_edge(project,tmp_path,monkeypatch):
     from test_character_editor import exercise_page
     client,_=project;book=enroll(client,'Ren spoke.')
     monkeypatch.setattr(api,'provider',lambda *_:({'provider':'ollama','model':'mock'},lambda _:json.dumps([proposal()])))
-    html="""<meta charset=utf-8><iframe src="/glossary-manager.html#characters"></iframe><script>
+    base=f'/api/characters/books/{book}/preparation'
+    assert client.post(base+'/start',json={'collection':''}).status_code==200
+    await_job(client,base,'completed')
+    html="""<meta charset=utf-8><iframe src="/"></iframe><script>
     async function run(){
-      const frame=document.querySelector('iframe'),d=frame.contentDocument,el=id=>d.getElementById('char-'+id);
+      const frame=document.querySelector('iframe'),d=frame.contentDocument,el=id=>d.getElementById(id);
       const wait=async f=>{for(let n=0;n<200;n++){if(f())return;await new Promise(r=>setTimeout(r,60));}throw Error('timeout '+f);};
-      await wait(()=>el('book')?.options.length>1);
-      frame.contentWindow.eval("tolmachPrefs.setItem('generalInstructModel','fixture');tolmachPrefs.setItem('useCharacterCards','true')");
-      el('book').value='BOOK';el('book').dispatchEvent(new Event('change'));
-      await wait(()=>!el('preparation').hidden);el('preparation').open=true;
-      await wait(()=>el('prep-progress').textContent);el('prep-start').click();
-      await wait(()=>el('prep-results').querySelector('select'));
-      const panel=el('prep-results').querySelector('details');panel.open=true;
-      const fields=panel.querySelectorAll('select');fields[1].value='neutral';panel.querySelector('button').click();
-      await wait(()=>el('prep-results').querySelector('fieldset p:nth-last-child(2)') || !panel.isConnected);
-      await wait(()=>el('prep-results').querySelector('details select:last-of-type') && !panel.isConnected);
-      const s=el('prep-results').querySelector('select');s.value='new';
-      el('prep-results').querySelector('button').click();
-      await wait(()=>el('list').textContent.includes('Ren'));
+      const dt=new DataTransfer();dt.items.add(new File(['Ren spoke.'],'sample.txt'));
+      el('targetLanguage').value='ru';el('targetLanguage').dispatchEvent(new Event('change'));
+      el('fileInput').files=dt.files;el('fileInput').dispatchEvent(new Event('change'));
+      el('glossaryOptionsBtn').click();
+      await wait(()=>!el('useCharacterCards').disabled && el('bookCardList').querySelector('button'));
+      el('useCharacterCards').click();
+      if(el('sourceCoverage').hidden)throw Error('Missing source coverage');
+      el('sourceCoverage').click();
+      await wait(()=>el('bookCardDetail').textContent.includes('§ 1 [0, 10)'));
+      el('closeBookCard').click();
+      await wait(()=>!el('bookCardDialog').open);await new Promise(r=>setTimeout(r,60));
+      el('openCharacterCards').click();
+      const choice=el('bookCardDetail').querySelector('select');if(choice)choice.value='new';
+      el('bookCardActions').children[1].click();
+      await wait(()=>!el('bookCardDialog').open && el('verifyBookCards').disabled);
+      el('bookCardList').querySelector('button').click();el('bookCardActions').children[0].click();
+      await wait(()=>el('cf-agreement'));el('cf-agreement').value='neutral';
+      el('char-sources').open=true;await wait(()=>el('char-source-text').value.includes('Ren'));
+      el('char-source-text').setSelectionRange(0,3);el('char-anchor').click();
+      if(!el('char-evidence').innerText.includes('Ren'))throw Error('Anchor');
+      el('bookCardActions').children[0].click();
+      await wait(()=>!el('bookCardDialog').open && el('bookCardList').textContent.includes(frame.contentWindow.i18n.t('characters.v_neutral')));
     }
     document.querySelector('iframe').onload=()=>run().then(()=>fetch('/result',{method:'POST',body:'ok'})).catch(e=>fetch('/result',{method:'POST',body:String(e)}));
-    </script>""".replace('BOOK',book)
+    </script>"""
     exercise_page(html,tmp_path)
 
 

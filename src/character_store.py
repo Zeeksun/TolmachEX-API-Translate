@@ -12,7 +12,7 @@ import shared_glossary
 from terminology import TerminologyManager
 
 
-VERSION = 9
+VERSION = 10
 GRAMMAR = ('identity', 'pronouns', 'agreement', 'number')
 FIELDS = (*GRAMMAR, 'address')
 RETIRED = {'character', 'voice'}
@@ -85,6 +85,18 @@ def retire_descriptions(conn):
     conn.execute('DELETE FROM character_draft_views')
 
 
+def add_series_schema(conn):
+    # These decisions belong to a specific pair / witness, not a glossary name.
+    conn.execute("""CREATE TABLE IF NOT EXISTS character_distinct(
+        local TEXT NOT NULL REFERENCES character_cards(id) ON DELETE CASCADE,
+        shared TEXT NOT NULL REFERENCES character_shared_cards(id) ON DELETE CASCADE,
+        PRIMARY KEY(local,shared))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS character_witness_decisions(
+        job TEXT NOT NULL, proposal TEXT NOT NULL, witness TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK(decision IN ('accept','reject')),
+        PRIMARY KEY(job,proposal,witness))""")
+
+
 def migrate(conn, path):
     from character_context import add_schema, extend_draft_locks
     from character_recheck import add_schema as add_recheck_schema
@@ -96,7 +108,7 @@ def migrate(conn, path):
     conn.execute('BEGIN IMMEDIATE')
     try:
         previous = current()
-        if previous not in (0,1,2,3,4,5,6,7,8,VERSION):
+        if previous not in (0,1,2,3,4,5,6,7,8,9,VERSION):
             raise CharacterError('schema',503)
         if previous < VERSION:
             # The write reservation serializes migrations. A separate reader backs
@@ -129,6 +141,7 @@ def migrate(conn, path):
             from character_verification import add_schema as add_verification_schema
             add_verification_schema(conn)
             conn.execute('CREATE TABLE IF NOT EXISTS character_archived_cards(id TEXT PRIMARY KEY)')
+            add_series_schema(conn)
             if 0 < previous <= 8:
                 # Keep the original data. Exclude only unchanged, automatically created cards
                 # with no publication, manual links, or active translation depending on them.
@@ -213,6 +226,15 @@ def validate(body, chapters):
         if type(start) is not int or type(end) is not int or not 1 <= start <= end <= len(chapters):
             raise CharacterError('range')
         facts[key] = {'value': value, 'from': start, 'to': end, 'author': 'user', 'protected': True}
+        scope = fact.get('scope')
+        if scope is not None:
+            if (scope not in ('book','chapter','passage') or
+                    scope=='book' and (start!=1 or end!=len(chapters) or 'spans' in fact) or
+                    scope=='passage' and not fact.get('spans')):
+                raise CharacterError('range')
+            facts[key]['scope'] = scope
+        if fact.get('override') is True:
+            facts[key]['override'] = True
         if 'spans' in fact:
             spans=fact['spans']
             if not isinstance(spans,list) or not spans or len(spans)>10000:
@@ -267,15 +289,39 @@ def load_cards(conn, book_id):
             for row in conn.execute(sql+' ORDER BY rowid', (book_id,))]
 
 
+def restricted(fact, count):
+    return bool(fact.get('spans') or fact.get('scope') in ('chapter','passage')
+                or fact.get('from',1)!=1 or fact.get('to',count)!=count)
+
+
+def excluded_pairs(conn, book):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='character_distinct'").fetchone():
+        return set()
+    return set((a,b) for a,b in conn.execute(
+        'SELECT local,shared FROM character_distinct JOIN character_cards ON id=local WHERE book_id=?',(book,)))
+
+
+def links_for(conn, book, cid, shared):
+    """Origin remains provenance even after the reader corrected the binding."""
+    blocked = excluded_pairs(conn,book)
+    links = {c['originCard']:c['id'] for c in shared if c['originBook']==book
+             and (c['originCard'],c['id']) not in blocked}
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='character_overlays'").fetchone():
+        for local,scope,target in conn.execute(
+                'SELECT local,collection,shared FROM character_overlays WHERE book=?',(book,)):
+            if (local,target) not in blocked:
+                links[local] = target if scope==cid else None
+    return links
+
+
 def attach_overlays(conn, book, collection_id, local, inherited):
-    if not collection_id or not conn.execute("SELECT 1 FROM sqlite_master WHERE name='character_overlays'").fetchone():
-        return
-    roots={c['id']:c for c in local}
-    links=dict(conn.execute('SELECT shared,local FROM character_overlays WHERE book=? AND collection=?',(book,collection_id)))
+    roots = {c['id'] for c in local}
+    links = links_for(conn,book,collection_id,inherited)
+    owners = {v:k for k,v in links.items() if k in roots}
     for card in inherited:
-        owner=links.get(card['id'])
-        if owner in roots:
-            card['parent']=owner
+        if card['id'] in owners:
+            card['parent']=owners[card['id']]
+    return links
 
 
 def annotate_glossary_forms(cards, choices):
@@ -302,17 +348,16 @@ def details(conn, book_id, shared_name=None):
     if shared_name:
         scope = shared_glossary.scope(shared_name, row['source_lang'], row['target_lang'])
         coll = collection(conn, scope)
-        bindings = {r[0] for r in conn.execute(
-            'SELECT origin_card FROM character_shared_cards WHERE origin_book=? AND collection_id<>?',
-            (book_id,coll['id']))}
         inherited = shared_cards(conn, coll['id'])
-        attach_overlays(conn,book_id,coll['id'],cards,inherited)
-        linked = {c['originCard'] for c in inherited if c['originBook'] == book_id}
+        links = attach_overlays(conn,book_id,coll['id'],cards,inherited)
+        excluded = excluded_pairs(conn,book_id)
+        bindings = {local for local,target in conn.execute(
+            """SELECT origin_card,id FROM character_shared_cards WHERE origin_book=? AND collection_id<>?""",
+            (book_id,coll['id'])) if (local,target) not in excluded}
         for card in cards:
-            if card['id'] in bindings and card['id'] not in linked:
+            if not links.get(card['id']) and (card['id'] in bindings or card['id'] in links):
                 card['bindingConflict'] = True
-        local_ids = {c['id'] for c in cards}
-        cards.extend(c for c in inherited if c['originBook'] != book_id or c['originCard'] not in local_ids)
+        cards.extend(c for c in inherited if not c['parent'] or c['parent']!=c['originCard'])
         choices.update((t.source.casefold(), t.target) for t in shared_glossary.load(conn, scope))
     annotate_glossary_forms(cards, choices)
     locks = [dict(r) for r in conn.execute(
@@ -356,6 +401,8 @@ def change(conn, book_id, action, payload, *, new_id=None):
         if any(c['parent']==item for c in cards.values()):
             raise CharacterError('merge',409)
         conn.execute('DELETE FROM character_overlays WHERE local=?',(item,))
+        conn.execute('DELETE FROM character_verify_marks WHERE card=?',(item,))
+        conn.execute("UPDATE character_proposals SET card=NULL WHERE card=? AND state='pending'",(item,))
         conn.execute('DELETE FROM character_cards WHERE id=? AND book_id=?',(item,book_id))
     elif action == 'merge':
         parent = payload.get('parent')
@@ -398,63 +445,36 @@ def copy_collection(conn, source, destination, include):
 
 
 def sync(conn, book_id, target, payload, apply):
-    if not isinstance(payload, dict) or not isinstance(payload.get('id'), str):
+    """Compatibility preview/apply: the old command transfers cards, never terms."""
+    from character_publish import project
+    if not isinstance(payload,dict) or not isinstance(payload.get('id'),str) or not target:
         raise CharacterError('invalid')
     conn.execute('BEGIN IMMEDIATE' if apply else 'BEGIN')
-    book = book_row(conn, book_id)
-    scope = shared_glossary.scope(target, book['source_lang'], book['target_lang'])
-    coll = collection(conn, scope)
-    cards = {c['id']: c for c in load_cards(conn, book_id)}
-    card = cards.get(payload['id'])
-    if card is None or card['parent'] or card.get('nameScoped') or any(c['parent'] == card['id'] for c in cards.values()):
-        raise CharacterError('sync_single', 409)
-    other = conn.execute("""SELECT c.name FROM character_shared_cards s JOIN character_collections c ON c.id=s.collection_id
-                            WHERE s.origin_book=? AND s.origin_card=? AND s.collection_id<>?""",
-                         (book_id, card['id'], coll['id'])).fetchone()
-    existing = shared_cards(conn, coll['id'])
-    current = next((c for c in existing if (c['originBook'], c['originCard']) == (book_id, card['id'])), None)
-    overlay=conn.execute('SELECT collection,shared FROM character_overlays WHERE book=? AND local=?',(book_id,card['id'])).fetchone()
-    if overlay:
-        if overlay[0]!=coll['id']:
-            raise CharacterError('binding_conflict',409)
-        current=next((c for c in existing if c['id']==overlay[1]),None)
-        if current is None:
-            raise CharacterError('stale',409)
-    # An explicit collection copy can contain the same provenance. Publishing
-    # updates only the selected, independently identified copy after preview.
-    if other and current is None:
-        raise CharacterError('binding_conflict', 409)
-    homonyms = [c['id'] for c in existing if c['name'].casefold() == card['name'].casefold() and current is None]
-    # Only book-wide grammatical facts travel between books. Quotes stay anchored to the source book.
-    facts = {k: {'value': f['value'], 'author': 'user', 'protected': True}
-             for k, f in card['facts'].items() if k in GRAMMAR and not f.get('spans') and f['from'] == 1 and f['to'] == len(json.loads(book['chapters']))}
-    if current:
-        facts.update((k,f) for k,f in current['facts'].items() if k == 'address')
-    if payload.get('publishNotes') is True:
-        chapters = len(json.loads(book['chapters']))
-        facts.update((k,{'value':f['value'],'author':'user','protected':True})
-                     for k,f in card['facts'].items() if k == 'address' and not f.get('spans') and f['from']==1 and f['to']==chapters)
-    from character_drafts import context_only
-    if context_only(card['name'],book['source_lang']):
+    detail=details(conn,book_id,target)
+    item=payload['id']
+    cid=detail['collection']['id']
+    card=next((c for c in detail['cards'] if c['id']==item and not c.get('inherited')),None)
+    if not card or card.get('parent') or card.get('nameScoped') or any(
+            c['parent']==item and not c.get('inherited') for c in detail['cards']):
         raise CharacterError('sync_single',409)
-    body = {'name': card['name'], 'aliases': [a for a in card['aliases'] if not context_only(a,book['source_lang'])],
-            'facts': facts, 'evidence': []}
-    if overlay:
-        body['facts']={**current['facts'],**body['facts']}
-        body['aliases']=list(dict.fromkeys([*current['aliases'],*body['aliases']]))
-        body['name']=current['name']
-    token = digest([book_id, book['revision'], coll, card['id'], body])
+    if card.get('bindingConflict'):
+        raise CharacterError('binding_conflict',409)
+    options=dict(only=item,notes=payload.get('publishNotes') is True,independent=True,cards_only=True)
+    result=project(conn,detail,target,**options)
+    if result['skipped']:
+        raise CharacterError('sync_single',409)
+    previous=next((c for c in shared_cards(conn,cid) if c['id']==card.get('sharedId')),None)
+    homonyms=[c['id'] for c in card.get('candidates',[])]
+    proposed=detail.get('proposed') or ({k:previous[k] for k in ('name','aliases','facts','evidence')} if previous else None)
+    token=digest([detail['publishStamp'],item,proposed,homonyms,result])
     if apply:
-        if payload.get('confirmation') != token:
-            raise CharacterError('stale', 409)
-        if conn.execute('SELECT 1 FROM character_runs WHERE book_id=? AND locked=1',(book_id,)).fetchone():
-            raise CharacterError('locked',409)
-        guard_collection(conn, coll['id'])
-        key = current['id'] if current else uuid.uuid4().hex
-        conn.execute("""INSERT INTO character_shared_cards VALUES (?,?,?,?,?)
-                        ON CONFLICT(id) DO UPDATE SET body=excluded.body""", (key, coll['id'], dump(body), book_id, card['id']))
-        conn.execute('UPDATE character_collections SET revision=revision+1 WHERE id=?', (coll['id'],))
-    return {'collection': coll['id'], 'name': scope[0], 'previous': current, 'proposed': body, 'homonyms': homonyms, 'confirmation': token}
+        if payload.get('confirmation')!=token:
+            raise CharacterError('stale',409)
+        if result['conflicts']:
+            raise CharacterError('protected',409)
+        project(conn,detail,target,apply=True,**options)
+    return dict(collection=cid,name=target,previous=previous,proposed=proposed,homonyms=homonyms,
+                confirmation=token,conflicts=result['conflicts'])
 
 
 def guard_collection(conn, cid):

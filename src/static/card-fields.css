@@ -1,0 +1,12 @@
+.card-inputs { display:grid; gap:.65rem; min-width:0; }
+.card-inputs > button { justify-self:start; }
+.card-inputs label { font-size:.8rem; display:block; min-width:0; }
+.card-inputs :is(input:not([type=checkbox]),textarea,select) { width:100%; min-width:0; display:block; margin-top:.22rem; padding:.4rem; box-sizing:border-box; font:inherit; border:1px solid var(--line); border-radius:4px; color:inherit; background:var(--paper); }
+.card-inputs :is(summary,button) { cursor:pointer; font-size:.8rem; }
+.card-inputs .card-pair { display:grid; gap:.4rem; align-items:end; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; margin-bottom:.45rem; }
+.card-inputs .fact-grid { display:grid; gap:.5rem; }
+.card-inputs details { margin:.3rem 0; }
+.card-inputs small { display:block; overflow-wrap:anywhere; }
+#char-exchange-view { max-height:40vh; overflow:auto; overflow-wrap:anywhere; }
+#char-exchange-view pre { white-space:pre-wrap; }
+#char-evidence button { max-width:90%; white-space:normal; overflow-wrap:anywhere; }

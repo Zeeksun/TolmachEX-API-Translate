@@ -10,12 +10,6 @@
     let serial = 0, timer, current = null, currentKey = null, submitting = false;
     const scope = () => new URLSearchParams({...sharedGlossaryPair(), shared:sharedGlossaryName(),
         fingerprint:selectedDocumentFingerprint || ''});
-    const editorUrl = book => {
-        const q = new URLSearchParams({...sharedGlossaryPair(), name:sharedGlossaryName(),
-            fingerprint:selectedDocumentFingerprint || '', review:'1'});
-        if (book) q.set('book',book);
-        return '/glossary-manager.html?' + q + '#characters';
-    };
     async function request(url, init) {
         const response = await fetch(url,init);
         const data = await response.json();
@@ -55,9 +49,6 @@
     modelList.addEventListener('change',modelChoices);
     modelChoices();
     function render() {
-        const url = new URL(editorUrl(current?.book), location.origin);
-        if (current?.collection) url.searchParams.set('collection',current.collection);
-        review.href = url;
         const shared = sharedGlossaryName();
         i18n.write(by('characterCollection'), shared ? i18n.message('characters.home_collection',{name:shared})
             : i18n.message('characters.local'));
@@ -79,7 +70,7 @@
             const counts=panel.counts();
             const groups=state==='completed'?counts.groups:0;
             by('characterCounts').textContent=i18n.t('characters.home_status',{
-                state:i18n.t('characters.prep_'+state),cards:current.cards,pending:groups})+' · '+i18n.t('cards.conflict')+' '+counts.conflicts;
+                state:i18n.t('characters.prep_'+state),cards:counts.cards??current.cards,pending:groups})+' · '+i18n.t('cards.conflict')+' '+counts.conflicts;
             by('seriesCounts').textContent=shared?i18n.t('cards.series',{terms:current.terms,cards:current.series}):'';
         } else by('seriesCounts').textContent='';
         const terms=watchedPreparation?.state==='running';
@@ -197,10 +188,11 @@
                 const failedDraft = await flushWorkspaceGlossarySave();
                 if (!same()) return;
                 if (failedDraft && failedDraft === workspaceGlossaryContext) throw Error(i18n.t('prepare.reason.storage'));
-                const url = new URL(editorUrl(book),location.origin);
-                for(const [k,v] of Object.entries(options))url.searchParams.set(k,v);
-                if (overview.collection) url.searchParams.set('collection',overview.collection);
-                location.assign(url);
+                if(!book)return;
+                const view=overview.book?overview:await request('/api/characters/overview?'+key);
+                if(!same() || view.book!==book)throw Error(i18n.t('characters.stale'));
+                await panel.load(view,key,same);
+                if(same())panel.editLocal(options);
                 return;
             }
             if (!book || overview.locked || ['running','pausing','completed'].includes(overview.state)) return;
@@ -216,9 +208,6 @@
         } finally { submitting = false; render(); changed(); }
     }
     start.addEventListener('click',()=>action(true));
-    review.addEventListener('click',event=>{
-        if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-        event.preventDefault(); action(false);
-    });
+    review.addEventListener('click',()=>panel.review());
     changed();
 })();

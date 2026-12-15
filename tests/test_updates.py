@@ -271,8 +271,15 @@ def test_trial_boot_requires_readable_application_databases(tmp_path, monkeypatc
         assert client.post(boot, json={}, **base).status_code == 500
         assert not (manager.folder / 'boot-ok').exists()
         from character_prepare import add_schema as add_preparation_schema
+        from character_verification import add_schema as add_verification_schema
+        from character_store import add_series_schema
         with sqlite3.connect(backend.DB_PATH) as db:
             add_preparation_schema(db)
+            add_verification_schema(db)
+        assert client.post(boot, json={}, **base).status_code == 500
+        assert not (manager.folder / 'boot-ok').exists()
+        with sqlite3.connect(backend.DB_PATH) as db:
+            add_series_schema(db)
         assert client.post(boot, json={}, **base).status_code == 200
         assert (manager.folder / 'boot-ok').is_file()
         (manager.folder / 'committed').touch()

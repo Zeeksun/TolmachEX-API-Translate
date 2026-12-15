@@ -8,7 +8,7 @@ from glossary_progress import GlossaryProgress, ProgressError
 
 from character_store import attach_overlays, CharacterError, book_row, collection, digest, dump, load_cards, register, shared_cards
 
-RULE_VERSION = 5
+RULE_VERSION = 6
 REFERENCE_HEADER = 'Character references for agreement. Preserve the visible designation and the speaker’s wording. Do not reveal identities.\n'
 
 SCHEMA = (
@@ -91,29 +91,40 @@ def with_canon(conn, book, cid, local):
     # Work on fresh records only. Never reinterpret an existing frozen snapshot.
     inherited = shared_cards(conn,cid)
     attach_overlays(conn,book,cid,local,inherited)
-    count = len(json.loads(book_row(conn,book)['chapters'])) if inherited else 0
-    by_id = {c['id']:c for c in local}
-    extra = []
+    # Keep both sources until the scene is known. A chapter exception must not
+    # suppress the series value in the rest of the book. Frozen hints use real IDs.
+    from character_store import restricted
+    count=len(json.loads(book_row(conn,book)['chapters'])) if inherited else 0
+    by_id={c['id']:c for c in local}
+    extra=[]
     for shared in inherited:
-        if shared['originBook']==book and shared['originCard'] in by_id:
-            owner = by_id[shared['originCard']]
-            owner['aliases'] = list(dict.fromkeys([*owner['aliases'],shared['name'],*shared['aliases']]))
-            owner['aliases'] = [a for a in owner['aliases'] if a!=owner['name']]
-            for field, canon in shared['facts'].items():
-                fact = owner['facts'].get(field)
-                if not fact or (not fact.get('spans') and fact['from']==1 and fact['to']==count):
-                    owner['facts'][field] = dict(canon, **{'from':1,'to':count})
-            continue
+        owner=by_id.get(shared['parent'])
+        if owner and shared['originCard']==owner['id'] and not owner.get('nameScoped'):
+            owner['aliases']=list(dict.fromkeys(a for a in [*owner['aliases'],shared['name'],*shared['aliases']]
+                                                if a!=owner['name']))
+            # Keep the original single-card snapshot when no exception or disagreement exists.
+            overlap=owner['facts'].keys() & shared['facts'].keys()
+            if all(not restricted(owner['facts'][k],count) and
+                   owner['facts'][k]['value']==shared['facts'][k]['value'] for k in overlap):
+                for k,v in shared['facts'].items():
+                    owner['facts'].setdefault(k,dict(v,**{'from':1,'to':count}))
+                continue
         extra.append(shared)
-        owner = by_id.get(shared['parent'])
-        if owner:
-            for field in shared['facts'].keys() & owner['facts'].keys():
-                fact = owner['facts'][field]
-                if fact.get('spans') or fact['from']!=1 or fact['to']!=count:
-                    del shared['facts'][field]
-                else:
-                    del owner['facts'][field]
-    return local + extra
+    return local+extra
+
+
+def priority(card, fact, count):
+    from character_store import restricted
+    narrow = restricted(fact,count)
+    specificity = 2 if fact.get('spans') else int(narrow)
+    if fact.get('override'):
+        return 6 + specificity
+    if narrow:
+        return 3 + specificity
+    if card.get('inherited') or fact.get('author')=='user':
+        # A legacy manual disagreement has no explicit winner. Abstain.
+        return 2
+    return 1
 
 
 def freeze(conn, job, fingerprint, source, target, title, chapters, shared, terms):
@@ -256,9 +267,10 @@ def card_changes(conn, frozen):
 class Scenes:
     def __init__(self, snapshot, chapters, chunks, chapter_map):
         compatible(snapshot)
-        if snapshot['rules'] not in (1, 2, 3, 4, RULE_VERSION) or digest(chapters) != snapshot['textHash']:
+        if snapshot['rules'] not in (1, 2, 3, 4, 5, RULE_VERSION) or digest(chapters) != snapshot['textHash']:
             raise CharacterError('source_changed',409)
         self.snapshot = snapshot
+        self.chapter_count = len(chapters)
         self.cards = {c['id']:c for c in snapshot['cards']}
         self.owners = defaultdict(set)
         self.lowercase_forms = set()
@@ -271,6 +283,10 @@ class Scenes:
             global_forms = list(card['aliases'])
             if not card.get('nameScoped'):
                 global_forms.append(card['name'])
+            if self.snapshot['rules']>=6:
+                from character_drafts import context_only
+                bounded={f['form'].casefold() for f in card.get('scopedForms',[])}
+                global_forms=[f for f in global_forms if f.casefold() not in bounded and not context_only(f,'en')]
             for form in global_forms:
                 self.owners[form.casefold()].add(root['id'])
                 if form.islower():
@@ -365,6 +381,7 @@ class Scenes:
                 continue
             values = defaultdict(set)
             sources = defaultdict(list)
+            ranks = defaultdict(int)
             for card in self.groups[root]:
                 for field, fact in card['facts'].items():
                     if field=='address' and self.snapshot['rules']>=5 and not re.search(
@@ -374,6 +391,14 @@ class Scenes:
                     if spans and not any(q['chapter']==chapter and start>=0 and start<=q['offset'] and q['offset']+len(q['quote'])<=end for q in spans):
                         continue
                     if fact.get('from',chapter) <= chapter <= fact.get('to',chapter):
+                        if self.snapshot['rules']>=6:
+                            rank = priority(card,fact,self.chapter_count)
+                            if rank < ranks[field]:
+                                continue
+                            if rank > ranks[field]:
+                                values[field].clear()
+                                sources[field].clear()
+                                ranks[field]=rank
                         values[field].add(fact['value'])
                         sources[field].append((card['id'],field))
             candidates.append((root, forms, values, sources, {}))

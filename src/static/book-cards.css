@@ -49,3 +49,14 @@
     #glossaryPanel .glossary-editor { max-height:none; }
     #glossaryPanel .book-card-list { max-height:52vh; }
 }
+
+.character-tools .actions button { color:var(--accent); background:none; border:none; font:inherit; padding:0; cursor:pointer; }
+#bookCardDialog { width:min(46rem,92vw); max-height:86vh; }
+#bookCardDialog[open] { display:flex; flex-direction:column; }
+#bookCardDetail { overflow:auto; min-height:0; padding-inline-end:.4rem; }
+#bookCardDialog footer { max-height:25vh; overflow:auto; flex:none; }
+#bookCardDetail .fact-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); }
+#bookCardDetail summary { cursor:pointer; padding:.4rem; border-bottom:1px solid var(--line); }
+#bookCardDetail .card-diff { display:grid; grid-template-columns:1fr 1fr; gap:.3rem; padding:.5rem; border-inline-start:3px solid var(--accent); margin:.4rem 0; }
+#bookCardDetail .card-diff.conflict { border-color:#c5872f; }
+.card-diff b { grid-column:1/-1; }

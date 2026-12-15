@@ -16,22 +16,22 @@ def test_manual_character_card_in_edge(project, tmp_path):
     edge = Path(os.environ.get('ProgramFiles(x86)', '')) / 'Microsoft/Edge/Application/msedge.exe'
     if not edge.is_file():
         pytest.skip('Requires Microsoft Edge')
-    book = enroll(client)
+    enroll(client)
     manager(client,'create','A')
     html = """<meta charset=utf-8><iframe src="/glossary-manager.html#characters"></iframe><script>
     async function run() {
       const d=document.querySelector('iframe').contentDocument;
       const get=id=>d.getElementById(id);
       const wait=async test=>{for(let n=0;n<160;n++){if(test())return;await new Promise(r=>setTimeout(r,50));}throw Error('timed out: '+test+' / '+get('status').textContent);};
-      await wait(()=>get('char-book')?.options.length>1);
-      get('char-book').value='BOOKID';get('char-book').dispatchEvent(new Event('change'));
-      await wait(()=>!get('char-new').disabled);
-      get('char-new').click();get('char-name').value='Ren';get('cf-agreement').value='женский род';
-      get('char-sources').open=true;await wait(()=>get('char-source-text').value.includes('Captain'));
-      get('char-source-text').setSelectionRange(8,11);get('char-anchor').click();
-      get('char-form').requestSubmit();
-      await wait(()=>get('char-list').innerText.includes('Ren') && !get('char-form').hidden);
-      get('char-sources').open=true;await wait(()=>get('char-evidence').innerText.includes('Ren'));
+      await wait(()=>get('library').querySelector('button'));get('library').querySelector('button').click();
+      await wait(()=>get('char-scope').textContent==='A' && !get('char-new-shared').disabled);
+      if(get('char-book') || get('char-preparation') || get('char-new'))throw Error('Local controls in shared manager');
+      get('char-new-shared').click();get('char-name').value='Ren';get('cf-agreement').value='женский род';
+      get('char-translation').value='Рэн';get('char-form').requestSubmit();
+      await wait(()=>get('char-list').innerText.includes('Рэн') && !get('char-form').hidden);
+      get('char-close').click();if(!get('char-form').hidden)throw Error('Close');
+      get('char-list').querySelector('button').click();
+      if(get('char-name').value!=='Ren' || get('char-translation').value!=='Рэн')throw Error('Reopen');
       await document.querySelector('iframe').contentWindow.i18n.setLocale('ar');
       if(d.documentElement.dir!=='rtl')throw Error('RTL');
       get('char-exchange').open=true;get('char-exchange-export').click();
@@ -41,7 +41,7 @@ def test_manual_character_card_in_edge(project, tmp_path):
       get('char-terms').click();if(!get('character-panel').hidden)throw Error('tab');
     }
     document.querySelector('iframe').onload=()=>run().then(()=>fetch('/result',{method:'POST',body:'ok'})).catch(e=>fetch('/result',{method:'POST',body:String(e)}));
-    </script>""".replace('BOOKID', book)
+    </script>"""
     exercise_page(html, tmp_path, edge)
 
 
@@ -122,13 +122,15 @@ def test_home_prepares_characters_only_after_explicit_confirmation(project, tmp_
       if(!get('useCharacterCards').disabled || get('characterRail').hidden || get('characterRail').querySelector('p').textContent!==get('operationDetail').textContent)throw Error('Job lock or progress mismatch');
       await fetch('/fixture-release',{method:'POST'});
       await wait(()=>counts(0,1)&&get('prepareCharacters').disabled);
-      get('openCharacterCards').click();await wait(()=>get('char-prep-results')?.querySelector('fieldset'));
-      const row=get('char-prep-results').querySelector('fieldset');
-      if(!get('char-preparation').open || get('char-scope').textContent!=='North')throw Error('Review target');
-      row.querySelector('select').value='new';row.querySelector('button').click();
-      await wait(()=>get('char-list').innerText.includes('Ren'));
-      get('char-list').querySelector('button').click();win().confirm=()=>true;get('char-sync').click();
-      await wait(()=>get('char-list').innerText.includes(win().i18n.t('cards.linked')));
+      get('openCharacterCards').click();await wait(()=>get('bookCardDialog').open);
+      if(!get('bookCardHeading').textContent.includes('Ren'))throw Error('Review target');
+      const choice=get('bookCardDetail').querySelector('select');if(choice)choice.value='new';
+      get('bookCardActions').children[1].click();await wait(()=>counts(1,0));
+      get('compareBookCards').click();await wait(()=>get('bookCardDialog').open && get('bookCardActions').children.length===1);
+      get('bookCardActions').children[0].click();
+      await wait(()=>get('bookCardList').textContent.includes(win().i18n.t('cards.linked')));
+      if(get('closeBookCard').textContent!==win().i18n.t('update.close'))throw Error('Receipt');
+      get('closeBookCard').click();
       fr.src='/';await wait(()=>get('openCharacterCards') && win().eval('!!selectedDocumentFingerprint') && counts(1,0));
       get('glossaryOptionsBtn').click();set('sharedGlossaryName','South');await wait(()=>counts(1,0)&&get('characterCounts').textContent.includes('Not started'));
       upload('Next.txt','Ren returned.');await wait(()=>win().eval("selectedFile?.name==='Next.txt' && !!selectedDocumentFingerprint") && counts(0,0));
