@@ -57,6 +57,8 @@ At launch, Portable checks GitHub for a compatible stable release. When one is a
 
 Quality checks can flag possible issues such as missing text, repeated passages, changed numbers and glossary violations. Review the results and proofread the final text before publication. Time and quality depend on the book, the models and the hardware or API used.
 
+In the beta preview, automatic verification lets you apply selected changes to the book glossary. **Update Shared Glossary** lists conflicts separately from new terms. New terms are selected by default. Expand the list to exclude any before saving.
+
 During glossary preparation the window reconnects automatically if the local task stops responding. A confirmed stop lets the current request finish and saves its validated result. **Resume preparation** uses compatible checkpoints for the same book and settings. If the provider may already have processed a request with no saved response, check the provider's history before resuming to avoid a possible second charge.
 
 ## Screenshots

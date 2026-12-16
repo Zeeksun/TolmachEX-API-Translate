@@ -457,22 +457,12 @@ def strip_notes(glossary: str) -> str:
     return '\n'.join(split_note(line)[0] for line in glossary.splitlines())
 
 
-def _notes_by_source(glossary: str) -> Dict[str, str]:
-    notes = {}
-    for source, line in _input_entries(glossary):
-        _, note = split_note(line)
-        if note:
-            notes[source] = note
-    return notes
-
-
 def validate_frontier_output(
     original_glossary: str,
     candidate_glossary: str,
 ) -> Tuple[str, List[Dict[str, str]]]:
     """Validate and normalize a provider response without inventing fallbacks."""
     original_entries = _input_entries(original_glossary)
-    notes = _notes_by_source(original_glossary)
     candidate_lines = [
         line.strip() for line in candidate_glossary.splitlines() if line.strip()
     ]
@@ -504,9 +494,8 @@ def validate_frontier_output(
         # The author's note is put back for display, but never counted as a
         # change: it was in the entry before the call and it is in the entry
         # after it, and the review list exists to show what the provider did.
-        before, _ = split_note(before_line)
+        before, note = split_note(before_line)
         verified = f'{source} => {target} | {mode}'
-        note = notes.get(source, '')
         after = f'{verified} {{{note}}}' if note else verified
         normalized.append(after)
         if before != verified:
@@ -523,6 +512,8 @@ def validate_frontier_output(
             # `normalized`, which is what index.html applies.
             changes.append({
                 'source': source,
+                'entry': str(index - 1),
+                'group': source.casefold(),
                 'before': before,
                 'after': verified,
             })

@@ -329,3 +329,15 @@ def test_local_env_with_open_permissions_is_rejected(monkeypatch, tmp_path):
         match=r'permissions are too open',
     ):
         frontier._api_key('openai', None)
+
+
+def test_review_changes_identify_entries_and_keep_repeated_source_notes_separate():
+    original = ('# book\nStar => One | exact {first}\n\nStar => Two | exact {second}\n'
+                'Moon => Moon | preferred\nSTAR => Three | exact')
+    candidate = ('Star => A | exact\nStar => B | preferred\n'
+                 'Moon => Moon | preferred\nSTAR => C | exact')
+    verified, changes = frontier.validate_frontier_output(original, candidate)
+    assert [change['entry'] for change in changes] == ['0', '1', '3']
+    assert {change['group'] for change in changes} == {'star'}
+    assert verified.splitlines() == ['Star => A | exact {first}', 'Star => B | preferred {second}',
+                                     'Moon => Moon | preferred', 'STAR => C | exact']

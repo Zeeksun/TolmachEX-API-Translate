@@ -415,13 +415,20 @@
         .glossary-prompt-action:hover { border-bottom-color: currentColor; color: var(--accent-dark); }
         .glossary-prompt-action:disabled { color: var(--faint); cursor: wait; }
         .frontier-review { flex:none; margin:0 18px 18px; padding:14px 0 0; border-top:1px solid var(--line); }
-        .frontier-review[hidden] { display:none; }
+        .frontier-review[hidden], #frontierSelection[hidden] { display:none; }
         .frontier-review-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
         .frontier-review-head strong { color:var(--ink); font-size:.74rem; letter-spacing:.08em; text-transform:uppercase; }
         .frontier-review-meta { color:var(--faint); font-size:.68rem; text-align:end; }
         .frontier-review-summary { margin:8px 0 10px; color:var(--muted); font-size:.74rem; line-height:1.5; }
         .frontier-change-list { max-height:190px; overflow-y:auto; border-top:1px solid var(--line-soft); scrollbar-width:thin; }
         .frontier-change { padding:10px 0; border-bottom:1px solid var(--line-soft); }
+        label.frontier-change { display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 8px; cursor:pointer; }
+        label.frontier-change input { margin:2px 0 0; accent-color:var(--accent-dark); }
+        label.frontier-change > :not(input) { grid-column:2; overflow-wrap:anywhere; }
+        .frontier-change mark { background:color-mix(in srgb,var(--accent-dark) 19%,transparent); color:var(--ink); font-weight:700; border-radius:3px; }
+        .frontier-change-list:empty { display:none; }
+        #sharedGlossaryChangeList { max-height:none; overflow:visible; border:0; }
+        #sharedGlossaryChangeList summary { cursor:pointer; padding:8px 0; color:var(--accent-dark); font-size:.75rem; }
         .frontier-change-source { color:var(--ink); font-size:.74rem; font-weight:700; }
         .frontier-change-value { margin-top:4px; color:var(--muted); font-family:ui-monospace,"SFMono-Regular","SF Mono",Menlo,Monaco,Consolas,"Liberation Mono",monospace; font-size:.68rem; line-height:1.45; overflow-wrap:anywhere; }
         .frontier-change-value.is-after { color:var(--accent-dark); }
@@ -904,9 +911,14 @@
                                 <span class="frontier-review-meta" id="frontierReviewMeta"></span>
                             </div>
                             <p class="frontier-review-summary" id="frontierReviewSummary"></p>
+                            <div class="frontier-review-actions" id="frontierSelection">
+                                <button type="button" class="glossary-prompt-action" id="selectFrontier" data-i18n="home.select_changes">Select all</button>
+                                <button type="button" class="glossary-prompt-action" id="clearFrontier" data-i18n="home.clear_changes">Deselect all</button>
+                                <span class="frontier-review-meta" id="frontierCount" aria-live="polite"></span>
+                            </div>
                             <div class="frontier-change-list" id="frontierChangeList"></div>
                             <div class="frontier-review-actions">
-                                <button type="button" class="glossary-prompt-action" id="applyFrontierGlossary" data-i18n="home.apply_verified_glossary">Apply verified glossary</button>
+                                <button type="button" class="glossary-prompt-action" id="applyFrontierGlossary" data-i18n="home.apply_verified_glossary">Apply selected changes</button>
                                 <button type="button" class="glossary-prompt-action" id="keepOriginalGlossary" data-i18n="home.keep_original">Keep original</button>
                             </div>
                         </section>
@@ -2483,22 +2495,138 @@
             document.getElementById('frontierChangeList').innerHTML = '';
         }
 
+        function reviewRow(checked, title, onChange) {
+            const row = document.createElement('label');
+            row.className = 'frontier-change';
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = checked;
+            checkbox.onchange = () => onChange(checkbox.checked);
+            const heading = document.createElement('span');
+            heading.className = 'frontier-change-source';
+            i18n.write(heading, title);
+            row.append(checkbox, heading);
+            return row;
+        }
+
+        function reviewValue(row, label, fields, other, after) {
+            const line = document.createElement('span');
+            line.className = 'frontier-change-value' + (after ? ' is-after' : '');
+            const prefix = document.createElement('span');
+            i18n.write(prefix, i18n.message(label));
+            line.append(prefix, ' ');
+            const value = document.createElement('bdi');
+            fields.forEach((field, index) => {
+                if (index) value.append(' · ');
+                const part = document.createElement(other && field !== other[index] ? 'mark' : 'span');
+                part.textContent = field || '—';
+                value.append(part);
+            });
+            line.append(value);
+            row.append(line);
+        }
+
+        function verificationFields(line) {
+            const arrow = line.indexOf('=>'), bar = line.lastIndexOf('|');
+            return arrow < 0 || bar < arrow ? [line] :
+                [line.slice(0, arrow).trim(), line.slice(arrow + 2, bar).trim(), line.slice(bar + 1).trim()];
+        }
+
+        // Validation guarantees one output per input entry, in order. Keep physical
+        // line positions separately so partial acceptance preserves the raw draft.
+        function verificationPlan(text, data) {
+            const lines = text.split('\n');
+            const positions = [];
+            lines.forEach((line, i) => {
+                if (line.trim() && !line.trim().startsWith('#')) positions.push(i);
+            });
+            const verified = data.glossary.split('\n');
+            const restored = !positions.length && !text.trim();
+            if (!restored && positions.length !== verified.length) return null;
+            const head = line => line.replace(/\{[^{}]*\}\s*$/, '').trim();
+            const groups = new Map();
+            let next = 0;
+            for (const change of data.changes || []) {
+                // Older saved reviews have no entry number. Match both sides in order.
+                const index = change.entry === undefined ? verified.findIndex((line, i) =>
+                    i >= next && head(line) === change.after &&
+                    (restored || head(lines[positions[i]]) === change.before)) : Number(change.entry);
+                if (!Number.isInteger(index) || index < next || index >= verified.length ||
+                        head(verified[index]) !== change.after ||
+                        (!restored && head(lines[positions[index]]) !== change.before)) return null;
+                next = index + 1;
+                const key = change.group ?? change.source.toLowerCase();
+                if (!groups.has(key)) groups.set(key, {checked: true, items: []});
+                groups.get(key).items.push({...change, index});
+            }
+            // A standalone result can be reopened after the temporary editor was closed.
+            if (restored) {
+                lines.splice(0, lines.length, ...verified);
+                verified.forEach((_, i) => positions.push(i));
+                for (const group of groups.values()) {
+                    for (const item of group.items) {
+                        lines[item.index] = item.before + verified[item.index].slice(item.after.length);
+                    }
+                }
+            }
+            return {lines, positions, verified, groups: [...groups.values()]};
+        }
+
+        function selectedGlossary(plan) {
+            const selected = plan.groups.filter(group => group.checked);
+            if (!selected.length) return null;
+            if (selected.length === plan.groups.length) return plan.verified.join('\n');
+            const lines = plan.lines.slice();
+            for (const group of selected) {
+                for (const {index} of group.items) lines[plan.positions[index]] = plan.verified[index];
+            }
+            return lines.join('\n');
+        }
+
+        function updateVerificationCount() {
+            const groups = pendingFrontierGlossary.groups;
+            const count = groups.filter(group => group.checked).length;
+            i18n.write(document.getElementById('frontierCount'), i18n.message('home.selected_changes', {count, total: groups.length}));
+            document.getElementById('applyFrontierGlossary').disabled = !count;
+        }
+
         function showFrontierReview(data) {
-            pendingFrontierGlossary = data.glossary;
+            pendingFrontierGlossary = verificationPlan(pendingVerificationJob.text, data);
+            if (!pendingFrontierGlossary) {
+                clearFrontierReview();
+                showCopyToast(i18n.message('prepare.verification_stale'));
+                return;
+            }
+            const {groups} = pendingFrontierGlossary;
             i18n.write(document.getElementById('frontierReviewMeta'), i18n.message("home.web_search_used", {provider_label: data.provider_label, model: data.model}));
-            const changes = data.changes || [];
-            i18n.write(document.getElementById('frontierReviewSummary'), changes.length
-                ? i18n.message("home.change_s_proposed_review_them_before", {length: changes.length})
+            i18n.write(document.getElementById('frontierReviewSummary'), groups.length
+                ? i18n.message("home.change_s_proposed_review_them_before", {length: groups.length})
                 : i18n.message("home.no_changes_recommended_the_current_glossary"));
-            document.getElementById('frontierChangeList').innerHTML = changes.length
-                ? changes.map(change => `
-                    <div class="frontier-change">
-                        <div class="frontier-change-source">${escapeHtml(change.source)}</div>
-                        <div class="frontier-change-value">Before: ${escapeHtml(change.before)}</div>
-                        <div class="frontier-change-value is-after">After: ${escapeHtml(change.after)}</div>
-                    </div>
-                `).join('')
-                : "<div class=\"frontier-change\"><div class=\"frontier-change-value is-after\" data-i18n=\"home.current_entries_already_match_the_verified\">Current entries already match the verified result.</div></div>";
+            document.getElementById('frontierSelection').hidden = !groups.length;
+            document.getElementById('frontierChangeList').replaceChildren(...groups.map(group => {
+                const row = reviewRow(true, group.items[0].source, checked => {
+                    group.checked = checked;
+                    updateVerificationCount();
+                });
+                for (const change of group.items) {
+                    let before = verificationFields(change.before), after = verificationFields(change.after);
+                    if (before.every((field, i) => field === after[i]) && before.length === after.length) {
+                        before = [change.before];
+                        after = [change.after];
+                    }
+                    reviewValue(row, 'home.before_change', before, after, false);
+                    reviewValue(row, 'home.after_change', after, before, true);
+                }
+                return row;
+            }));
+            for (const [id, checked] of [['selectFrontier', true], ['clearFrontier', false]]) {
+                document.getElementById(id).onclick = () => {
+                    groups.forEach(group => group.checked = checked);
+                    document.querySelectorAll('#frontierChangeList input').forEach(box => box.checked = checked);
+                    updateVerificationCount();
+                };
+            }
+            updateVerificationCount();
             document.getElementById('frontierReview').hidden = false;
             document.getElementById('frontierReview').scrollIntoView({
                 behavior: 'smooth',
@@ -2539,7 +2667,7 @@
             const text = editor.value;
             const hash = await documentFingerprint(new Blob([text]));
             if (context !== verificationContext() || editor.value !== text) return;
-            if (hash !== job.draft_hash && (text.trim() || context !== anonymousVerificationContext)) {
+            if (hash !== job.draft_hash && (text.trim() || glossaryInputRevision || context !== anonymousVerificationContext)) {
                 showCopyToast(i18n.message('prepare.verification_stale'));
                 return;
             }
@@ -2616,7 +2744,9 @@
                 showCopyToast(i18n.message('prepare.verification_stale'));
                 return;
             }
-            document.getElementById('glossary').value = pendingFrontierGlossary;
+            const glossary = selectedGlossary(pendingFrontierGlossary);
+            if (!glossary) return;
+            document.getElementById('glossary').value = glossary;
             glossaryInputRevision += 1;
             updateGlossaryStatus();
             queueWorkspaceGlossarySave();
@@ -2713,42 +2843,49 @@
         function renderSharedGlossaryUpdate() {
             const pending = pendingSharedGlossaryUpdate;
             if (!pending) return;
-            const selected = pending.changes.filter(change => change.checked && change.kind !== 'same').length;
-            const conflicts = pending.changes.filter(change => change.kind === 'changed').length;
-            i18n.write(document.getElementById('sharedGlossaryReviewMeta'), i18n.message("home.prepared_terms", {name: pending.scope.name, length: pending.changes.length}));
-            i18n.write(document.getElementById('sharedGlossaryReviewSummary'), i18n.message("home.new_changed_conflicts_unchanged_select_the", {length: pending.changes.filter(change => change.kind === 'new').length, conflicts, value3: pending.changes.filter(change => change.kind === 'same').length}));
-            const list = document.getElementById('sharedGlossaryChangeList');
-            list.replaceChildren(...pending.changes.map(change => {
-                const row = document.createElement('label');
-                row.className = 'frontier-change';
-                const checkbox = document.createElement('input');
-                checkbox.type = 'checkbox';
-                checkbox.checked = change.checked;
-                checkbox.disabled = change.kind === 'same';
-                const title = document.createElement('div');
-                title.className = 'frontier-change-source';
-                const label = change.kind === 'new' ? 'New term'
-                    : change.kind === 'changed' ? 'Conflict · existing term differs' : 'Unchanged';
-                i18n.write(title, i18n.join(i18n.ui(label), ': ', change.term.source));
-                row.append(checkbox, title);
-                if (change.previous) {
-                    const before = document.createElement('div');
-                    before.className = 'frontier-change-value';
-                    i18n.write(before, i18n.message("home.existing", {target: change.previous.target, mode: change.previous.mode, value3: change.previous.note ? ' · ' + change.previous.note : ''}));
-                    row.append(before);
-                }
-                const after = document.createElement('div');
-                after.className = 'frontier-change-value is-after';
-                i18n.write(after, i18n.message("home.prepared", {target: change.term.target, mode: change.term.mode, value3: change.term.note ? ' · ' + change.term.note : ''}));
-                row.append(after);
-                checkbox.onchange = () => {
-                    change.checked = checkbox.checked;
-                    saveButton.disabled = !pending.changes.some(item => item.checked && item.kind !== 'same');
-                };
-                return row;
-            }));
+            const conflicts = pending.changes.filter(change => change.kind === 'changed');
+            const additions = pending.changes.filter(change => change.kind === 'new');
+            const same = pending.changes.length - conflicts.length - additions.length;
             const saveButton = document.getElementById('saveSharedGlossaryChanges');
-            saveButton.disabled = selected === 0;
+            const updateSelection = () => {
+                saveButton.disabled = !pending.changes.some(change => change.checked && change.kind !== 'same');
+                if (additions.length) i18n.write(summary, i18n.message('home.new_selection', {
+                    count: additions.filter(change => change.checked).length, total: additions.length,
+                }));
+            };
+            const list = document.getElementById('sharedGlossaryChangeList');
+            const summary = document.createElement('summary');
+            const rows = changes => {
+                const block = document.createElement('div');
+                block.className = 'frontier-change-list';
+                for (const change of changes) {
+                    const {term, previous} = change;
+                    const row = reviewRow(change.checked, term.source, checked => {
+                        change.checked = checked;
+                        updateSelection();
+                    });
+                    const fields = entry => entry && (previous?.note || term.note
+                        ? [entry.target, entry.mode, entry.note] : [entry.target, entry.mode]);
+                    const before = fields(previous), after = fields(term);
+                    if (previous) reviewValue(row, 'home.current_term', before, after, false);
+                    reviewValue(row, 'home.proposed_term', after, before, true);
+                    block.append(row);
+                }
+                return block;
+            };
+            i18n.write(document.getElementById('sharedGlossaryReviewMeta'), i18n.message("home.prepared_terms", {name: pending.scope.name, length: pending.changes.length}));
+            i18n.write(document.getElementById('sharedGlossaryReviewSummary'), conflicts.length || additions.length
+                ? i18n.message("home.new_changed_conflicts_unchanged_select_the", {length: additions.length, conflicts: conflicts.length, value3: same})
+                : i18n.message('home.shared_no_changes', {count: same}));
+            list.replaceChildren();
+            if (conflicts.length) list.append(rows(conflicts));
+            if (additions.length) {
+                const details = document.createElement('details');
+                details.open = !conflicts.length;
+                details.append(summary, rows(additions));
+                list.append(details);
+            }
+            updateSelection();
             document.getElementById('sharedGlossaryReview').hidden = false;
             document.getElementById('sharedGlossaryReview').scrollIntoView({behavior: 'smooth', block: 'nearest'});
         }
