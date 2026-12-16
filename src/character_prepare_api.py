@@ -41,6 +41,8 @@ ADVICE_FORMAT=object_schema({'target':{'type':'string'},'reason':{'type':'string
 def response_format(prompt):
     if prompt.startswith('Build the cast'):
         return 'character_cast',cast.EXTRACTION
+    if prompt.startswith('Review these proposed book identities'):
+        return 'character_review',cast.REVIEW_BOOK
     if prompt.startswith('Review these proposed'):
         return 'character_review',cast.REVIEW
     if prompt.startswith('Review disputed identity'):
@@ -107,7 +109,7 @@ def provider(body,key_lookup):
             started=time.monotonic()
             preparation.LOG.info("Characters Ollama %s dispatch schema=%s", preparation.PACKET.get(),name)
             reply=session.post('http://localhost:11434/api/generate',json={'model':model,'prompt':prompt,
-                       'format':schema,'stream':False,'think':False,'options':{'temperature':0,'num_ctx':12288 if schema in (cast.EXTRACTION,cast.REVIEW) else 8192}},
+                       'format':schema,'stream':False,'think':False,'options':{'temperature':0,'num_ctx':12288 if schema in (cast.EXTRACTION,cast.REVIEW,cast.REVIEW_BOOK) else 8192}},
                        timeout=(5,300),allow_redirects=False)
             preparation.LOG.info("Characters Ollama %s http=%d elapsed_ms=%d",preparation.PACKET.get(),
                                  reply.status_code,(time.monotonic()-started)*1000)
@@ -152,7 +154,21 @@ def attach_questions(conn,job,groups):
                 if (ident,witness) not in resolved:
                     questions.append(dict(fact,witness=witness))
             g['questions']=questions
-            g['otherIssues']=d['reason']!='evidence' or any(
+            if 'observations' in g:
+                g['reviewReason']=d['reason'] if d['reason'] in (
+                    'ambiguous_owner','unproven_link','unconfirmed_target','part_conflict','different_people',
+                    'protected','context_limit','identity_link','conflict','evidence') else ''
+                g['explanation']=d.get('explanation','')
+                g['disputes']=[]
+                for dispute in d.get('disputes',[]):
+                    witness=store.digest([g['target'],'identity',dispute['anchor']])
+                    if (ident,witness) not in resolved:
+                        g['disputes'].append(dict(dispute,witness=witness))
+                g['checks']=[]
+            remaining=set(d.get('problems',[]))-{'evidence'}
+            if d.get('disputes'):
+                remaining.discard('identity_link')
+            g['otherIssues']=bool(remaining) or d['reason'] not in ('evidence','identity_link') or any(
                 not f['applied'] and not f.get('quote') for f in d['grammar'])
 
 
@@ -170,14 +186,30 @@ def decide_witness(conn,book,shared,data):
     group=next((g for g in groups if g['id']==data.get('proposal') and g['etag']==data.get('etag')),None)
     if not group:
         raise store.CharacterError('stale',409)
-    question=next((q for q in group.get('questions',[]) if q['witness']==data.get('witness')),None)
+    question=next((q for q in group.get('questions',[])+group.get('disputes',[])
+                   if q['witness']==data.get('witness')),None)
     card=next((c for c in detail['cards'] if c['id']==group['target'] and not c.get('inherited')),None)
     if not question or not card:
         raise store.CharacterError('stale',409)
     decision=data.get('decision')
     if decision not in ('accept','reject'):
         raise store.CharacterError('invalid')
-    if decision=='accept':
+    if decision=='accept' and 'anchor' in question:
+        from character_card_review import scoped
+        import character_identity as identity
+        a=question['anchor']
+        if not card.get('nameScoped') or not cast.visible(card['name'],a['quote']):
+            raise store.CharacterError('unresolved',409)
+        if identity.separates(card['name'],a):
+            raise store.CharacterError('protected',409)
+        scoped(card,card['name'],'alias',a)
+        if not any(v['chapter']==a['chapter'] and v['form']==card['name'] and
+                   a['offset']<=v['offset']<a['offset']+len(a['quote']) for v in card['scopedForms']):
+            raise store.CharacterError('unresolved',409)
+        proof=dict(a,field='source')
+        if proof not in card['evidence']:
+            card['evidence'].append(proof)
+    elif decision=='accept':
         field,value=question['field'],question['value']
         anchor={k:question[k] for k in ('chapter','offset','quote')}
         previous=card['facts'].get(field)
@@ -195,6 +227,7 @@ def decide_witness(conn,book,shared,data):
         evidence=dict(anchor,field=field)
         if evidence not in card['evidence']:
             card['evidence'].append(evidence)
+    if decision=='accept':
         body=store.validate(card,json.loads(row['chapters']))
         for k,f in body['facts'].items():
             f['author']=card['facts'][k].get('author','user')
@@ -202,7 +235,7 @@ def decide_witness(conn,book,shared,data):
         conn.execute('DELETE FROM character_verify_marks WHERE card=?',(card['id'],))
     conn.execute('INSERT INTO character_witness_decisions VALUES(?,?,?,?)',
                  (job['id'],group['id'],question['witness'],decision))
-    if len(group['questions'])==1 and not group['otherIssues']:
+    if len(group['questions'])+len(group.get('disputes',[]))==1 and not group['otherIssues']:
         conn.execute("UPDATE character_proposals SET state='accepted' WHERE id=? AND job=?",
                      (group['id'],job['id']))
     conn.execute('UPDATE character_books SET revision=revision+1 WHERE id=?',(book,))
@@ -337,7 +370,7 @@ def routes(api,db_path,key_lookup,shutdown):
             _,cid,job=preparation.find(conn,book_id,shared)
             if job and job['state']=='completed':
                 detail,groups=drafts.review(conn,book_id,shared,job['id'])
-                if groups and json.loads(job['profile']).get('protocol')==cast.PROTOCOL:
+                if groups and json.loads(job['profile']).get('protocol') in cast.PROTOCOLS:
                     attach_questions(conn,job['id'],groups)
                 for group in groups:
                     group.pop('rows',None)

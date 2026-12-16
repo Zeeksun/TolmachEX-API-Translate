@@ -110,6 +110,12 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         }
         detail.append(box);
     }
+    function reviewReason(reason) {
+        if(reason==='conflict')return tr('conflict');
+        if(['ambiguous_owner','unproven_link','unconfirmed_target','part_conflict','different_people',
+            'protected','context_limit','identity_link','evidence'].includes(reason))return character(reason);
+        return reason;
+    }
     function show(group,card,pending=[]) {
         open([card.name,group?.translation || card.localTranslation || card.translations?.[card.name]].filter(Boolean).join(' · '));
         detail.append(el('p',tags(group,card).map(tr).join(' · ')));
@@ -138,6 +144,25 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         }
         if(group?.hints?.length)detail.append(el('p',tr('lookupHints')+' · '+group.hints.join(' · ')));
         if(group?.issues.length)detail.append(el('p',group.issues.map(tr).join(' · ')));
+        if(group?.reviewReason)detail.append(el('p',reviewReason(group.reviewReason)));
+        if(group?.explanation && group.explanation!==group.reviewReason)detail.append(el('p',group.explanation));
+        for(const q of group?.sources || []) {
+            detail.append(el('p',[character(q.field),displayFact(q.field,q.value),'§ '+q.chapter].join(' · ')),
+                          el('blockquote',q.quote));
+        }
+        for(const dispute of [...(group?.disputes||[]),...(group?.checks||[]).map(anchor=>({anchor}))]) {
+            const a=dispute.anchor;
+            detail.append(el('p',i18n.t('cards.identityQuestion',{name:group.name})+' · § '+a.chapter),
+                          el('blockquote',a.quote));
+            if(dispute.reason)detail.append(el('p',dispute.reason));
+            if(dispute.witness && group.target){
+                for(const [label,decision] of [['acceptProof','accept'],['rejectProof','reject']]){
+                    if(decision==='accept' && !a.quote.includes(group.name))continue;
+                    const b=button(character(label),run(()=>witness(group,dispute,decision)));
+                    b.disabled=locked;detail.append(b);
+                }
+            }
+        }
         for(const fact of group?.questions || []) {
             detail.append(el('p',[tr('attention'),character(fact.field),displayFact(fact.field,fact.value),'§ '+fact.chapter].join(' · ')),
                           el('blockquote',fact.quote));
@@ -172,8 +197,15 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         if(group) {
             const candidates=group.contextual && !group.choices.length
                 ? page.cards.filter(c=>!c.parent && !c.bindingConflict) : group.choices;
-            const choice=group.issues.includes('ambiguous') && candidates.length?select(character('prep_target'),[
-                ['','—'],...(group.contextual?[]:[['new',character('new')]]),...candidates.map(c=>[c.id,c.name+' · '+c.id.slice(0,8)])]):null;
+            const available=candidates.filter(c=>c.approved!==false);
+            if(available.length<candidates.length){
+                detail.append(el('p',tr('approveTarget')));
+                for(const c of candidates.filter(c=>c.approved===false))
+                    detail.append(el('p',[c.name,c.sample].filter(Boolean).join(' · ')));
+            }
+            const choice=group.issues.includes('ambiguous') && candidates.length && !group.target?select(character('prep_target'),[
+                ['','—'],...(group.contextual?[]:[['new',character('new')]]),
+                ...available.map(c=>[c.id,[c.name,c.sample || c.aliases?.join(', ') || tr('confirmed')].join(' · ')])]):null;
             function editedCard() {
                 const revised={...card,name:name.value.trim(),aliases:aliases.value.split('\n').map(s=>s.trim()).filter(Boolean),
                     scopedForms:scoped.filter(([f,check])=>check.checked).map(([f])=>f),nameScoped:card.nameScoped && name.value.trim()===card.name,facts:{}};
@@ -186,7 +218,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             action(i18n.t('glossary.save'),()=>submit([group],'edit',{card:editedCard()}),locked);
             action(character('accept_proposal'),async()=>{
                 if(choice && !choice.value)throw Error(character('prep_target'));
-                await submit([group],'accept',{card:editedCard(),resolve:true,target:choice?.value==='new'?null:choice?.value});
+                await submit([group],'accept',{card:editedCard(),resolve:true,separate:choice?.value==='new',target:choice?.value==='new'?null:choice?.value});
             },locked || group.contextual && !candidates.length);
             if(group.issues.length)action(tr('verifyOne'),()=>verify(group.id),locked || overview.busy);
             action(character('prep_reject'),()=>submit([group],'reject'),locked);
@@ -489,7 +521,8 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         open(tr('reports'));
         for(const item of page.reports){
             const report=item.report,box=el('details','');
-            box.append(el('summary',i18n.t('cards.verifyCounts',report)));
+            box.append(el('summary',i18n.t(report.protocol==='cast-v2'?'cards.projectCounts':'cards.verifyCounts',report)));
+            if(report.protocol==='cast-v2')box.append(el('p',i18n.t('cards.identityCounts',report)));
             for(const [code,count] of Object.entries(report.issues||{}))box.append(el('p',characterPreparationReason(code)+' · '+count));
             if(report.withGrammar!=null)box.append(el('p',i18n.t('cards.grammarCounts',report)));
             if(item.state==='undone')box.append(el('p',tr('undone')));
@@ -505,10 +538,14 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                     const data=await request(reportUrl);
                     log.replaceChildren();
                     for(const d of data.decisions){
+                        if(d.suggested && d.suggested!==d.action)
+                            log.append(el('p',tr('suggested')+' · '+d.name+' · '+tr('decision_'+d.suggested)));
                         const change=d.before!==d.after?displayFact(d.field,d.before)+' → '+displayFact(d.field,d.after):'';
                         log.append(el('p',[d.name,tr('decision_'+d.action),'§ '+d.chapter,change,
-                            d.technical?characterPreparationReason(d.technical):d.reason==='identity_link'?character('identity_link'):d.reason==='evidence'?character('evidence'):d.reason==='conflict'?tr('conflict'):d.reason].filter(Boolean).join(' · ')));
+                            d.technical?characterPreparationReason(d.technical):reviewReason(d.reason)].filter(Boolean).join(' · ')));
+                        if(d.explanation && d.explanation!==d.reason)log.append(el('p',d.explanation));
                         if(d.proof)log.append(el('blockquote',d.proof));
+                        for(const q of d.disputes||[])log.append(el('p',q.reason),el('blockquote',q.anchor.quote));
                         for(const fact of d.grammar||[]){
                             log.append(el('p',[character(fact.field),displayFact(fact.field,fact.value),
                                 fact.applied?tr('appliedFacts'):tr('attention'),fact.applied?fact.reason:characterPreparationReason(fact.reason)].filter(Boolean).join(' · ')));

@@ -81,7 +81,8 @@ def provider(body,key_lookup):
                 prep.LOG.info('Character verification API %s provider=%s model=%s format=%s stage=%s elapsed_ms=%d %s',
                               prep.PACKET.get(),role,p['model'],p['format'],event,(time.monotonic()-started)*1000,store.dump(info))
             try:
-                schema=cast.REVIEW if prompt.startswith('Review these proposed') else SCHEMA
+                schema=(cast.REVIEW_BOOK if prompt.startswith('Review these proposed book identities') else
+                        cast.REVIEW if prompt.startswith('Review these proposed') else SCHEMA)
                 text,usage=call_model_api(config,prompt,schema=schema,schema_name='character_verification',
                                           diagnostic=diagnostic,single_attempt=True,reported_usage_only=True,capture_incomplete=True)
             except TranslationAPIError as exc:

@@ -7,6 +7,7 @@ import uuid
 import character_catalog as cast
 import character_store as store
 from character_drafts import key
+import character_identity as identity
 from character_catalog import visible, generic
 
 ERROR = store.CharacterError
@@ -54,6 +55,76 @@ def examples(person, contexts, chapters):
     return sorted(results,key=lambda a:(a['chapter'],a['offset']))
 
 
+def book_parts(part, person, contexts):
+    """Bound each request, including a single large actor. Keep a common identity anchor."""
+    first=part['base'][0]
+    anchors={}
+    for a in [*part['base'],*(v['anchor'] for v in part['forms']+part['facts'])]:
+        anchors[store.digest(a)]=a
+    # Redundant occurrences live in character_units. Keep first, last, changed forms,
+    # distinct witnesses and every disputed endpoint in the model's view.
+    required=[first,*person['checks'],part['base'][-1],
+              *(f['anchor'] for f in part['facts']+part['forms'])]
+    keep={store.digest(a) for a in required}
+    selected=[a for k,a in anchors.items() if k in keep]
+    def segment(items,near=True):
+        base=[a for a in items if a in part['base']]
+        passages=list(items)
+        if near:
+            for a in items:
+                for v in contexts.get((a['chapter'],a['offset']),[]):
+                    if v not in passages and len(passages)<max(18,len(items)+6):
+                        passages.append(v)
+        passages.sort(key=lambda a:(a['chapter'],a['offset']))
+        return dict(part,base=base,passages=passages,
+                    forms=[f for f in part['forms'] if f['anchor'] in items],
+                    facts=[f for f in part['facts'] if f['anchor'] in items],
+                    check=[a for a in items if a in person['checks']])
+    def split(items):
+        data=segment(items)
+        if len(prompt([data]))<=16000:
+            return [data]
+        if len(items)>2:
+            mid=(len(items)+1)//2
+            return split(items[:mid])+split([first,*items[mid:]])
+        data=segment(items,False)
+        # Never silently hide a possible rival to fit a context window.
+        if len(prompt([data]))>16000:
+            data['related']=[]
+            data['overflow']=True
+        if len(prompt([data]))>16000:
+            raise ERROR('context_limit',409)
+        return [data]
+    return split(selected)
+
+
+def joined(packets):
+    """Resolve all parts before applying any card. Contradictions never win by majority."""
+    results={}
+    for p,answers in packets:
+        i=p['project']
+        d=answers[i]
+        if i not in results:
+            results[i]=(dict(p),dict(d))
+            continue
+        target,decision=results[i]
+        for field in ('passages','forms','facts','base','check'):
+            target[field]=unique(target[field]+p[field])
+        if (d['action'],d.get('target'))!=(decision['action'],decision.get('target')) or d.get('issue'):
+            decision.update(action='defer',target='',reason='part_conflict')
+        if d.get('issue'):
+            decision['issue']=d['issue']
+        for field in ('anchors','forms','facts','warnings','disputes'):
+            decision[field]=unique(decision.get(field,[])+d.get(field,[]))
+    for p,d in results.values():
+        p['passages'].sort(key=lambda a:(a['chapter'],a['offset']))
+    return [(p,{i:d}) for i,(p,d) in results.items()]
+
+
+def unique(items):
+    return list({store.digest(v):v for v in items}.values())
+
+
 def plan(conn, row, cid, job, detail, groups, only):
     from character_verification import entries
     book = row['id']
@@ -82,19 +153,25 @@ def plan(conn, row, cid, job, detail, groups, only):
             elif i in people:
                 related.append(dict(id=i,name=people[i]['name'],samples=people[i]['evidence'][:2]))
         part = dict(cast=True,project=ident, name=p['name'],canonical=g['translation'],related=related,
-                    source=row['source_lang'],language=row['target_lang'],distinct=p['distinct'],nominated=p['candidates'],
+                    source=row['source_lang'],language=row['target_lang'],distinct=p['distinct'],nominated=p.get('nominated',p['candidates']),
                     target=g['target'],passages=examples(p,contexts,chapters),
                     forms=p['forms'],facts=p['facts'],base=p['evidence'],rows=[{'id':ident}])
-        signature = store.digest([part['rows'][0], {k:v for k,v in part.items() if k!='rows'}])
+        if 'units' in p:
+            part.update(version=2,question=p['question'])
+            pieces=book_parts(part,p,contexts)
+            signature=store.digest([cast.PROTOCOL,pieces])
+        else:
+            pieces=[part]
+            signature = store.digest([part['rows'][0], {k:v for k,v in part.items() if k!='rows'}])
         if not only and signature==seen.get(ident):
             continue
         signatures[ident] = signature
-        parts.append(part)
+        parts.extend(pieces)
     stamp=store.digest([job['id'],cid,detail['revision'],detail['collection'],[(g['id'],g['etag']) for g in groups]])
     if only and only not in signatures:
         raise ERROR('stale',409)
     return dict(book=book,collection=cid,job=job['id'],stamp=stamp,packets=pack(parts),signatures=signatures,
-                count=len(parts),disputes=sum(bool(p['related']) for p in parts))
+                count=len(signatures),disputes=len({p['project'] for p in parts if p['related'] or p.get('check')}))
 
 
 class Packet:
@@ -124,6 +201,11 @@ class Packet:
                 distinct=[self.ids[i] for i in p['distinct'] if i in self.ids],
                 forms=[[v['form'],tag(v['anchor'])] for v in p['forms']],
                 facts=[[v['field'],v['value'],tag(v['anchor']),v['scope']] for v in p['facts']])
+            if p.get('version')==2:
+                for fact,source in zip(projects[ident]['facts'],p['facts']):
+                    fact.append(source['mention'])
+                projects[ident]['check']=[tag(a) for a in p['check']]
+                projects[ident]['samples']={self.ids[c['id']]:[tag(a) for a in c.get('samples',[])] for c in p['related']}
         for i in projects:
             people.pop(i,None)
         self.message = dict(source=batch[0]['source'],target=batch[0]['language'],projects=projects,
@@ -131,10 +213,15 @@ class Packet:
 
 
 def prompt(batch):
-    return cast.VERIFY + '\n' + json.dumps(Packet(batch).message,ensure_ascii=False,separators=(',',':'))
+    return (cast.VERIFY_BOOK if batch[0].get('version')==2 else cast.VERIFY) + '\n' + json.dumps(Packet(batch).message,ensure_ascii=False,separators=(',',':'))
 
 
 def pack(parts):
+    counts=Counter(p['project'] for p in parts)
+    if any(n>1 for n in counts.values()):
+        # Each split is a complete, independently resumable request.
+        return ([[p] for p in parts if counts[p['project']]>1] +
+                pack([p for p in parts if counts[p['project']]==1]))
     if parts and len(parts)<=6 and len(prompt(parts))<=16000:
         return [parts]
     pending = {p['project']:p for p in parts}
@@ -149,6 +236,27 @@ def pack(parts):
             batch.append(pending.pop(i))
         batches.append(batch)
     return batches
+
+
+def check_links(p, raw, lines, warnings):
+    disputes=[]
+    links=raw.get('links',[])
+    if not isinstance(links,list):
+        links=[]
+        warnings.append('decision_shape')
+    for a in p['check']:
+        supplied=[v for v in links if isinstance(v,dict) and lines.get(cast.model_text(v.get('at')))==a]
+        link=supplied[0] if len(supplied)==1 else {}
+        proofs=link.get('proof')
+        refs=[lines.get(k) for k in proofs if isinstance(k,str)] if isinstance(proofs,list) else []
+        reason=cast.model_text(link.get('reason'),500)
+        verified=a in refs and p['base'][0] in refs and None not in refs and reason
+        if verified and link.get('decision')=='same' and not identity.separates(p['name'],a):
+            continue
+        if not verified:
+            warnings.append('missing_proof')
+        disputes.append(dict(anchor=a,reason=reason,distinct=bool(verified and link.get('decision')=='distinct')))
+    return disputes
 
 
 def decode(data, batch):
@@ -175,6 +283,8 @@ def decode(data, batch):
         target = packet.reverse.get(cast.model_text(d.get('target')))
         allowed = p['passages']+[a for c in p['related'] for a in c.get('samples',[])]
         lines = {k:a for k,a in packet.lines.items() if a in allowed}
+        modern=p.get('version')==2
+        own={k:a for k,a in lines.items() if a in p['passages']} if modern else lines
         refs = d.get('proof',[])
         anchors = [lines[r] for r in refs if isinstance(r,str) and r in lines] if isinstance(refs,list) else []
         if len(choices)!=1:
@@ -189,17 +299,43 @@ def decode(data, batch):
             issues[code]+=1
             answers[root]=dict(id=root,action='defer',target='',issue=code,reason=code)
             continue
+        warnings=[]
+        if modern and isinstance(refs,list):
+            if len(anchors)!=len(refs):
+                warnings.append('foreign_proof')
+            if op!='merge':
+                if any(a not in p['passages'] for a in anchors):
+                    warnings.append('foreign_proof')
+                anchors=[a for a in anchors if a in p['passages']]
+            if op not in ('defer','reject') and not anchors:
+                issues['foreign_proof']+=1
+                answers[root]=dict(id=root,action='defer',target='',issue='foreign_proof',reason='foreign_proof')
+                continue
+            if op=='reject' and not any(a in p['base'] for a in anchors):
+                issues['missing_proof']+=1
+                answers[root]=dict(id=root,action='defer',target='',issue='missing_proof',reason='missing_proof')
+                continue
+        disputes=check_links(p,d,own,warnings) if modern and op in ('approve','merge') else []
         forms = []
         for f in d['forms']:
             if not isinstance(f,dict):
                 continue
             form = cast.model_text(f.get('form'))
             kind = cast.model_text(f.get('kind'))
-            a = cast.anchor(form,f.get('at'),lines)
+            a = (identity.occurrence if modern else cast.anchor)(form,f.get('at'),own)
+            if modern:
+                if not a:
+                    warnings.append('foreign_proof')
+                    continue
+                if not (identity.named_form(p['name'],form) or identity.role(form) or
+                        (kind in ('alias','callsign') and identity.bridge(p['name'],form,p['passages']))):
+                    warnings.append('identity_link')
+                    continue
             if a and kind in cast.KINDS and key(form) not in cast.PRONOUN_SET|cast.FUNCTION:
                 cast.add_form({'forms':forms},form,kind,a)
         scope = cast.model_text(d.get('scope'))
-        facts = [dict(field='pronouns',value=t.get('form'),mention=t.get('form'),at=t.get('at'),scope=scope)
+        facts = [dict(field='pronouns',value=t.get('form'),mention=t.get('form'),at=t.get('at'),
+                      scope=t.get('scope',scope) if modern else scope)
                  for t in d['pronouns'] if isinstance(t,dict)]
         facts.append(dict(field='agreement',value=d.get('agreement'),mention=d.get('witness'),at=d.get('at'),scope=scope))
         if d.get('number') in cast.NUMBER and p['base']:
@@ -207,10 +343,21 @@ def decode(data, batch):
             text = next((name for name in [p['name'], *(s['form']for s in p['forms'])]
                          if not generic(name) and visible(name, first['quote'])),None)
             facts.append(dict(field='number',value=d['number'],mention=text,
-                              at=next((k for k,a in lines.items() if a==first),''),scope=scope))
+                              at=next((k for k,a in lines.items() if a==first),''),scope=d.get('numberScope',scope) if modern else scope))
+        validated=list(cast.read_facts(facts,own,p['source'],strict=modern))
         answers[root]=dict(id=root,action=op,target=target if op=='merge' else '',
-            anchors=anchors, forms=forms, facts=list(cast.read_facts(facts,lines,p['source'])),
+            anchors=anchors, forms=forms, facts=validated,
             reason=cast.model_text(d.get('reason'),500))
+        if modern:
+            for fact in facts:
+                if fact['value'] and fact['value']!='unknown' and not identity.occurrence(
+                        cast.model_text(fact['mention']),fact['at'],own):
+                    warnings.append('foreign_proof')
+            if p.get('overflow'):
+                answers[root].update(action='defer',target='',reason='context_limit',issue='context_limit')
+                warnings.append('context_limit')
+            issues.update(warnings)
+            answers[root].update(warnings=sorted(set(warnings)),disputes=disputes)
     return answers,dict(issues)
 
 
@@ -240,6 +387,28 @@ def mergeable(p,d,other,all_people):
     source_refs = [a for a in p['base'] if a in refs]
     if not source_refs:
         return False
+    if p.get('version')==2:
+        # A link must lead directly to a named endpoint. Never accept a chain via
+        # an intermediate alias or a coincidental mention of the target elsewhere.
+        info=next((v for v in p['related'] if v['id']==other['id']),{})
+        if not info or d.get('disputes'):
+            return False
+        if not other.get('card') and not any(a in refs and a not in source_refs for a in info.get('samples',[])):
+            return False
+        if key(source)==key(target):
+            return (len({(a['chapter'],a['offset']) for a in refs})>=2 and
+                    any(visible(target,a['quote']) for a in refs) and (bool(d.get('reason')) or
+                    bool(other.get('card') and len(left)>1)))
+        if not d.get('reason') or not any(visible(target,a['quote']) for a in refs):
+            return False
+        if not any(visible(source,re.sub(re.escape(target),'',a['quote'],flags=re.I)) for a in source_refs):
+            return False
+        left,right=identity.terms(source),identity.terms(target)
+        if not left or not right:
+            return False
+        if left<=right:
+            return True  # Check all direct claims on this owner together, below.
+        return identity.bridge(target,source,refs)
     # A shared surname alone cannot pick one of several named owners.
     if len(left)==1 and any(i not in (p['project'],other['id']) and left <= descriptor(v['name'])
                             for i,v in all_people.items()):
@@ -349,7 +518,7 @@ def proposed(p,d,person,owners,chapters):
     ident = person['id']
     def competing(form):
         return owners.get(key(form),set())-{ident,p['project']}
-    if competing(name):
+    if competing(name) or d.get('disputes') or p.get('restrictedName'):
         for a in p['base']:
             scoped(card,name,'alias',a)
         if not any(s['form']==name for s in card['scopedForms']):
@@ -366,18 +535,26 @@ def proposed(p,d,person,owners,chapters):
         if competing(form) and key(form) not in descriptor(name):
             issues.add('identity_link')
             continue
-        if generic(form) or kind in ('address','title','role'):
+        if generic(form) or kind in ('address','title','role') or (p.get('version')==2 and identity.role(form)):
             scoped(card,form,'title' if kind!='role' else 'role',a)
-        elif key(form) in {key(v) for v in cast.variants(name)} and not competing(form) and not card.get('nameScoped'):
+        elif (key(form) in {key(v) for v in cast.variants(name)} or
+              p.get('version')==2 and key(form) in identity.terms(name)) and not competing(form) and not card.get('nameScoped'):
+            if p.get('version')==2 and not visible(form,re.sub(re.escape(name),'',a['quote'],flags=re.I)):
+                continue
             if form not in card['aliases']:
                 card['aliases'].append(form)
         else:
             scoped(card,form,kind if kind in ('alias','surname','callsign') else 'alias',a)
     # A title in a noun phrase names this occurrence only.
-    for f in p['forms']:
+    for f in (p['forms'] if p.get('version')!=2 else ()):
         form=f['form']
         if key(form.split()[0]).strip('.') in cast.TITLE and descriptor(form) and descriptor(form)<=descriptor(name):
             scoped(card,form,'title',f['anchor'])
+    if p.get('version')==2:
+        issues.update(d.get('warnings',[]))
+        issues.update(d.get('problems',[]))
+        if d.get('disputes'):
+            issues.add('identity_link')
     if d['action']=='merge' and key(name)!=key(p['name']):
         short=p['name']
         if (key(short) in {key(v) for v in cast.variants(name)} and not competing(short)
@@ -424,6 +601,12 @@ def apply_grammar(p, observations, person, rivals, card, issues, chapter_count, 
         card['questions']=questions['facts']
     for field in ('agreement','pronouns','number'):
         facts=[f for f in supported if f['field']==field]
+        if p.get('version')==2:
+            history=[f for f in p['facts'] if f['field']==field]
+            families={cast.family(f['value']) if field=='pronouns' else f['value'] for f in history}
+            if field in p.get('conflicts',()) or len(families)>1:
+                issues.add('conflict')
+                continue
         if not facts:
             continue
         vals={f['value'] for f in facts}
@@ -467,6 +650,10 @@ def apply_grammar(p, observations, person, rivals, card, issues, chapter_count, 
                          else v['value'] not in vals) for v in history)
         if conflicting:
             issues.add('conflict')
+            if p.get('version')==2:
+                # The retained original witnesses remain available to the reviewer.
+                # A book-wide verdict cannot decide between conflicting episodes.
+                continue
         # A card-wide verdict cannot silently lift an explicit limit on one field.
         scopes={v['scope'] for v in facts+history}
         whole=not conflicting and not card.get('nameScoped') and scopes=={'book'}
@@ -538,12 +725,81 @@ def save(conn,book,cid,target,person,proposal,chapters,journal,assigned):
     return local,record,problems
 
 
+def validate_groups(incoming,terminal,people,choices):
+    """Only direct links to a principal. Examine the whole set before saving its first fact."""
+    members=defaultdict(set)
+    for i,dest in terminal.items():
+        members[dest].add(i)
+    for dest,ids in members.items():
+        family=ids|{dest}
+        if (any(family.intersection(people[i].get('distinct',())) for i in family) or
+                dest in choices and not choices[dest].get('inherited')):
+            for i in ids:
+                terminal.pop(i,None)
+                incoming[i][1]['problems']=['protected' if dest in choices else 'different_people']
+    # Unresolved namesakes cannot be used to legitimise a global short form.
+    # A shorter fragment is safe only when every possible owner resolves to this root.
+    blocked=set()
+    for i,dest in terminal.items():
+        left=identity.terms(people[i]['name'])
+        if left and any(j not in (i,dest) and terminal.get(j,j)!=dest and
+                        not v.get('question') and left<=identity.terms(v['name'])
+                        for j,v in people.items()):
+            blocked.add(i)
+    for i in blocked:
+        terminal.pop(i)
+        incoming[i][1]['problems']=['ambiguous_owner']
+    for dest,ids in members.items():
+        group=[i for i in ids if i in terminal]
+        if dest in incoming:
+            group.append(dest)
+        values=defaultdict(set)
+        for i in group:
+            p,d=incoming[i]
+            for f in p['facts']+d.get('facts',[]):
+                value=cast.family(f['value']) if f['field']=='pronouns' else f['value']
+                values[f['field']].add(value)
+        conflicts=[k for k,v in values.items() if len(v)>1]
+        for i in group:
+            incoming[i][0]['conflicts']=conflicts
+
+
 def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report):
     from character_verification import entries
+    if packets[0][0].get('version')==2:
+        packets=joined(packets)
     choices=cast.existing_cards(detail['cards'])
-    people={i:dict(id=i,name=p['name'],distinct=p['distinct']) for i,p in entries(conn,job['id']).items()}
+    people={i:dict(id=i,name=p['name'],distinct=p['distinct'],question=p.get('question')) for i,p in entries(conn,job['id']).items()}
     people.update({i:dict(id=i,name=c['name'],card=c) for i,c in choices.items()})
     incoming={p['project']:(p,answers[p['project']]) for p,answers in packets}
+    modern=packets[0][0].get('version')==2
+    answers_by_root={i:d['action'] for i,(_,d) in incoming.items()}
+    model_reasons={i:d.get('reason','') for i,(_,d) in incoming.items()}
+    if modern:
+        for i,(p,d) in list(incoming.items()):
+            if p['target'] and p['target'] in choices:
+                # A partially reviewed card may have been manually corrected since the last pass.
+                mark=conn.execute('SELECT body_hash FROM character_verify_marks WHERE book=? AND card=?',
+                                  (book,p['target'])).fetchone()
+                actual=conn.execute('SELECT body FROM character_cards WHERE book_id=? AND id=?',
+                                    (book,p['target'])).fetchone()
+                if not mark or not actual or mark[0]!=store.digest(json.loads(actual[0])):
+                    d.update(action='defer',reason='protected')
+            # Never transfer any property from an occurrence whose referent is disputed.
+            uncertain=d.get('disputes',[])
+            if uncertain:
+                # A disputed scene must not supply a fact via a nearby pronoun either.
+                def safe(a):
+                    return all(x['anchor']['chapter']!=a['chapter'] for x in uncertain)
+                p=dict(p,base=[a for a in p['base'] if all(a!=x['anchor'] for x in uncertain)])
+                d=dict(d,forms=[f for f in d['forms'] if safe(f['anchor'])],
+                       facts=[f for f in d['facts'] if safe(f['anchor']) or
+                              f['anchor']==p['base'][0] and visible(p['name'],f['anchor']['quote'])])
+                incoming[i]=(p,d)
+            if d['action']=='approve' and p.get('question'):
+                d.update(action='defer',reason='ambiguous_owner')
+            if p['target'] and d['action']=='merge' and d['target']!=p['target']:
+                d.update(action='defer',reason='protected')
     # Establish series links only from a review decision with independent evidence.
     blocked=store.excluded_pairs(conn,book)
     claims=defaultdict(set)
@@ -552,7 +808,7 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
         label=key(p['name'])
         candidates={c['id'] for c in p['related'] if c['id'] not in p['distinct']
                     and label in {key(c['name']),*(key(n) for n in c.get('aliases',[]))}}
-        if d['action']=='approve' and not p['target'] and len(candidates)==1:
+        if not modern and d['action']=='approve' and not p['target'] and len(candidates)==1:
             candidate=next(iter(candidates))
             if candidate in p['nominated'] and choices.get(candidate,{}).get('inherited'):
                 dest=candidate
@@ -608,8 +864,11 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
             safe_pronouns=(not stored_pronouns or not proposed_pronouns or
                            {cast.family(v) for v in stored_pronouns.split('/')}==
                            {cast.family(v) for v in proposed_pronouns})
-            if safe_pronouns and all(compatible(field) for field in ('agreement','number')):
+            if (modern and dest not in choices or
+                    safe_pronouns and all(compatible(field) for field in ('agreement','number'))):
                 terminal[ident]=dest
+    if modern:
+        validate_groups(incoming,terminal,people,choices)
     owners=defaultdict(set)
     for i,person in people.items():
         for form in [person['name'],*cast.variants(person['name']),*person.get('card',{}).get('aliases',[])]:
@@ -625,20 +884,23 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
         local=None
         grammar=[]
         issues=set()
+        model_op=answers_by_root[root] if modern else op
         if op=='merge' and (root not in terminal or target not in choices and target not in confirmed):
             op='defer'
-            reason='identity_link'
-        if op=='approve' and not p['target'] and any(key(c['name'])==key(p['name']) and
+            reason=(d.get('problems') or ['unconfirmed_target' if root in terminal else 'unproven_link'])[0] if modern else 'identity_link'
+        if op=='approve' and not p['target'] and any((key(c['name'])==key(p['name']) or
+                modern and identity.terms(p['name']) < identity.terms(c['name'])) and
+                not (modern and people[c['id']].get('question')) and
                 c['id'] not in p['distinct'] and root not in people[c['id']].get('distinct',[]) and
                 terminal.get(c['id'])!=root for c in p['related']):
             op='defer'
-            reason='identity_link'
+            reason='ambiguous_owner' if modern else 'identity_link'
         if op in ('approve','merge'):
             body,issues=proposed(p,d,people[target],owners,chapters)
             if body:
                 for f in body.pop('questions'):
                     grammar.append(dict(field=f['field'],value=f['value'],applied=False,reason='evidence',**f['anchor']))
-            if not body or not body['facts'] and not body.get('scopedForms') and not body['aliases'] and target not in choices:
+            if not body or not modern and not body['facts'] and not body.get('scopedForms') and not body['aliases'] and target not in choices:
                 op='defer'
                 reason='evidence'
             else:
@@ -657,6 +919,8 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
                     report['merged']+=1
                 if issues:
                     reason='conflict' if 'conflict' in issues else 'evidence'
+                    if modern and 'identity_link' in issues and 'conflict' not in issues:
+                        reason='identity_link'
         if op=='defer' or issues:
             held.add(root)
         if op=='reject':
@@ -673,5 +937,16 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
         report['decisions'].append(dict(project=root,name=p['name'],row=root,field='mention',action=op,
             target=local,reason=reason,grammar=grammar,chapter=a['chapter'],offset=a['offset'],evidence=store.digest(a)[:14],
             technical=d.get('issue'),proof=a['quote'],before='',after='',partial=bool(issues)))
+        if modern:
+            report['decisions'][-1].update(suggested=model_op,disputes=d.get('disputes',[]),
+                                          problems=sorted(issues),explanation=model_reasons[root])
+    if modern:
+        decisions=report['decisions']
+        report.update(protocol=cast.PROTOCOL,
+                      partial=sum(d['partial'] and d['action']!='defer' for d in decisions),
+                      deferred=sum(d['action']=='defer' for d in decisions),
+                      complete=sum(d['action'] in ('approve','merge') and not d['partial'] for d in decisions),
+                      questions=sum(len(d['disputes'])+sum(not f['applied'] for f in d['grammar'])+
+                                    int('conflict' in d['problems']) for d in decisions))
     report.update(created=sum(old is None for old in journal['cards'].values()),approved=len(confirmed),unresolved=len(held))
     return confirmed,held

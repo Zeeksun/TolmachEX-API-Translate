@@ -220,7 +220,7 @@ def project(conn, book, shared, job, detail):
     cards = {c['id']:c for c in detail['cards']}
     import character_catalog as cast
     profile = conn.execute('SELECT profile FROM character_preparations WHERE id=?',(job,)).fetchone()
-    if profile and json.loads(profile[0]).get('protocol') == cast.PROTOCOL:
+    if profile and json.loads(profile[0]).get('protocol') in cast.PROTOCOLS:
         return canonical(conn,book,shared,job,detail,cid,cast.project(conn,job,detail))
     units = {r[0]:json.loads(r[1]) for r in conn.execute('SELECT id,body FROM character_units WHERE job=?',(job,))}
     # Resolve against the final roster too. A second full namesake may first
@@ -460,6 +460,11 @@ def decide(conn, book, shared, request):
             rev=store.book_row(conn,book)['revision']
             target=store.change(conn,book,'save' if target else 'create',{'id':target,'revision':rev,'card':proposed},
                                 new_id=group['id'] if not target and len(group['id'])==32 and not base else None)
+            if (request.get('separate') is True and not base and 'observations' in group):
+                others={c['id'] for c in group['choices']}
+                conn.executemany('INSERT OR IGNORE INTO character_distinct VALUES(?,?)',
+                                 [(target,c['id']) for c in detail['cards']
+                                  if c.get('inherited') and c['id'] in others])
             if shared_target:
                 conn.execute('INSERT OR IGNORE INTO character_overlays VALUES(?,?,?,?)',(book,cid,shared_target,target))
             approved.append(target)

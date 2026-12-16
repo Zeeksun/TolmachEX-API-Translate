@@ -105,7 +105,7 @@ def index_people(detail,groups):
 
 def plan(conn,book,shared,only=None):
     row,cid,job,detail,groups=source_data(conn,book,shared)
-    if json.loads(job['profile']).get('protocol')==cast.PROTOCOL:
+    if json.loads(job['profile']).get('protocol') in cast.PROTOCOLS:
         return review.plan(conn,row,cid,job,detail,groups,only)
     chapters=json.loads(row['chapters'])
     raw=entries(conn,job['id'])
@@ -554,6 +554,8 @@ def finalize(conn,book,shared,run,job,report,journal,confirmed,held,original):
     for code in {d['technical'] for d in report['decisions'] if d['technical']}:
         problems.setdefault(code,sum(d['technical']==code for d in report['decisions']))
     report['issues']=dict(problems)
+    if report.get('protocol')==cast.PROTOCOL:
+        report['technicalCount']=sum(n for code,n in problems.items() if code!='identity_link')
     report['rows']={op:sum(d['action']==op for d in report['decisions']) for op in OPS if any(d['action']==op for d in report['decisions'])}
     extra_held=any(not f['applied'] for d in report['decisions'] for f in d['grammar'])
     state='completed_with_issues' if held or problems or extra_held else 'completed'
@@ -562,7 +564,7 @@ def finalize(conn,book,shared,run,job,report,journal,confirmed,held,original):
         if decision['action'] in ('reject','defer'):
             prep.LOG.info('Character verification decision run=%s project=%s row=%s evidence=%s action=%s reason=%s',
                           run,decision['project'],decision['row'],decision['evidence'],decision['action'],
-                          decision['technical'] or (decision['reason'] if decision['reason'] in ('evidence','conflict','identity_link') else 'model'))
+                          decision['technical'] or (decision['reason'] if decision['reason'] in ('evidence','conflict','identity_link','unproven_link','ambiguous_owner','unconfirmed_target','part_conflict','protected','different_people') else 'model'))
     prep.LOG.info('Character verification result run=%s approved=%s merged=%s rejected=%s deferred=%s applied_rows=%d decisions=%s',
                   run,report['approved'],report['merged'],report['rejected'],report['unresolved'],len(journal['rows']),store.dump(report['rows']))
     conn.execute("UPDATE character_verifications SET state=?,reason=?,stopped=?,report=?,undo=?,post_stamp=? WHERE id=?",
@@ -627,6 +629,12 @@ def inputs(conn,book,shared,only,profile):
         packets=list(conn.execute('SELECT * FROM character_verify_packets WHERE run=? ORDER BY seq',(old['id'],)))
     saved=[json.loads(p['payload']) for p in packets]
     reusable={}
+    def cache_key(row,part):
+        # Split reviews share a project ID. The exact fragment (including its
+        # evidence and alternatives) is the smallest reusable unit in cast-v2.
+        if part.get('version')==2:
+            return store.digest(part)
+        return row['id']
     retry=None
     reviewed=dict(conn.execute('SELECT proposal,signature FROM character_verify_seen WHERE run=?',(old['id'],))) if old else {}
     local_packets={}
@@ -638,9 +646,10 @@ def inputs(conn,book,shared,only,profile):
                 ident=row['id'];d=answers.get(ident)
                 current=planned['signatures'].get(ident)
                 recovered=seen.get(ident)=='retry:'+str(current)
+                matches=(part.get('version')==2 or current==store.digest([row,manifest]))
                 if (d and not d.get('issue') and current and
-                        (recovered or source_run['state'] not in FINISHED and current==store.digest([row,manifest]))):
-                    reusable.setdefault(ident,d)
+                        (recovered or source_run['state'] not in FINISHED and matches)):
+                    reusable.setdefault(cache_key(row,part),d)
         return answers,issues
     for p,batch in zip(packets,saved):
         if p['state']=='sent':
@@ -658,7 +667,7 @@ def inputs(conn,book,shared,only,profile):
         for prior in older:
             for pkt in conn.execute('SELECT * FROM character_verify_packets WHERE run=?',(prior['id'],)):
                 parts=json.loads(pkt['payload'])
-                if any(r['id'] in planned['signatures'] and r['id'] not in reusable for p in parts for r in p['rows']):
+                if any(r['id'] in planned['signatures'] and cache_key(r,p) not in reusable for p in parts for r in p['rows']):
                     collect(pkt,parts,prior,{})
                     if not retry and pkt['state']=='sent':
                         retry=prior['id']
@@ -676,7 +685,7 @@ def inputs(conn,book,shared,only,profile):
         for batch in planned['packets']:
             for part in batch:
                 for dest,cached in ((ready,True),(needed,False)):
-                    rows=[r for r in part['rows'] if (r['id'] in reusable)==cached]
+                    rows=[r for r in part['rows'] if (cache_key(r,part) in reusable)==cached]
                     if rows:
                         dest.append({**part,'rows':rows})
         planned['packets']=protocol.group_packets(ready)+protocol.group_packets(needed)
@@ -687,9 +696,9 @@ def inputs(conn,book,shared,only,profile):
             if decisions:
                 available[seq]=(decisions,issues)
         else:
-            ids=[r['id'] for p in batch for r in p['rows']]
-            if all(i in reusable for i in ids):
-                available[seq]=({i:reusable[i] for i in ids},{})
+            ids={r['id']:cache_key(r,p) for p in batch for r in p['rows']}
+            if all(k in reusable for k in ids.values()):
+                available[seq]=({i:reusable[k] for i,k in ids.items()},{})
     # An abandoned send stays visible even after taking the local-only recovery path.
     if old and old['state']!='undone' and conn.execute(
             "SELECT 1 FROM character_verify_packets WHERE run=? AND state IN ('unknown','sent')",(old['id'],)).fetchone():
