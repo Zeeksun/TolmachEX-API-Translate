@@ -118,6 +118,7 @@ import shared_glossary  # noqa: E402
 import glossary_manager  # noqa: E402
 import character_api  # noqa: E402
 import character_context  # noqa: E402
+import character_trace  # noqa: E402
 import character_recheck  # noqa: E402
 import character_store  # noqa: E402
 
@@ -698,6 +699,7 @@ class BookTranslator(QualityTests):
         self.translation_api_config = translation_api_config
         self.glossary_api_config = glossary_api_config
         self.character_snapshot = None
+        self.character_receipt = None
         self.character_review_hint = ""
         self.glossary_progress = None
         self.glossary_check_active = None
@@ -2001,6 +2003,10 @@ class BookTranslator(QualityTests):
                 else:
                     scene_chapters = chapters or [text]
                 scenes = character_context.Scenes(self.character_snapshot, scene_chapters, chunks, chunk_chapter_map)
+                stamp = character_store.digest(self.character_snapshot)
+                logger.translation_logger.info("Character context job=%s rules=%s snapshot=%s terms=%s from=%s",
+                    translation_id,self.character_snapshot['rules'],stamp[:12],
+                    character_store.digest([vars(t) for t in self.terminology.terms])[:12],start_index+1)
 
             logger.translation_logger.info(
                 "Starting stage 1 for translation %s with %s chunks (genre: %s, resume=%s, from=%s)",
@@ -2031,12 +2037,15 @@ class BookTranslator(QualityTests):
                 run_pause_checkpoint(str(translation_id))
                 chunk = chunks[i]
                 batch_index = i + 1
+                self.character_receipt = None
                 try:
                     if not chunk.strip():
                         # Empty chapter (e.g. a title page) — nothing to send to the model.
                         draft_translations.append('')
                         progress = (batch_index / total_chunks) * 100
                         with sqlite3.connect(DB_PATH) as conn:
+                            if scenes:
+                                character_trace.Receipt(DB_PATH,translation_id,i,stamp).record(conn,'empty')
                             conn.execute(
                                 "UPDATE translations "
                                 "SET progress = ?, machine_translation = ?, draft_chunks = ?, "
@@ -2088,7 +2097,10 @@ class BookTranslator(QualityTests):
                     references = []
                     if scenes:
                         previous = draft_translations[-1] if draft_translations else ""
-                        hints, references = scenes.select(i, chunk, previous, terminology_context)
+                        trace = {}
+                        hints, references = scenes.select(i, chunk, previous, terminology_context, trace=trace)
+                        self.character_receipt = character_trace.Receipt(
+                            DB_PATH,translation_id,i,stamp,hints,references,trace)
                         if hints:
                             terminology_context = '\n\n'.join(filter(None, (terminology_context, hints)))
                         stage1_cache_model += '_characters_' + character_store.digest(
@@ -2151,6 +2163,10 @@ class BookTranslator(QualityTests):
                     self.translation_api_usage_totals['cached_input_tokens'] += api_usage['cached_input_tokens']
                     with sqlite3.connect(DB_PATH) as conn:
                         if scenes:
+                            if cached_result:
+                                self.character_receipt.record(conn,'cache')
+                            elif self.character_receipt.attempt is None:
+                                self.character_receipt.record(conn,'selected')
                             conn.execute('INSERT OR REPLACE INTO character_chunk_context VALUES (?,?,?)',
                                          (translation_id, i, character_store.dump(references)))
                         conn.execute(
@@ -2190,6 +2206,12 @@ class BookTranslator(QualityTests):
                     }
 
                 except Exception as e:
+                    if self.character_receipt and self.character_receipt.attempt is None:
+                        try:
+                            with sqlite3.connect(DB_PATH) as conn:
+                                self.character_receipt.record(conn,'selected')
+                        except sqlite3.Error:
+                            logger.translation_logger.warning("Could not save character selection for chunk %s",batch_index)
                     error_msg = f"Error in stage 1 chunk {batch_index}: {str(e)}"
                     logger.translation_logger.error(error_msg)
                     logger.translation_logger.error(traceback.format_exc())
@@ -2211,6 +2233,10 @@ class BookTranslator(QualityTests):
                     ),
                 )
 
+            if scenes:
+                with sqlite3.connect(DB_PATH) as conn:
+                    logger.translation_logger.info("Character context complete job=%s %s",
+                        translation_id,character_store.dump(character_trace.summary(conn,translation_id)))
             success = True
             yield {
                 'progress': 100,
@@ -2249,6 +2275,7 @@ class BookTranslator(QualityTests):
                 )
             raise
         finally:
+            self.character_receipt = None
             if worker_guard is not None:
                 worker_guard.release()
             release_run(translation_id)
@@ -2965,34 +2992,46 @@ class BookTranslator(QualityTests):
 
         if self.translation_api_config:
             monitor.set_active_model(f"API: {self.model_name}")
+            receipt = self.character_receipt
             translated, self.last_translation_api_usage = call_model_api(
                 self.translation_api_config, prompt, temperature=temperature,
+                **({'before_send':receipt.dispatch,'diagnostic':receipt.api_event} if receipt else {}),
             )
             # Stage 1's interruption handler leaves this chunk pending if the
             # provider exhausts its retries. Resume can then translate it.
             return translated, None
 
-        logger.api_logger.debug(f"Stage 1 prompt ({self.model_name}):\n{prompt}")
+        if not self.character_receipt:
+            logger.api_logger.debug(f"Stage 1 prompt ({self.model_name}):\n{prompt}")
         payload = self._ollama_payload(prompt, temperature=temperature)
+        monitor.set_active_model(self.model_name)
+        if self.character_receipt:
+            self.character_receipt.dispatch(payload['prompt'])
 
         try:
-            # Do this immediately before the request, not in __init__:
-            # /models creates a short-lived helper with the default model and
-            # must never overwrite the model a translation is actually using.
-            monitor.set_active_model(self.model_name)
             response = self.session.post(self.api_url, json=payload, timeout=(30, 300))  # 5 min timeout
             response.raise_for_status()
             result = json.loads(response.text)
 
             translated = self._ollama_response_text(result)
+            if self.character_receipt:
+                self.character_receipt.finish('response' if translated else 'fallback')
             if translated:
                 return translated, None
             logger.api_logger.warning("No response field in Stage 1 result")
             return text, 'Model returned no output — kept the original text untranslated for this chunk.'
         except requests.exceptions.Timeout:
+            if self.character_receipt:
+                self.character_receipt.finish('unknown',reason='timeout')
             logger.api_logger.error("Stage 1 timeout after 300s - text too long or model too slow")
             return text, 'Model timed out after 5 minutes (likely still loading/swapping) — kept the original text untranslated for this chunk.'
         except Exception as e:
+            if self.character_receipt:
+                if isinstance(e,requests.ConnectionError):
+                    self.character_receipt.finish('unknown',reason='network')
+                else:
+                    self.character_receipt.finish('error',reason='http_error' if isinstance(e,requests.HTTPError) else 'api_error',
+                                                  http=getattr(getattr(e,'response',None),'status_code',None))
             logger.api_logger.error(f"Stage 1 error: {e}")
             return text, f'Model request failed ({e}) — kept the original text untranslated for this chunk.'
 
@@ -5150,6 +5189,14 @@ def get_review_chunks(translation_id):
         return jsonify(_review_chunks_payload(conn, row))
 
 
+@app.get('/translations/<int:translation_id>/character-context')
+@with_error_handling
+def translation_character_context(translation_id):
+    with character_store.connection(DB_PATH) as conn:
+        conn.execute('BEGIN')
+        return jsonify(character_trace.inspect(conn,translation_id))
+
+
 @app.post('/translations/<int:translation_id>/character-checks')
 @with_error_handling
 def prepare_character_check(translation_id):
@@ -6705,7 +6752,7 @@ def resume_translation(translation_id):
 
         term_rows = conn.execute(
             '''SELECT source_term, target_term, enforcement_mode, note
-               FROM translation_terms WHERE translation_id = ?''',
+               FROM translation_terms WHERE translation_id = ? ORDER BY id''',
             (translation_id,),
         ).fetchall()
 

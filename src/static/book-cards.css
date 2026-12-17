@@ -60,3 +60,15 @@
 #bookCardDetail .card-diff { display:grid; grid-template-columns:1fr 1fr; gap:.3rem; padding:.5rem; border-inline-start:3px solid var(--accent); margin:.4rem 0; }
 #bookCardDetail .card-diff.conflict { border-color:#c5872f; }
 .card-diff b { grid-column:1/-1; }
+#characterTrace { color:var(--ink); background:var(--paper,#fff); border:1px solid var(--line); border-radius:10px; padding:1.2rem; width:min(48rem,94vw); max-height:86vh; overflow:auto; overflow-wrap:anywhere; margin:auto; }
+.theme-dark #characterTrace { background:#202126; }
+#characterTrace::backdrop { background:rgba(0,0,0,.4); }
+#characterTrace header,.trace-controls { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; justify-content:space-between; }
+#characterTrace :is(input,select,button),.trace-open { color:var(--ink); border:1px solid var(--line); border-radius:5px; background:var(--panel,transparent); padding:.4rem; font:inherit; max-width:100%; }
+#characterTrace button,.trace-open { cursor:pointer; }
+#characterTrace select { flex:1; min-width:10rem; }
+#traceIndex { width:5.5rem; }
+#traceDetails pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.84rem; }
+#traceDetails :is(p,details),#traceSummary { margin:.6rem 0; }
+.trace-result { border-inline-start:3px solid var(--accent); margin:.6rem 0; padding:.4rem .8rem; background:rgba(100,145,145,.08); }
+.trace-result p { margin:.25rem 0; }

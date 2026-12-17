@@ -161,6 +161,17 @@ def pronoun_union(left,right):
             return '/'.join(w for w in family if w in both)
 
 
+def covers(field, current, proposed):
+    return equivalent(field,current,proposed) or (
+        field=='pronouns' and forms(proposed)<=forms(current))
+
+
+def same_range(a,b,count):
+    if not store.restricted(a,count) and not store.restricted(b,count):
+        return True
+    return all(a.get(k)==b.get(k) for k in ('from','to','scope','spans'))
+
+
 def link(conn,book,shared,data):
     """Correct a link without rewriting the publication's historical origin."""
     conn.execute('BEGIN IMMEDIATE')
@@ -199,6 +210,7 @@ def link(conn,book,shared,data):
 def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=None, independent=False, cards_only=False):
     """Plan all rows against one immutable index. Commit exactly that plan."""
     from character_catalog import variants
+    from character_identity import book_form, collective
     book=detail['id']
     local=[c for c in detail['cards'] if not c.get('inherited')]
     _,raw,detail['termRevision']=workspace(conn,store.book_row(conn,book))
@@ -209,6 +221,8 @@ def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=
             raise store.CharacterError('invalid')
         terms={}
     for c in local:
+        if collective(c['name']):
+            c['collective']=True
         c['localTranslations']={n:terms[n.casefold()] for n in [c['name'],*c['aliases']] if n.casefold() in terms}
         c['localTranslation']=terms.get(c['name'].casefold(),'')
     if not shared:
@@ -269,6 +283,10 @@ def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=
             card['excluded']=True
             result['skipped']+=1
             continue
+        if card.get('collective') and not current and not only:
+            result['skipped']+=1
+            diff('name','local',name)
+            continue
         if item in parents:
             diff('merge','conflict')
         if not current:
@@ -291,11 +309,10 @@ def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=
         aliases=list(current['aliases']) if current else []
         local_names={drafts.key(a) for a in [name,*card['aliases']]}
         known={drafts.key(v) for v in [current['name'] if current else name,*aliases]}
-        scoped={drafts.key(f['form']) for f in card.get('scopedForms',[])}
         publishable=[name]
         for alias in card['aliases']:
             a=drafts.key(alias)
-            if a in scoped or drafts.context_only(alias,scope[1]):
+            if not book_form(card,alias) or collective(alias):
                 diff('aliases','local',alias)
                 continue
             publishable.append(alias)

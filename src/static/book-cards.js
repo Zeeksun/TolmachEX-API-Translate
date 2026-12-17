@@ -112,17 +112,42 @@ function bookCardsPanel({request, scope, edit, refresh}) {
     }
     function reviewReason(reason) {
         if(reason==='conflict')return tr('conflict');
+        if(reason==='draftReview')return tr('draftReview');
         if(['ambiguous_owner','unproven_link','unconfirmed_target','part_conflict','different_people',
             'protected','context_limit','identity_link','evidence'].includes(reason))return character(reason);
         return reason;
     }
+    function effective(facts,box) {
+        if(!facts)return;
+        const view=el('section');view.className='trace-result';
+        view.append(el('strong',tr('effective')));
+        for(const [k,f] of Object.entries(facts)){
+            if(k==='identity')continue;
+            const range=f.outsideOnly?tr('outside'):f.passage?character('passage'):
+                f.start && f.scope!=='book'?'§ '+f.start+'–'+f.end:character('book');
+            view.append(el('p',[character(k),displayFact(k,f.value),i18n.t('trace.'+f.origin),range,
+                f.outside?tr('outside')+' · '+displayFact(k,f.outside):''].filter(Boolean).join(' · ')));
+        }
+        if(view.children.length===1)view.append(el('p',tr('noGrammar')));
+        box.append(view);
+    }
     function show(group,card,pending=[]) {
-        open([card.name,group?.translation || card.localTranslation || card.translations?.[card.name]].filter(Boolean).join(' · '));
+        open([card.name,group?.translation || card.translations?.[card.name] || card.localTranslation].filter(Boolean).join(' · '));
         detail.append(el('p',tags(group,card).map(tr).join(' · ')));
+        const partial=!!group?.current;
+        const questions=!!(group?.questions?.length || group?.disputes?.length);
+        const prior=partial?page.cards.find(c=>c.id===group.target):null;
+        effective(group?.current || card.effective,detail);
+        if(card.collective)detail.append(el('p',tr('collective')));
+        if(group?.reviewReason)detail.append(el('p',group.reviewReason==='conflict'?tr('reviewValue'):reviewReason(group.reviewReason)));
+        if(group?.explanation && group.explanation!==group.reviewReason)detail.append(el('p',group.explanation));
+        for(const [k,f] of Object.entries(group?.suggestion||{}))
+            detail.append(el('p',[tr('suggested'),character(k),displayFact(k,f.value),character(f.scope||'book')].join(' · ')));
+        if(partial)detail.append(el('h3',questions?tr('witnessDecision'):tr('pendingAdditions')));
         const locked=overview.locked;
         let name,aliases;
-        const values={};
-        if(group) {
+        const values={},ranges={},choices={};
+        if(group && !partial) {
             name=field(character('name'),card.name);aliases=field(character('aliases'),card.aliases.join('\n'),true);
         } else if(card.aliases.length) detail.append(el('p',card.aliases.join(' · ')));
         for(const [k,f] of Object.entries(card.facts)) {
@@ -131,21 +156,34 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                 const box=el('details','');box.append(el('summary',character('additional')),el('p',label+' · '+displayFact(k,f.value)));
                 detail.append(box);continue;
             }
-            if(group)values[k]=field(label,displayFact(k,f.value));
+            if(group){
+                if(partial && prior?.facts[k]){
+                    detail.append(el('p',[character(k),displayFact(k,f.value),tr('useEditor')].join(' · ')));
+                    continue;
+                }
+                values[k]=field(label,displayFact(k,f.value));
+                if(f.spans && !card.nameScoped && !group?.disputes?.length)
+                    ranges[k]=select(character('scope'),[['passage',character('passage')],['book',character('book')]]);
+            }
             else detail.append(el('p',label+' · '+displayFact(k,f.value)));
         }
         const scoped=[];
         for(const f of card.scopedForms || []) {
             const info='§ '+f.chapter+' · '+f.form+' · '+f.quote;
             if(group) {
-                const check=document.createElement('input');check.type='checkbox';check.checked=true;
+                const check=document.createElement('input');check.type='checkbox';check.checked=!partial;
                 entry(info,check);scoped.push([f,check]);
             } else detail.append(el('p',info));
         }
         if(group?.hints?.length)detail.append(el('p',tr('lookupHints')+' · '+group.hints.join(' · ')));
-        if(group?.issues.length)detail.append(el('p',group.issues.map(tr).join(' · ')));
-        if(group?.reviewReason)detail.append(el('p',reviewReason(group.reviewReason)));
-        if(group?.explanation && group.explanation!==group.reviewReason)detail.append(el('p',group.explanation));
+        if(group?.issues.length && !partial)detail.append(el('p',group.issues.map(k=>k==='evidence'?character(k):tr(k)).join(' · ')));
+        for(const k of group?.conflictFields||[]){
+            const rows=(group.sources||[]).filter(s=>s.field===k);
+            if(values[k]||!rows.length||prior?.facts[k])continue;
+            choices[k]={rows,select:select(character(k),[['',tr('noChange')],...rows.map((r,i)=>[String(i),
+                displayFact(k,r.value)+' · § '+r.chapter+' · '+r.offset])])};
+            if(!card.nameScoped)ranges[k]=select(character('scope'),[['passage',character('passage')],['book',character('book')]]);
+        }
         for(const q of group?.sources || []) {
             detail.append(el('p',[character(q.field),displayFact(q.field,q.value),'§ '+q.chapter].join(' · ')),
                           el('blockquote',q.quote));
@@ -167,7 +205,13 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             detail.append(el('p',[tr('attention'),character(fact.field),displayFact(fact.field,fact.value),'§ '+fact.chapter].join(' · ')),
                           el('blockquote',fact.quote));
             if(fact.witness && group.target && page.cards.some(c=>!c.inherited && c.id===group.target)) {
+                const effect=fact.effect;
+                detail.append(el('p',tr(effect==='conflict'?'useEditor':effect==='proof'?'proofOnly':'witnessEffect')));
+                if(effect==='extend'||effect==='new')
+                    detail.append(el('p',[character('acceptProof'),displayFact(fact.field,fact.result),
+                        character(effect==='new'?'passage':'book')].join(' · ')));
                 for(const [label,decision] of [['acceptProof','accept'],['rejectProof','reject']]){
+                    if(decision==='accept' && effect==='conflict')continue;
                     const b=button(character(label),run(()=>witness(group,fact,decision)));
                     b.disabled=locked;detail.append(b);
                 }
@@ -183,18 +227,19 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             detail.append(el('p',(group.choices.find(c=>c.id===a.target)?.name || tr('unresolved'))+' · '+a.reason));
             a.quotes.forEach(q=>detail.append(el('blockquote',q)));
         }
-        if(!group && !['agreement','pronouns','number'].some(k=>card.facts[k]))detail.append(el('p',tr('noGrammar')));
         evidence(card);
         if(pending.length){
             detail.append(el('h3',tr('pendingAdditions')));
             for(const g of pending){
-                const summary=[...new Set([...Object.keys(g.card.facts),...g.differences.map(x=>x.field)])].map(k=>character(k));
+                const summary=[...new Set([...Object.keys(g.card.facts),...g.differences.map(x=>x.field),
+                    ...(g.questions||[]).map(x=>x.field),...(g.conflictFields||[])])].map(k=>character(k));
                 const button=el('button',[g.name,...summary].join(' · '));
-                button.type='button';button.onclick=()=>{show(g,g.card);action(tr('appliedFacts'),()=>show(null,card,pending));};
+                button.type='button';button.onclick=()=>show(g,g.card);
                 detail.append(button);
             }
         }
         if(group) {
+            if(partial && prior)action(tr('appliedFacts'),()=>show(null,prior,[group]));
             const candidates=group.contextual && !group.choices.length
                 ? page.cards.filter(c=>!c.parent && !c.bindingConflict) : group.choices;
             const available=candidates.filter(c=>c.approved!==false);
@@ -207,21 +252,38 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                 ['','—'],...(group.contextual?[]:[['new',character('new')]]),
                 ...available.map(c=>[c.id,[c.name,c.sample || c.aliases?.join(', ') || tr('confirmed')].join(' · ')])]):null;
             function editedCard() {
-                const revised={...card,name:name.value.trim(),aliases:aliases.value.split('\n').map(s=>s.trim()).filter(Boolean),
-                    scopedForms:scoped.filter(([f,check])=>check.checked).map(([f])=>f),nameScoped:card.nameScoped && name.value.trim()===card.name,facts:{}};
+                const revised={...card,name:partial?card.name:name.value.trim(),
+                    aliases:partial?[]:aliases.value.split('\n').map(s=>s.trim()).filter(Boolean),
+                    scopedForms:scoped.filter(([f,check])=>check.checked).map(([f])=>f),
+                    nameScoped:!partial && card.nameScoped && name.value.trim()===card.name,facts:{},evidence:[...card.evidence]};
                 for(const [k,input] of Object.entries(values)){
                     const v=input.value.trim(), original=card.facts[k];
                     if(v)revised.facts[k]={...original,value:v===displayFact(k,original.value)?original.value:v};
                 }
+                for(const [k,item] of Object.entries(choices)){
+                    if(!item.select.value)continue;
+                    const q=item.rows[Number(item.select.value)];
+                    const a={quote:q.quote,chapter:q.chapter,offset:q.offset};
+                    revised.facts[k]={value:q.value,from:q.chapter,to:q.chapter,scope:'passage',spans:[a]};
+                    revised.evidence.push({...a,field:k});
+                }
+                for(const [k,r] of Object.entries(ranges)){
+                    const f=revised.facts[k];
+                    if(f && r.value==='book'){
+                        delete f.spans;Object.assign(f,{scope:'book',from:1,to:page.chapters});
+                    }
+                }
+                if(partial)revised.evidence=revised.evidence.filter(e=>revised.facts[e.field]);
                 return revised;
             }
-            action(i18n.t('glossary.save'),()=>submit([group],'edit',{card:editedCard()}),locked);
-            action(character('accept_proposal'),async()=>{
+            const editable=!partial || !questions && (Object.keys(values).length || Object.keys(choices).length || scoped.length);
+            if(editable)action(tr('saveDraft'),()=>submit([group],'edit',{card:editedCard()}),locked);
+            if(editable)action(partial?tr('applyBook'):character('accept_proposal'),async()=>{
                 if(choice && !choice.value)throw Error(character('prep_target'));
                 await submit([group],'accept',{card:editedCard(),resolve:true,separate:choice?.value==='new',target:choice?.value==='new'?null:choice?.value});
             },locked || group.contextual && !candidates.length);
             if(group.issues.length)action(tr('verifyOne'),()=>verify(group.id),locked || overview.busy);
-            action(character('prep_reject'),()=>submit([group],'reject'),locked);
+            action(partial?tr('keep'):character('prep_reject'),()=>submit([group],'reject'),locked);
         } else if(!card.inherited) {
             action(tr('editCard'),()=>edit({card:card.id}),locked);
             if(page.collection && !card.excluded && !card.parent){
@@ -232,7 +294,9 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                     card.facts[k].from===1 && card.facts[k].to===page.chapters)){
                     notes=document.createElement('input');notes.type='checkbox';entry(character('share_notes'),notes);
                 }
-                action(tr(card.sharedId?'updateOne':'addOne'),()=>publish(card.id,snapshot,!!notes?.checked),locked);
+                action(tr(card.sharedId?'updateOne':'addOne'),()=>{
+                    if(confirm(card.name+' · '+tr('commitSeries')+'?'))return publish(card.id,snapshot,!!notes?.checked);
+                },locked);
             }
             if(card.conflicts)detail.append(el('p',card.conflicts.map(character).join(' · ')));
             if(card.sharedId)action(tr('sharedCard'),()=>showCommon(card));
@@ -264,12 +328,13 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         for(const card of cards)all.push({group:null,card,pending:attached.get(card.id)||[]});
         for(const {group:g,card:c,pending} of all){
             const status=[...new Set([...tags(g,c),...pending.flatMap(p=>tags(p,p.card))])];
-            const translated=g?.translation || c.localTranslation || c.translations?.[c.name];
+            const translated=g?.translation || c.translations?.[c.name] || c.localTranslation;
             const forms=[...new Set([c,...pending.map(p=>p.card)].flatMap(x=>[...x.aliases,...(x.scopedForms||[]).map(s=>s.form)]))];
             const names=[c.name,translated,...pending.flatMap(p=>[p.name,p.translation]),...forms];
             if(filter.value!=='all' && !status.includes(filter.value) || !names.join(' ').toLocaleLowerCase().includes(query))continue;
             const button=el('button',[c.name,translated].filter(Boolean).join(' → '));button.type='button';
-            const grammar=['agreement','pronouns','number'].filter(k=>c.facts[k]).map(k=>displayFact(k,c.facts[k].value));
+            const facts=c.effective||c.facts;
+            const grammar=['agreement','pronouns','number'].filter(k=>facts[k]).map(k=>displayFact(k,facts[k].value));
             button.append(el('small',[...status.map(tr),...grammar,...forms.slice(0,3)].filter(Boolean).join(' · ')));
             button.onclick=()=>show(g,c,pending);list.append(button);
         }
@@ -447,7 +512,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                 const types=new Set((c.diffs||[]).map(d=>character('delta_'+d.kind)));
                 if(c.excluded || c.scopedForms?.length)types.add(character('local'));
                 if(c.partial)types.add(tr('pending'));
-                box.append(el('summary',[c.name,...types].join(' · ')));diffs(c,box);
+                box.append(el('summary',[c.name,...types].join(' · ')));effective(c.effective,box);diffs(c,box);
                 box.append(button(tr('localCard'),()=>show(null,c,groups.filter(g=>g.target===c.id))));
                 if(c.sharedId)box.append(button(tr('sharedCard'),run(()=>showCommon(c))));
                 list.append(box);
@@ -456,7 +521,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                 list.append(button(g.name+' · '+tr('pending'),()=>show(g,g.card)));
         }
         search.oninput=draw;draw();
-        if(plan.added+plan.updated)action(tr('publish'),()=>publish(undefined,fresh),overview.locked||overview.busy);
+        if(plan.added+plan.updated)action(tr('commitSeries'),()=>publish(undefined,fresh),overview.locked||overview.busy);
     });
     async function publish(id,snapshot=page,publishNotes=false){
         const initial=key, source=overview.book;
@@ -483,7 +548,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         }
         refresh();
     }
-    by('publishBookCards').onclick=run(()=>publish());
+    by('publishBookCards').onclick=()=>by('compareBookCards').click();
     async function verify(only=null) {
         const initial=key, expectedJob=page?.job;
         const config=characterVerificationSettings();

@@ -41,7 +41,7 @@ def prepare(conn, job):
     if archived:
         raise store.CharacterError('shared_missing',409)
     terms = [GlossaryTerm(*r) for r in conn.execute(
-        'SELECT source_term,target_term,enforcement_mode,note FROM translation_terms WHERE translation_id=?',(job,))]
+        'SELECT source_term,target_term,enforcement_mode,note FROM translation_terms WHERE translation_id=? ORDER BY id',(job,))]
     glossary = {t.source.casefold():t for t in terms}
     coll = None
     if frozen['collection']:

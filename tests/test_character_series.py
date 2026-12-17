@@ -115,6 +115,9 @@ def test_neutral_exception_and_canon_keep_v6_snapshot_semantics():
     assert 'neutral' in hint(6) and 'he/his' in hint(6)
     assert 'masculine' in hint(context.RULE_VERSION)
     local['facts']['agreement']['override']=True
+    fields=context.effective(dict(local,common=shared),3)
+    assert fields['agreement']['outside']=='masculine'
+    assert fields['pronouns']['outsideOnly']
     masked=hint(context.RULE_VERSION)
     assert 'neutral' in masked and 'singular' in masked and 'he/his' not in masked
     assert 'he/his' in hint(6)
@@ -171,9 +174,9 @@ def test_v9_upgrade_and_delete_preserve_book_terms_and_snapshots(project):
         db.execute('DROP TABLE character_witness_decisions')
         db.execute('UPDATE character_schema SET version=9')
     with store.connection(path) as db:
-        assert db.execute('SELECT version FROM character_schema').fetchone()[0]==10
+        assert db.execute('SELECT version FROM character_schema').fetchone()[0]==store.VERSION
         assert db.execute('PRAGMA quick_check').fetchone()[0]=='ok'
-    with sqlite3.connect(str(path)+'.before-characters-v10') as backup:
+    with sqlite3.connect(str(path)+f'.before-characters-v{store.VERSION}') as backup:
         assert backup.execute('SELECT version FROM character_schema').fetchone()[0]==9
     state=view(client,book,'A')
     response=client.post('/api/characters/shared/delete',query_string={**PAIR,'name':'A'},

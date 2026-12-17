@@ -51,9 +51,16 @@ def test_character_transport_and_unlock(project, monkeypatch, tmp_path, model, f
         'useCharacters':'true','characterSelection':token})
     assert events(response)[-1]['status']=='stage1_completed'
     assert checked and 'женский род' in transport.prompts[0][1]
-    assert client.post('/api/characters/books/'+book+'/create', json={'revision':1,'card':{'name':'Pending'}}).status_code==409
     with sqlite3.connect(path) as conn:
         job=conn.execute('SELECT translation_id FROM character_runs').fetchone()[0]
+    receipt=client.get(f'/translations/{job}/character-context').json
+    entry=receipt['chunks'][0]
+    assert entry['verified'] and entry['state']=='response'
+    assert entry['block'] in transport.prompts[0][1]
+    assert entry['included'][0]['facts'][0]['origin']=='local'
+    assert 'synthetic-test-key' not in json.dumps(receipt)
+    assert BOOK not in json.dumps(receipt)
+    assert client.post('/api/characters/books/'+book+'/create', json={'revision':1,'card':{'name':'Pending'}}).status_code==409
     list(translator.BookTranslator(model_name='stub').translate_stage2(job,'en','ru',mode='skip'))
     create(client,book,name='After draft')
     with sqlite3.connect(path) as conn:

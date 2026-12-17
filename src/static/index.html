@@ -11,6 +11,7 @@
     <script src="/book-cards.js" defer></script>
     <script src="/character-home.js" defer></script>
     <script src="/character-recheck.js" defer></script>
+    <script src="/character-trace.js" defer></script>
     <link rel="stylesheet" href="/i18n.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -958,6 +959,7 @@
                         </div>
                         <span id="characterModel" class="form-hint" hidden></span>
                         <span id="characterRevisionNotice" class="form-hint" role="status" hidden></span>
+                        <button type="button" class="trace-open" id="openCharacterTrace" data-i18n="trace.title" hidden>Character context</button>
                     </div>
                     <div id="characterWorkspace" class="character-workspace" inert>
                     <div class="card-filters">
@@ -1020,6 +1022,17 @@
                     <button type="button" id="char-exchange-action" hidden></button>
                 </details>
             <section id="bookCardDetail"></section><footer id="bookCardActions"></footer></dialog>
+        <dialog id="characterTrace" aria-labelledby="traceHeading">
+            <header><h2 id="traceHeading" data-i18n="trace.title">Character context</h2>
+                <form method="dialog"><button data-i18n="update.close">Close</button></form></header>
+            <p id="traceSummary"></p>
+            <div class="trace-controls">
+                <label><span data-i18n="trace.fragment">Fragment</span> <input type="number" id="traceIndex" min="1"></label>
+                <select id="tracePerson" data-i18n-aria-label="characters.find"></select>
+                <button type="button" id="tracePrev">←</button><button type="button" id="traceNext">→</button>
+            </div>
+            <div id="traceDetails" aria-live="polite"></div>
+        </dialog>
         <dialog id="sharedStartReview" aria-labelledby="sharedStartReviewTitle">
             <form method="dialog">
                 <h2 id="sharedStartReviewTitle" data-i18n="home.review_terminology_before_start">Review terminology before Start</h2>
@@ -1352,6 +1365,7 @@
                     <article class="review-editor" aria-labelledby="reviewSelectedChunk">
                         <header class="review-editor-head">
                             <div class="eyebrow" id="reviewSelectedChunk" data-i18n="home.select_a_chunk">Select a chunk</div>
+                            <button type="button" class="trace-open" id="reviewCharacterTrace" data-i18n="trace.title" hidden>Character context</button>
                             <div class="review-status" id="reviewEditorStatus" role="status" aria-live="polite"></div>
                         </header>
                         <div class="review-editor-content" id="reviewEditorContent" hidden>
@@ -1554,6 +1568,7 @@
             draftReadyForRefine = false;
             currentTranslationId = null;
             document.getElementById('characterRevisionNotice').hidden = true;
+            window.characterTraceView?.bind(null);
             window.characterRecheck?.show(null);
             currentTranslationBackend = 'ollama';
             currentTranslationApiBaseUrl = '';
@@ -6056,6 +6071,7 @@
                 if (loadToken !== workspaceLoadToken) return;
                 const notice = document.getElementById('characterRevisionNotice');
                 const characterStatus = t.character_status;
+                window.characterTraceView?.bind(characterStatus ? t.id : null);
                 window.characterRecheck?.show(t);
                 notice.hidden = !characterStatus || !(characterStatus.changed || characterStatus.archived);
                 if (!notice.hidden) notice.textContent = i18n.t(characterStatus.archived?'characters.archived_snapshot':'characters.changed_since', {count:characterStatus.changed});

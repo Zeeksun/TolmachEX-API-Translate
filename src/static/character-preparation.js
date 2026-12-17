@@ -60,6 +60,9 @@ function characterPreparationModel(localModel) {
 }
 
 function characterPreparationReason(code) {
+    if(code==='different_people')return i18n.t('characters.different_people');
+    if(['different_agreement','different_pronouns','different_number','different_address','different_identity'].includes(code))
+        return i18n.t('characters.'+code.slice(10))+' · '+i18n.t('cards.manualProtected');
     if (['auth','billing','temporary','timeout','network','http_json','api_error','reasoning_unsupported',
          'filtered','refusal','truncated','incomplete','empty','process_interrupted','damaged','cancelled'].includes(code))
         return i18n.t('prepare.reason.'+code);

@@ -157,8 +157,17 @@ def attach_questions(conn,job,groups):
             if 'observations' in g:
                 g['reviewReason']=d['reason'] if d['reason'] in (
                     'ambiguous_owner','unproven_link','unconfirmed_target','part_conflict','different_people',
-                    'protected','context_limit','identity_link','conflict','evidence') else ''
+                    'protected','context_limit','identity_link','conflict','evidence','draftReview') else ''
                 g['explanation']=d.get('explanation','')
+                g['suggestion']=d.get('suggestion',{})
+                g['conflictFields']=d.get('conflictFields',[])
+                if g['conflictFields']:
+                    raw=conn.execute('SELECT body FROM character_proposals WHERE job=? AND id=?',(job,ident)).fetchone()
+                    g['sources']=[dict(f['anchor'],field=f['field'],value=preparation.AGREEMENT.get(f['value'],f['value'])
+                                       if f['field']=='agreement' else f['value'])
+                                  for f in json.loads(raw[0])['facts'] if f['field'] in g['conflictFields']]
+                if d['reason']=='conflict' and 'conflict' not in g['issues']:
+                    g['issues'].append('conflict')
                 g['disputes']=[]
                 for dispute in d.get('disputes',[]):
                     witness=store.digest([g['target'],'identity',dispute['anchor']])
@@ -170,6 +179,25 @@ def attach_questions(conn,job,groups):
                 remaining.discard('identity_link')
             g['otherIssues']=bool(remaining) or d['reason'] not in ('evidence','identity_link') or any(
                 not f['applied'] and not f.get('quote') for f in d['grammar'])
+
+
+def witness_effect(question, previous, count):
+    """Use exactly the same consequences for the preview and the transaction."""
+    field=question['field']
+    value=question['value']
+    if field=='agreement':
+        value=preparation.AGREEMENT.get(value,value)
+    if not previous:
+        return 'new',value
+    actual=previous['value']
+    if character_publish.covers(field,actual,value):
+        return 'proof',actual
+    union=character_publish.pronoun_union(actual,value) if field=='pronouns' else None
+    if not union:
+        return 'conflict',actual
+    if question.get('scope')=='book' and not previous.get('override') and not store.restricted(previous,count):
+        return 'extend',union
+    return 'proof',actual
 
 
 def decide_witness(conn,book,shared,data):
@@ -201,7 +229,7 @@ def decide_witness(conn,book,shared,data):
         if not card.get('nameScoped') or not cast.visible(card['name'],a['quote']):
             raise store.CharacterError('unresolved',409)
         if identity.separates(card['name'],a):
-            raise store.CharacterError('protected',409)
+            raise store.CharacterError('different_people',409)
         scoped(card,card['name'],'alias',a)
         if not any(v['chapter']==a['chapter'] and v['form']==card['name'] and
                    a['offset']<=v['offset']<a['offset']+len(a['quote']) for v in card['scopedForms']):
@@ -210,18 +238,15 @@ def decide_witness(conn,book,shared,data):
         if proof not in card['evidence']:
             card['evidence'].append(proof)
     elif decision=='accept':
-        field,value=question['field'],question['value']
+        field=question['field']
         anchor={k:question[k] for k in ('chapter','offset','quote')}
         previous=card['facts'].get(field)
-        if field=='agreement':
-            value=preparation.AGREEMENT.get(value,value)
-        if previous:
-            actual=previous['value']
-            supported=character_publish.equivalent(field,value,actual) or (
-                field=='pronouns' and character_publish.forms(value)<=character_publish.forms(actual))
-            if not supported:
-                raise store.CharacterError('protected',409)
-        else:
+        effect,value=witness_effect(question,previous,detail['chapterCount'])
+        if effect=='conflict':
+            raise store.CharacterError('different_'+field,409)
+        if effect=='extend':
+            previous.update(value=value,author='user')
+        elif effect=='new':
             card['facts'][field]={'value':value,'scope':'passage','spans':[anchor],
                                   'from':anchor['chapter'],'to':anchor['chapter']}
         evidence=dict(anchor,field=field)
@@ -391,6 +416,25 @@ def routes(api,db_path,key_lookup,shutdown):
                 "SELECT id,state,json_remove(report,'$.decisions') FROM character_verifications WHERE book=? AND collection=? AND report IS NOT NULL ORDER BY rowid DESC",(book_id,cid))]
             comparison=publication(conn,detail,shared,groups)
             cards=detail['cards']
+            from character_context import effective
+            for card in cards:
+                card['effective']=effective(card,detail['chapterCount'])
+            for group in groups:
+                prior=next((c for c in cards if c['id']==group['target']),None)
+                if prior and 'observations' in group:
+                    group['current']=prior['effective']
+                    for question in group.get('questions',[]):
+                        question['effect'],question['result']=witness_effect(
+                            question,prior['facts'].get(question['field']),detail['chapterCount'])
+                    group['issues']=[k for k in group['issues'] if k not in ('inferred','unresolved','evidence')] or ['pending']
+                    draft=group['card']
+                    draft['facts']={k:f for k,f in draft['facts'].items() if k not in prior['facts']
+                        or not character_publish.covers(k,prior['facts'][k]['value'],f['value'])}
+                    if not draft.get('nameScoped'):
+                        draft['scopedForms']=[v for v in draft.get('scopedForms',[]) if v not in prior.get('scopedForms',[])]
+                    # Don't copy the entire extraction history on resolving a single field.
+                    draft['evidence']=[v for v in draft['evidence'] if v['field'] in draft['facts']
+                                       and v not in prior.get('evidence',[])]
             return jsonify(locks=detail['locks'],comparison=comparison,publishStamp=detail.get('publishStamp'),
                            termRevision=detail.get('termRevision'),collection=cid,collectionRevision=(detail['collection'] or {}).get('revision'),
                            job=job['id'] if job else None,groups=groups,reports=reports,

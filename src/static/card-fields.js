@@ -81,6 +81,11 @@ const cardFields = (() => {
                 if(c.common?.facts[k]){
                     const shared=c.common.facts[k].value;
                     range.append(node('small',i18n.t('cards.sharedCard')+' · '+displayFact(k,shared)));
+                    range.append(button(i18n.t('cards.useShared'),()=>{
+                        override.checked=false;
+                        range.open=true;
+                        changed();
+                    }));
                     if(initial && displayFact(k,shared)!==displayFact(k,initial))range.open=true;
                     value.oninput=()=>{range.open=true;};
                 }

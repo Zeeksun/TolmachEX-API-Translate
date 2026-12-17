@@ -26,6 +26,21 @@ def role(value):
     return cast.generic(value) or bool(_ROLE.fullmatch(key(value).strip('.')))
 
 
+def collective(value):
+    return key(value).removeprefix('the ') in {'crew','marines','troops','soldiers','officers','staff','guards'}
+
+
+def book_form(card, form):
+    """A cited occurrence of an approved personal name is not a restriction."""
+    if role(form) or card.get('nameScoped') or (collective(form) and not collective(card['name'])):
+        return False
+    places = [s for s in card.get('scopedForms', ()) if key(s['form']) == key(form)]
+    if not places:
+        return True
+    return (named_form(card['name'], form) and
+            all(s['kind'] in ('alias', 'surname') and s['scope']=='passage' for s in places))
+
+
 def terms(name):
     """Search hints, never identity proof. Join obvious damaged initial letters only for retrieval."""
     name = re.sub(r'\b([A-Z])\s+([a-z]{2,})\b',r'\1\2',name)
@@ -145,7 +160,7 @@ class BookCatalog:
                   glossary=dict([(t.source,t.target) for t in glossary if cast.visible(t.source,text)][:24]),
                   sentences={k:a['quote'] for k,a in self.lines.items()})
         return cast.EXTRACT + """
-Only narrative named actors. Ignore publication credits, advertisements and bylines.
+Only narrative named actors. Ignore publication credits, advertisements, bylines, groups like crew or Marines and generic ranks.
 A colleague, addressee, ship or object mentioned nearby is NOT a form of that actor.
 Repeat the same ID across a scene. Cite each form at its actual sentence.
 """ + json.dumps(data,ensure_ascii=False,separators=(',',':'))
@@ -181,7 +196,7 @@ Repeat the same ID across a scene. Cite each form at its actual sentence.
                 kind=cast.model_text(f.get('kind'))
                 if a and kind in cast.KINDS and key(value) not in cast.PRONOUN_SET|cast.FUNCTION:
                     forms.append(dict(form=value,kind=kind,anchor=a))
-            if not cast.valid_name(name) or role(name):
+            if not cast.valid_name(name) or role(name) or collective(name):
                 if forms:
                     units[uid]=dict(id=uid,root=None,name=name,relation=relation,reference=ref,
                                     forms=forms,facts=list(cast.read_facts(ent['facts'],self.lines,lang,strict=True)))

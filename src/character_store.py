@@ -12,7 +12,7 @@ import shared_glossary
 from terminology import TerminologyManager
 
 
-VERSION = 10
+VERSION = 11
 GRAMMAR = ('identity', 'pronouns', 'agreement', 'number')
 FIELDS = (*GRAMMAR, 'address')
 RETIRED = {'character', 'voice'}
@@ -108,7 +108,7 @@ def migrate(conn, path):
     conn.execute('BEGIN IMMEDIATE')
     try:
         previous = current()
-        if previous not in (0,1,2,3,4,5,6,7,8,9,VERSION):
+        if previous not in (0,1,2,3,4,5,6,7,8,9,10,VERSION):
             raise CharacterError('schema',503)
         if previous < VERSION:
             # The write reservation serializes migrations. A separate reader backs
@@ -142,6 +142,8 @@ def migrate(conn, path):
             add_verification_schema(conn)
             conn.execute('CREATE TABLE IF NOT EXISTS character_archived_cards(id TEXT PRIMARY KEY)')
             add_series_schema(conn)
+            from character_trace import add_schema as add_trace_schema
+            add_trace_schema(conn)
             if 0 < previous <= 8:
                 # Keep the original data. Exclude only unchanged, automatically created cards
                 # with no publication, manual links, or active translation depending on them.

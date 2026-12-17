@@ -138,7 +138,7 @@ def plan(conn, row, cid, job, detail, groups, only):
     signatures = {}
     parts = []
     for ident,p in people.items():
-        if ident in edits or only and ident != only:
+        if (ident in edits and not only) or (only and ident != only):
             continue
         g = groupmap[ident]
         related = []
@@ -158,6 +158,8 @@ def plan(conn, row, cid, job, detail, groups, only):
                     forms=p['forms'],facts=p['facts'],base=p['evidence'],rows=[{'id':ident}])
         if 'units' in p:
             part.update(version=2,question=p['question'])
+            if only and ident in edits:
+                part['reviewOnly']=True
             pieces=book_parts(part,p,contexts)
             signature=store.digest([cast.PROTOCOL,pieces])
         else:
@@ -327,7 +329,7 @@ def decode(data, batch):
                 if not a:
                     warnings.append('foreign_proof')
                     continue
-                if not (identity.named_form(p['name'],form) or identity.role(form) or
+                if identity.collective(form) or not (identity.named_form(p['name'],form) or identity.role(form) or
                         (kind in ('alias','callsign') and identity.bridge(p['name'],form,p['passages']))):
                     warnings.append('identity_link')
                     continue
@@ -551,7 +553,9 @@ def proposed(p,d,person,owners,chapters):
         if key(form.split()[0]).strip('.') in cast.TITLE and descriptor(form) and descriptor(form)<=descriptor(name):
             scoped(card,form,'title',f['anchor'])
     if p.get('version')==2:
-        issues.update(d.get('warnings',[]))
+        # Invalid extra references and unverified labels were discarded in
+        # decode. They stay in the receipt, not in the reader's decision queue.
+        issues.update(set(d.get('warnings',[]))-{'identity_link','foreign_proof'})
         issues.update(d.get('problems',[]))
         if d.get('disputes'):
             issues.add('identity_link')
@@ -599,36 +603,56 @@ def apply_grammar(p, observations, person, rivals, card, issues, chapter_count, 
     # Keep disputed model additions visible for manual review only. Never copy them into the snapshot.
     if verified:
         card['questions']=questions['facts']
+    def conflict(field):
+        issues.add('conflict')
+        if verified:
+            card.setdefault('conflictFields',[]).append(field)
     for field in ('agreement','pronouns','number'):
         facts=[f for f in supported if f['field']==field]
         if p.get('version')==2:
             history=[f for f in p['facts'] if f['field']==field]
             families={cast.family(f['value']) if field=='pronouns' else f['value'] for f in history}
             if field in p.get('conflicts',()) or len(families)>1:
-                issues.add('conflict')
+                conflict(field)
                 continue
         if not facts:
             continue
         vals={f['value'] for f in facts}
         if field=='pronouns':
             if len({cast.family(v) for v in vals})>1:
-                issues.add('conflict')
+                conflict(field)
                 continue
             order=[v for fam in cast.PRONOUNS for v in fam]
             value='/'.join([v for v in order if v in vals]+sorted(vals-set(order)))
         elif len(vals)>1:
-            issues.add('conflict')
+            conflict(field)
             continue
         else:
             value=next(iter(vals))
         history=[v for v in p['facts'] if v['field']==field]
+        # Cast v2: a local observation cannot narrow a separately established
+        # stable value. Both the extraction and the verifier must support book
+        # scope. Neither manual limits nor disputed identities enter this path.
+        if (p.get('version')==2 and not card.get('nameScoped') and
+                not p.get('restrictedName') and not any(f['scope']=='chapter' for f in facts+history)):
+            stable=[v for v in history if v['scope']=='book' and attribution(v,p,person,rivals)]
+            confirmed={v['value'] for v in facts if v['scope']=='book'}
+            compatible=vals <= {v['value'] for v in stable}
+            if field=='pronouns' and stable:
+                # Another independently attributed case of the same pronoun
+                # need not have appeared in the extractor's short sample.
+                families={cast.family(v) for v in vals | {v['value'] for v in stable}}
+                compatible=len(families)==1 and None not in families
+            if compatible and vals==confirmed:
+                history=stable
+                facts=[v for v in facts if v['scope']=='book']
         limits=[v for v in history if v['scope']!='book']
         if verified and limits:
             # A different witness must not move a deliberate exception to another scene.
             facts=[f for f in facts if any(v['anchor']==f['anchor'] or
                    v['scope']=='chapter' and v['anchor']['chapter']==f['anchor']['chapter'] for v in limits)]
             if not facts or vals!={f['value'] for f in facts}:
-                issues.add('conflict')
+                conflict(field)
                 continue
         if field=='agreement':
             from character_prepare import AGREEMENT
@@ -649,7 +673,7 @@ def apply_grammar(p, observations, person, rivals, card, issues, chapter_count, 
         conflicting=any((cast.family(v['value']) not in {cast.family(x) for x in vals} if field=='pronouns'
                          else v['value'] not in vals) for v in history)
         if conflicting:
-            issues.add('conflict')
+            conflict(field)
             if p.get('version')==2:
                 # The retained original witnesses remain available to the reviewer.
                 # A book-wide verdict cannot decide between conflicting episodes.
@@ -696,10 +720,15 @@ def save(conn,book,cid,target,person,proposal,chapters,journal,assigned):
                         continue
                     old['value']='/'.join(v for group in cast.PRONOUNS for v in group if v in forms)
                     continue
-            if k=='pronouns' and set(f['value'].split('/'))<=set(old['value'].split('/')):
+            from character_publish import covers, pronoun_union, same_range
+            if covers(k,old['value'],f['value']):
                 continue
-            if old['value']!=f['value']:
-                problems.add('conflict')
+            union=pronoun_union(old['value'],f['value']) if k=='pronouns' else None
+            if (union and k in body['facts'] and old.get('author')=='verification' and
+                    not old.get('override') and not shared and same_range(old,f,len(chapters))):
+                old['value']=union
+                continue
+            problems.add('conflict')
             continue
         body['facts'][k]=f
     if proposal.get('nameScoped') and not prev and not base:
@@ -784,7 +813,7 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
                 actual=conn.execute('SELECT body FROM character_cards WHERE book_id=? AND id=?',
                                     (book,p['target'])).fetchone()
                 if not mark or not actual or mark[0]!=store.digest(json.loads(actual[0])):
-                    d.update(action='defer',reason='protected')
+                    p['reviewOnly']=True
             # Never transfer any property from an occurrence whose referent is disputed.
             uncertain=d.get('disputes',[])
             if uncertain:
@@ -883,6 +912,8 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
         target=terminal.get(root,p.get('target') or root)
         local=None
         grammar=[]
+        conflict_fields=[]
+        suggestion={}
         issues=set()
         model_op=answers_by_root[root] if modern else op
         if op=='merge' and (root not in terminal or target not in choices and target not in confirmed):
@@ -895,22 +926,31 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
                 terminal.get(c['id'])!=root for c in p['related']):
             op='defer'
             reason='ambiguous_owner' if modern else 'identity_link'
+        if p.get('reviewOnly') and op not in ('approve','merge'):
+            op='defer'
         if op in ('approve','merge'):
             body,issues=proposed(p,d,people[target],owners,chapters)
             if body:
+                conflict_fields=body.pop('conflictFields',[])
                 for f in body.pop('questions'):
-                    grammar.append(dict(field=f['field'],value=f['value'],applied=False,reason='evidence',**f['anchor']))
+                    grammar.append(dict(field=f['field'],value=f['value'],applied=False,scope=f['scope'],reason='evidence',**f['anchor']))
             if not body or not modern and not body['facts'] and not body.get('scopedForms') and not body['aliases'] and target not in choices:
                 op='defer'
                 reason='evidence'
+            elif p.get('reviewOnly'):
+                suggestion=body['facts']
+                op='defer'
+                reason='draftReview'
             else:
                 local,record,problems=save(conn,book,cid,target,people[target],body,chapters,journal,assigned)
                 issues.update(problems)
                 for k,f in body['facts'].items():
                     saved=record['facts'].get(k,people[target].get('card',{}).get('facts',{}).get(k,{}))
-                    applied=(set(f['value'].split('/')) <= set(saved.get('value','').split('/'))
-                             if k=='pronouns' else f['value']==saved.get('value'))
+                    from character_publish import covers
+                    applied=covers(k,saved.get('value',''),f['value'])
                     grammar.append(dict(field=k,value=f['value'],applied=applied,reason='' if applied else 'conflict'))
+                    if not applied:
+                        conflict_fields.append(k)
                 confirmed.add(local)
                 if not journal['cards'][local] or journal['marks'][local]:
                     conn.execute('INSERT OR REPLACE INTO character_verify_marks VALUES(?,?,?,?)',
@@ -939,7 +979,8 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
             technical=d.get('issue'),proof=a['quote'],before='',after='',partial=bool(issues)))
         if modern:
             report['decisions'][-1].update(suggested=model_op,disputes=d.get('disputes',[]),
-                                          problems=sorted(issues),explanation=model_reasons[root])
+                                          problems=sorted(issues),explanation=model_reasons[root],
+                                          conflictFields=sorted(set(conflict_fields)),suggestion=suggestion)
     if modern:
         decisions=report['decisions']
         report.update(protocol=cast.PROTOCOL,

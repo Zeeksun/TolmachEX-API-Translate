@@ -5,7 +5,7 @@ import re
 
 from character_pilot_review import AGREEMENT, check
 
-HEADER = 'Character references for agreement. Preserve the visible designation and the speaker’s wording. Do not reveal identities.'
+HEADER = 'Use these genders for verbs even for ambiguous names. Never reveal identities.'
 STYLE = ('- Preserve formatting (paragraphs, line breaks)\n'
          '- Adapt idioms and cultural references for target audience\n'
          '- Maintain tone and emotional coloring of original')

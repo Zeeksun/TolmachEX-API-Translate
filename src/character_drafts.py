@@ -186,8 +186,8 @@ def review(conn, book, shared, job, *, save=False):
     local=conn.execute('SELECT revision FROM workspace_glossaries WHERE document_fingerprint=? AND source_lang=? AND target_lang=?',
                        (detail['fingerprint'],detail['sourceLanguage'],detail['targetLanguage'])).fetchone()
     canon=store.shared_glossary.revision(conn,(shared,detail['sourceLanguage'],detail['targetLanguage'])) if shared else None
-    # Invalidate cached beta.10 projections only. Saved edits and approved cards stay intact.
-    stamp=store.digest(['grammar-v2',detail['revision'],detail['collection'],local[0] if local else None,canon])
+    # Rebuild projected fields after a change to the evidence rules. Keep manual edits.
+    stamp=store.digest(['grammar-v3',detail['revision'],detail['collection'],local[0] if local else None,canon])
     cached=conn.execute('SELECT groups_json FROM character_draft_views WHERE job=? AND stamp=?',(job,stamp)).fetchone()
     if cached:
         groups=json.loads(cached[0])
@@ -387,6 +387,7 @@ def canonical(conn,book,shared,job,detail,cid,result):
 
 def decide(conn, book, shared, request):
     from character_prepare import find
+    from character_publish import covers, pronoun_union, same_range
     conn.execute('BEGIN IMMEDIATE')
     _,cid,job=find(conn,book,shared)
     if not job or job['state']!='completed' or cid!=request.get('collection') or job['id']!=request.get('job'):
@@ -447,8 +448,19 @@ def decide(conn, book, shared, request):
             if shared_target and base:
                 proposed['name']=base['name']
                 proposed.pop('nameScoped',None)
-            if base and any(k in base['facts'] and base['facts'][k]['value']!=v['value'] for k,v in proposed['facts'].items()):
-                raise store.CharacterError('protected',409)
+            for k,v in list(proposed['facts'].items()):
+                old=(base or {}).get('facts',{}).get(k)
+                if not old:
+                    continue
+                if covers(k,old['value'],v['value']):
+                    # Preserve the approved range, author and all established forms.
+                    proposed['facts'].pop(k)
+                    continue
+                union=pronoun_union(old['value'],v['value']) if k=='pronouns' else None
+                if not (union and local and not shared_target and same_range(old,v,detail['chapterCount'])
+                        and not old.get('override')):
+                    raise store.CharacterError('different_'+k,409)
+                local['facts'][k]=dict(old,value=union)
             if local:
                 proposed['name']=local['name']
                 proposed['nameScoped']=local.get('nameScoped',False)

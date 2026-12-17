@@ -565,8 +565,9 @@ def finalize(conn,book,shared,run,job,report,journal,confirmed,held,original):
             prep.LOG.info('Character verification decision run=%s project=%s row=%s evidence=%s action=%s reason=%s',
                           run,decision['project'],decision['row'],decision['evidence'],decision['action'],
                           decision['technical'] or (decision['reason'] if decision['reason'] in ('evidence','conflict','identity_link','unproven_link','ambiguous_owner','unconfirmed_target','part_conflict','protected','different_people') else 'model'))
-    prep.LOG.info('Character verification result run=%s approved=%s merged=%s rejected=%s deferred=%s applied_rows=%d decisions=%s',
-                  run,report['approved'],report['merged'],report['rejected'],report['unresolved'],len(journal['rows']),store.dump(report['rows']))
+    prep.LOG.info('Character verification result run=%s approved=%s merged=%s rejected=%s deferred=%s partial=%s unresolved=%s applied_rows=%d decisions=%s',
+                  run,report['approved'],report['merged'],report['rejected'],report['rows'].get('defer',0),
+                  report.get('partial',0), report['unresolved'],len(journal['rows']),store.dump(report['rows']))
     conn.execute("UPDATE character_verifications SET state=?,reason=?,stopped=?,report=?,undo=?,post_stamp=? WHERE id=?",
                  (state,reason,int(time.time()),store.dump(report),store.dump(journal),state_stamp(conn,book,job['id']),run))
 

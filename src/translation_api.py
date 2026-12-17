@@ -367,6 +367,7 @@ def call_model_api(
     schema=None,
     validate=None,
     diagnostic=None,
+    before_send=None,
     check_active=None,
     preparation_retry_wait=None,
     single_attempt=False,
@@ -415,6 +416,8 @@ def call_model_api(
             started = time.monotonic()
         if diagnostic is not None and (single_attempt or preparing):
             report('dispatch')
+        if before_send is not None:
+            before_send(payload['input'] if responses else payload['messages'][0]['content'])
         try:
             response = client.post(
                 config['endpoint'], headers=headers, json=payload,
