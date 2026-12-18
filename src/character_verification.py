@@ -33,11 +33,6 @@ def add_schema(conn):
         run TEXT NOT NULL, seq INTEGER NOT NULL, attempt INTEGER NOT NULL, raw TEXT NOT NULL, usage TEXT NOT NULL,
         issues TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(run,seq,attempt),
         FOREIGN KEY(run,seq) REFERENCES character_verify_packets(run,seq))""")
-    # Early beta.5 could have been closed between receipt and decoding.
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='character_verify_packets'").fetchone():
-        conn.execute("""INSERT OR IGNORE INTO character_verify_receipts(run,seq,attempt,raw,usage)
-                     SELECT run,seq,1,answer,coalesce(usage,'{}') FROM character_verify_packets
-                     WHERE state='received' AND answer IS NOT NULL""")
     conn.execute('CREATE INDEX IF NOT EXISTS character_verify_book ON character_verifications(book,collection)')
     conn.execute("""CREATE TABLE IF NOT EXISTS character_verify_packets(
         run TEXT NOT NULL REFERENCES character_verifications(id), seq INTEGER NOT NULL, payload TEXT NOT NULL,
@@ -64,9 +59,10 @@ def progress(conn,path,run):
         GROUP BY json_extract(part.value,'$.project') HAVING min(p.state IN ('accepted','partial'))=1)""",(run['id'],)).fetchone()[0]
     usage=[json.loads(r[1]) for r in packets if r[1]]
     state=prep.effective_state(path,run['book'],run)
+    profile=json.loads(run['profile'])
     return dict(job=run['id'],state=state,stage='waiting' if any(r[0]=='sent' for r in packets) else 'consolidating',
                 done=sum(r[0] in ('accepted','partial','needs_retry') for r in packets),total=len(packets),checked=checked,
-                model=json.loads(run['profile'])['model'],elapsed=max(0,(run['stopped'] or int(time.time()))-run['started']),
+                model=profile['model'],provider=profile['provider'],effort=profile.get('effort'),mode=profile.get('mode'),elapsed=max(0,(run['stopped'] or int(time.time()))-run['started']),
                 reason=prep.stop_reason(run,state),uncertain=state=='interrupted' and any(r[0]=='sent' for r in packets),
                 input=sum(u['input_tokens'] for u in usage if type(u.get('input_tokens')) is int) if any(type(u.get('input_tokens')) is int for u in usage) else None,
                 output=sum(u['output_tokens'] for u in usage if type(u.get('output_tokens')) is int) if any(type(u.get('output_tokens')) is int for u in usage) else None)
@@ -103,10 +99,12 @@ def index_people(detail,groups):
     return people,forms
 
 
-def plan(conn,book,shared,only=None):
+def plan(conn,book,shared,only=None,repeat=False):
     row,cid,job,detail,groups=source_data(conn,book,shared)
     if json.loads(job['profile']).get('protocol') in cast.PROTOCOLS:
-        return review.plan(conn,row,cid,job,detail,groups,only)
+        return review.plan(conn,row,cid,job,detail,groups,only,repeat)
+    if repeat:
+        raise ERROR('invalid')
     chapters=json.loads(row['chapters'])
     raw=entries(conn,job['id'])
     workspace=conn.execute('SELECT glossary FROM workspace_glossaries WHERE document_fingerprint=? AND source_lang=? AND target_lang=?',
@@ -421,18 +419,14 @@ def apply_answers(conn,book,shared,run,packets,original):
             anchor=dict(chapter=r['chapter'],offset=r['offset'],quote=quote)
             if field in store.FIELDS:
                 newval=prep.AGREEMENT.get(value,value) if field=='agreement' else value
-                bookwide=r['scope']=='book' and field in ('agreement','number')
-                newfact=dict(value=newval,**{'from':1 if bookwide else r['chapter'],'to':len(chapters) if bookwide else r['chapter']})
-                if not bookwide and r['scope']!='chapter':
-                    newfact['spans']=[anchor]
+                newfact=dict(value=newval)
+                if field not in store.BOOK_GRAMMAR:
+                    newfact.update({'from':r['chapter'],'to':r['chapter']})
+                    if r['scope']!='chapter':
+                        newfact['spans']=[anchor]
                 old=body['facts'].get(field) or (base or {}).get('facts',{}).get(field)
-                if old and old['value']==newval and old.get('author')=='verification' and old.get('spans') and newfact.get('spans'):
-                    # Do not widen a user-authored or inherited fact.
-                    if field in body['facts'] and anchor not in old['spans']:
-                        old['spans'].append(anchor)
-                        old['from']=min(old['from'],r['chapter']);old['to']=max(old['to'],r['chapter'])
-                elif old and (old['value']!=newval or old.get('spans') and anchor not in old['spans']
-                              or not old.get('from',1)<=r['chapter']<=old.get('to',len(chapters))):
+                if old and (old['value']!=newval or old.get('spans') and anchor not in old['spans']
+                            or not old.get('from',1)<=r['chapter']<=old.get('to',len(chapters))):
                     op='defer';reason='conflict'
                 elif not old:
                     body['facts'][field]=newfact
@@ -460,25 +454,10 @@ def apply_answers(conn,book,shared,run,packets,original):
                     old=body['facts'].get(k) or (base or {}).get('facts',{}).get(k)
                     ok=semantics.grammar_supported(k,v,extra,refs,name,detail['sourceLanguage'])
                     ok=ok and len(competing[target,name if op=='split' else '',k])==1 and (not old or old['value']==actual)
-                    if old and ok:
-                        local_refs=[a for a in refs if a['chapter']==r['chapter']]
-                        whole=extra['scope']=='book' and k in ('agreement','number')
-                        start,end=(1,len(chapters)) if whole else (r['chapter'],r['chapter'])
-                        ok=(old.get('from',1)<=start and end<=old.get('to',len(chapters))
-                            and (not old.get('spans') or not whole and extra['scope']=='passage' and
-                                 local_refs and all(a in old['spans'] for a in local_refs)))
                     additions.append(dict(field=k,value=v,applied=bool(ok),reason=extra['reason'] if ok else 'evidence',
                                           evidence=[protocol.eid(a) for a in refs]))
                     if not ok or old:continue
-                    whole=extra['scope']=='book' and k in ('number','agreement')
-                    at=[a for a in refs if a['chapter']==r['chapter']]
-                    if not whole and not at:
-                        additions[-1].update(applied=False,reason='evidence')
-                        continue
-                    grammar_fact={'value':actual,'from':1 if whole else r['chapter'],'to':len(chapters) if whole else r['chapter']}
-                    if not whole and extra['scope']!='chapter':
-                        grammar_fact['spans']=at
-                    body['facts'][k]=grammar_fact
+                    body['facts'][k]={'value':actual,'scope':'book'}
                     for a in refs:
                         source={**a,'field':k}
                         if source not in body['evidence']:body['evidence'].append(source)
@@ -523,6 +502,9 @@ def apply_answers(conn,book,shared,run,packets,original):
 
 
 def finalize(conn,book,shared,run,job,report,journal,confirmed,held,original):
+    profile=json.loads(conn.execute('SELECT profile FROM character_verifications WHERE id=?',(run,)).fetchone()[0])
+    report['mode']=profile.get('mode','normal')
+    report['profile']={k:profile[k] for k in ('provider','model','format','effort') if k in profile}
     report['withGrammar']=sum(bool(set(json.loads(conn.execute('SELECT body FROM character_cards WHERE book_id=? AND id=?',
                         (book,ident)).fetchone()[0])['facts']) & {'agreement','pronouns','number'}) for ident in confirmed)
     report['identityOnly']=len(confirmed)-report['withGrammar']
@@ -623,7 +605,7 @@ def raw_answers(conn,run,seq,packet,batch):
 
 
 def inputs(conn,book,shared,only,profile):
-    planned=plan(conn,book,shared,only)
+    planned=plan(conn,book,shared,only,profile.get('mode')=='unresolved')
     old=latest(conn,book,planned['collection'])
     packets=[]
     if old and old['profile']==store.dump(profile) and old['state']!='undone':
@@ -653,8 +635,6 @@ def inputs(conn,book,shared,only,profile):
                     reusable.setdefault(cache_key(row,part),d)
         return answers,issues
     for p,batch in zip(packets,saved):
-        if p['state']=='sent':
-            retry=old['id']
         local_packets[p['seq']]=collect(p,batch,old,reviewed)
     # A targeted review can become the newest run before a whole-book pass resumes.
     # Older unfinished checkpoints remain reusable under exactly the same per-row input signature.
@@ -672,8 +652,7 @@ def inputs(conn,book,shared,only,profile):
                     collect(pkt,parts,prior,{})
                     if not retry and pkt['state']=='sent':
                         retry=prior['id']
-    # A beta.5 run used a different packing order. Reproduce its original signature
-    # before reusing its run ID or changing any of its checkpoints.
+    # Resume precisely the same set of requests and the same verification profile.
     same=bool(old and old['state'] not in FINISHED and packets and
               old['signature']==store.digest([planned['stamp'],saved,profile]) and
               {r['id'] for b in saved for p in b for r in p['rows']}==set(planned['signatures']))
@@ -701,9 +680,10 @@ def inputs(conn,book,shared,only,profile):
             if all(k in reusable for k in ids.values()):
                 available[seq]=({i:reusable[k] for i,k in ids.items()},{})
     # An abandoned send stays visible even after taking the local-only recovery path.
-    if old and old['state']!='undone' and conn.execute(
-            "SELECT 1 FROM character_verify_packets WHERE run=? AND state IN ('unknown','sent')",(old['id'],)).fetchone():
-        retry=old['id']
+    if old and old['state']!='undone':
+        for encoded, in conn.execute("SELECT payload FROM character_verify_packets WHERE run=? AND state IN ('unknown','sent')",(old['id'],)):
+            if any(r['id'] in planned['signatures'] for part in json.loads(encoded) for r in part['rows']):
+                retry=old['id']
     signature=store.digest([planned['stamp'],planned['packets'],profile])
     token=store.digest([signature,sorted(available),old['id'] if old else '',retry])
     return planned,old,same,available,signature,token,retry
@@ -825,7 +805,7 @@ def work(path,book,shared,run,planned,only,generate,guard,shutdown):
             conn.execute('BEGIN IMMEDIATE')
             if paused(conn,run,shutdown):
                 return
-            if plan(conn,book,shared,only)['stamp']!=planned['stamp']:
+            if plan(conn,book,shared,only,profile.get('mode')=='unresolved')['stamp']!=planned['stamp']:
                 raise ERROR('stale',409)
             parts=[]
             for pkt in conn.execute('SELECT * FROM character_verify_packets WHERE run=? ORDER BY seq',(run,)):

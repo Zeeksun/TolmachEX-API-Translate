@@ -98,7 +98,8 @@ def test_approved_names_with_examples_and_competing_owners(project):
     def select(data):
         return context.Scenes(data,[text],parts,[0]*3).select(2,parts[2],'','')[0]
     assert 'masculine' in select(snap) and 'Wolfe' not in select(snap)
-    assert not select(dict(snap,rules=7))
+    with pytest.raises(store.CharacterError,match='legacy_snapshot'):
+        select(dict(snap,rules=7))
     assert not select(dict(snap,canonical={'jackson':{'note':'Ambiguous'}}))
     assert not select(dict(snap,cards=cards+[dict(cards[0],name='Jackson Smith',id='x')]))
 
@@ -108,7 +109,7 @@ def test_shorter_name_can_survive_unbound_rank_and_budget():
     card_data=dict(id='one',name='Blake',aliases=[],evidence=[],facts={'number':dict(value='singular')},
                    scopedForms=[dict(chapter=1,scope='passage',kind='title',offset=text.rindex('Colonel'),
                                      quote='Colonel Blake',form='Colonel Blake')])
-    snap=dict(cards=[card_data],canonical={},rules=8,textHash=store.digest([text]))
+    snap=dict(cards=[card_data],canonical={},rules=context.RULE_VERSION,textHash=store.digest([text]))
     s=context.Scenes(snap,[text],[text],[0])
     t={}
     assert 'singular' in s.select(0,text,'','',trace=t)[0]
@@ -183,7 +184,7 @@ def test_groups_are_not_people_and_existing_rules_yield_space(project,monkeypatc
     assert [g['name'] for g in before['groups']]==['Ren']
     cards=[dict(name=name,id=name,aliases=[],evidence=[],facts={'number':dict(value=num)})
            for name,num in [('crew','collective'),('Ren','singular')]]
-    snap=dict(cards=cards,canonical={},rules=8,textHash=store.digest([source]))
+    snap=dict(cards=cards,canonical={},rules=context.RULE_VERSION,textHash=store.digest([source]))
     scenes=context.Scenes(snap,[source],[source],[0])
     assert 'collective' in scenes.select(0,source,'','')[0]
     log={}

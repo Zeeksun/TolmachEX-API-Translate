@@ -8,7 +8,7 @@ from flask import jsonify, request
 import character_store as store
 import character_verification as verify
 import character_prepare as prep
-from frontier_glossary import PROVIDERS, _api_key, _model_id, FrontierGlossaryError
+from frontier_glossary import VerificationClient, verification_effort, effort_rejected, PROVIDERS, _api_key, _model_id, FrontierGlossaryError
 import frontier_review
 from translation_api import build_translation_api_config, call_model_api, TranslationAPIError
 
@@ -27,12 +27,15 @@ SCHEMA=schema_object(dict(decisions={'type':'array','items':DECISION},links={'ty
 
 
 def profile(body):
+    mode=body.get('mode','normal')
+    if mode not in ('normal','unresolved') or (mode=='unresolved' and body.get('only') is not None):
+        raise store.CharacterError('invalid')
     provider=body.get('provider')
     if provider=='ollama':
         model=store.clean(body.get('model') or '',180,True)
         if model.lower().endswith(':cloud') or 'translategemma' in model.lower():
             raise store.CharacterError('provider')
-        return dict(provider=provider, model=model, format='ollama',endpoint_hash='')
+        return dict(provider=provider, model=model, format='ollama',endpoint_hash='',mode=mode)
     if provider not in PROVIDERS:
         raise store.CharacterError('provider')
     try:
@@ -40,7 +43,11 @@ def profile(body):
     except FrontierGlossaryError:
         raise store.CharacterError('provider') from None
     fmt=body.get('apiFormat','responses') if provider=='custom' else 'responses' if provider=='openai' else provider
-    return dict(provider=provider,model=model,format=fmt,
+    try:
+        effort=verification_effort(provider,model,body.get('reasoningEffort','auto'))
+    except FrontierGlossaryError:
+        raise store.CharacterError('reasoning_unsupported') from None
+    return dict(provider=provider,model=model,format=fmt,effort=effort,mode=mode,
                 endpoint_hash=store.digest(body.get('baseUrl')) if provider=='custom' else '')
 
 
@@ -68,7 +75,7 @@ def provider(body,key_lookup):
     if role in ('openai','custom'):
         try:
             config=build_translation_api_config(base_url='https://api.openai.com/v1' if role=='openai' else body.get('baseUrl'),
-                                                model=p['model'],api_key=key,api_format=p['format'])
+                                                model=p['model'],api_key=key,api_format=p['format'],reasoning_effort=p['effort'])
         except (TranslationAPIError,AttributeError,TypeError):
             raise store.CharacterError('provider') from None
         def generate(prompt):
@@ -77,7 +84,7 @@ def provider(body,key_lookup):
             def diagnostic(event,**metadata):
                 if type(metadata.get('reasoning_tokens')) is int:
                     extra['reasoning_tokens']=metadata['reasoning_tokens']
-                info={k:metadata[k] for k in ('http','request_id','input_tokens','output_tokens','reasoning_tokens','finish_reason') if metadata.get(k) is not None}
+                info={k:metadata[k] for k in ('http','request_id','input_tokens','output_tokens','reasoning_tokens','finish_reason','sent_reasoning','selected_reasoning') if metadata.get(k) is not None}
                 prep.LOG.info('Character verification API %s provider=%s model=%s format=%s stage=%s elapsed_ms=%d %s',
                               prep.PACKET.get(),role,p['model'],p['format'],event,(time.monotonic()-started)*1000,store.dump(info))
             try:
@@ -100,10 +107,13 @@ def provider(body,key_lookup):
                         raise store.CharacterError(prep.failure_reason(exc),502) from None
                     request_id=response.headers.get('request-id') or response.headers.get('x-request-id') or ''
                     safe_id=request_id if re.fullmatch(r'[\w.:-]{1,128}',request_id) and key not in request_id else ''
-                    prep.LOG.info('Character verification API %s provider=%s model=%s http=%d request_id=%s',
-                                  prep.PACKET.get(),role,p['model'],response.status_code,safe_id)
+                    prep.LOG.info('Character verification API %s provider=%s model=%s selected_reasoning=%s http=%d request_id=%s',
+                                  prep.PACKET.get(),role,p['model'],p['effort'],response.status_code,safe_id)
                     if not 200<=response.status_code<300:
+                        unsupported=p['effort']!='auto' and effort_rejected(response)
                         response.close()
+                        if unsupported:
+                            raise store.CharacterError('reasoning_unsupported',400)
                         raise store.CharacterError('auth' if response.status_code in (401,403) else 'api_error',502)
                     data=response.json()
                     tokens=data.get('usage') or data.get('usageMetadata') or {}
@@ -111,7 +121,8 @@ def provider(body,key_lookup):
                                  output_tokens=tokens.get('output_tokens',tokens.get('candidatesTokenCount')))
                     return response
             fn=frontier_review._anthropic if role=='anthropic' else frontier_review._google
-            return fn(prompt,key,p['model'],SingleRequest()),usage
+            client=VerificationClient(SingleRequest(),role,p['model'],p['effort'],'characters')
+            return fn(prompt,key,p['model'],client),usage
     def redact(text):
         return re.sub(r'(?i)bearer\s+[A-Za-z0-9._~+/=-]+','[redacted]',text.replace(key,'[redacted]'))
     def assistant_text(prompt):
@@ -145,16 +156,19 @@ def routes(api,db_path,key_lookup,shutdown):
             local_stamp=stamp
             local_current=True
             local_saved=saved
-            if old and old['profile']!=store.dump(p) and old['state']!='undone':
+            saved_profile=[]
+            if old and json.loads(old['profile']).get('mode')==p['mode'] and old['profile']!=store.dump(p) and old['state']!='undone':
                 _,_,_,prior,_,prior_stamp,_=verify.inputs(conn,book_id,shared,data.get('only'),json.loads(old['profile']))
                 if len(prior)>saved:
                     local_saved,local_stamp,local_current=len(prior),prior_stamp,False
+                    source=json.loads(old['profile'])
+                    saved_profile=[source.get(k) for k in ('provider','model','effort')]
             reason=old['reason'] if old else ''
             if reason=='invalid_response' and not saved==len(plan['packets']):
                 reason='legacy_invalid'
             return jsonify(stamp=stamp,collection=plan['collection'],count=plan['count'],disputes=plan['disputes'],
-                           requests=len(plan['packets'])-saved,saved=local_saved,localStamp=local_stamp,localCurrent=local_current,reason=reason,
-                           provider=p['provider'],model=p['model'],retry=retry)
+                           requests=len(plan['packets'])-saved,saved=local_saved,savedProfile=saved_profile,localStamp=local_stamp,localCurrent=local_current,reason=reason,
+                           provider=p['provider'],model=p['model'],effort=p.get('effort'),mode=p['mode'],retry=retry)
 
 
     @api.get(base+'/<run>/report')
@@ -177,6 +191,8 @@ def routes(api,db_path,key_lookup,shutdown):
                 if old is None:
                     raise store.CharacterError('nothing_saved',409)
                 p=profile(data) if data.get('localCurrent') is True else json.loads(old['profile'])
+                if p.get('mode')!=data.get('mode','normal'):
+                    raise store.CharacterError('stale',409)
             generate=None
         else:
             p,generate=provider(data,key_lookup)

@@ -89,14 +89,14 @@ def inspect(conn, job):
     for i,body in conn.execute('SELECT chunk_index,context FROM character_chunk_context WHERE translation_id=?',(job,)):
         refs=json.loads(body)
         if items[i]['state']!='empty':
-            items[i].update(state='reconstructed',refs=refs,block=render_block(cards,snap['rules'],refs))
+            items[i].update(state='reconstructed',refs=refs,block=render_block(cards,refs))
     stamp=digest(snap)
     for i,state,body in conn.execute('''SELECT chunk_index,state,details FROM character_attempts
                                        WHERE translation_id=? ORDER BY id''',(job,)):
         detail=json.loads(body)
         item=items[i]
         # A failed or interrupted dispatch can precede the first saved chunk.
-        block=render_block(cards,snap['rules'],detail['refs'])
+        block=render_block(cards,detail['refs'])
         matching=detail['snapshot']==stamp and detail['selected']==digest(block)
         verified=matching and detail.get('block')==detail['selected']
         item['attempts'].append(dict(state=state,matched=verified,http=detail.get('http'),reason=detail.get('reason')))
@@ -109,8 +109,6 @@ def inspect(conn, job):
                 card=cards[cid]
                 f=card['facts'][k]
                 origin='shared' if card.get('inherited') or f.get('seriesId') else 'override' if f.get('override') else 'local'
-                if snap['rules']<8 and origin=='local':
-                    origin='reconstructed'
                 facts.append(dict(field=k,value=f['value'],origin=origin,start=f.get('from'),end=f.get('to'),
                                   passage=bool(f.get('spans')),scope=f.get('scope'),author=f.get('author'),
                                   seriesId=f.get('seriesId',cid if card.get('inherited') else None)))

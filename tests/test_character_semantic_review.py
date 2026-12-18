@@ -72,7 +72,8 @@ def test_narrative_identity_and_grammar(project,monkeypatch):
     scenes=context.Scenes(snap,[source],[a,b,c],[0,0,0])
     hints=scenes.select(2,c,'','')[0]
     assert 'feminine' in hints and 'Fen' in hints and 'Mira' not in hints and 'Captain' not in hints
-    assert 'she' not in hints
+    assert 'she' in hints and card['facts']['pronouns']['scope']=='book'
+    assert 'spans' not in card['facts']['pronouns']
 
 
 

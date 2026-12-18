@@ -326,14 +326,14 @@ def project(conn, book, shared, job, detail):
                                        scope='chapter' if row.get('scope')=='chapter' else 'passage'))
             if field in store.FIELDS:
                 value = AGREEMENT[value] if field=='agreement' else value
-                whole = row.get('scope')=='book' and field in ('agreement','number')
+                whole = field in store.BOOK_GRAMMAR
                 fact = dict(value=value, **{'from':1 if whole else ch,'to':detail['chapterCount'] if whole else ch})
                 old = (existing or {}).get('facts',{}).get(field) or facts.get(field)
                 if old and old['value']!=value:
                     issues.append('conflict')
                     differences.append({'field':field,'value':value,'previous':old['value'],'chapter':ch,'quote':row['quote']})
                 else:
-                    if row.get('scope')=='passage':
+                    if not whole and row.get('scope')=='passage':
                         fact['spans']=[dict(chapter=ch,offset=row['offset'],quote=row['quote'])]
                     previous=facts.get(field)
                     if previous and previous['value']==value:
@@ -450,6 +450,10 @@ def decide(conn, book, shared, request):
                 proposed.pop('nameScoped',None)
             for k,v in list(proposed['facts'].items()):
                 old=(base or {}).get('facts',{}).get(k)
+                inherited=(base or {}).get('common',{}).get('facts',{}).get(k)
+                if (k in store.BOOK_GRAMMAR and not old and inherited
+                        and not covers(k,inherited['value'],v['value'])):
+                    v['override']=True
                 if not old:
                     continue
                 if covers(k,old['value'],v['value']):
@@ -464,6 +468,7 @@ def decide(conn, book, shared, request):
             if local:
                 proposed['name']=local['name']
                 proposed['nameScoped']=local.get('nameScoped',False)
+                proposed['muted']=local.get('muted',[])
                 for field in ('aliases','scopedForms','evidence'):
                     values=list(local.get(field,[]))
                     values.extend(v for v in proposed.get(field,[]) if v not in values)

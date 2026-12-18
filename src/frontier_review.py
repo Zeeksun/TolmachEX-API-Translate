@@ -16,7 +16,7 @@ import requests
 
 import prompts
 from frontier_glossary import (
-    PROVIDERS,
+    PROVIDERS, VerificationClient,
     FrontierGlossaryError,
     _api_key,
     _model_id,
@@ -278,6 +278,7 @@ def decide_review_cases(
     submitted_base_url: Optional[str] = None,
     api_format: str = 'responses',
     client: Any = requests,
+    reasoning_effort: str = "auto",
 ) -> FrontierReviewResult:
     """Validate all batches before returning any changes to the Review Desk."""
     if provider not in PROVIDERS:
@@ -288,6 +289,7 @@ def decide_review_cases(
             400,
         )
     model = _model_id(provider, submitted_model)
+    client = VerificationClient(client, provider, model, reasoning_effort, 'review')
     api_key = _api_key(provider, submitted_key)
     decisions = []
     for start in range(0, len(cases), REVIEW_BATCH_SIZE):
@@ -298,7 +300,7 @@ def decide_review_cases(
                 try:
                     config = build_translation_api_config(
                         base_url=submitted_base_url or '', model=model, api_key=api_key,
-                        api_format=api_format, reasoning_effort='auto',
+                        api_format=api_format, reasoning_effort=reasoning_effort,
                     )
                 except TranslationAPIError as exc:
                     raise FrontierGlossaryError(str(exc), 400) from exc

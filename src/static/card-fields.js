@@ -59,7 +59,7 @@ const cardFields = (() => {
         root.append(button('+ '+character('variant'),()=>pair('').focus()));
         const fields=node('div');fields.className='fact-grid';root.append(fields);
         const more=extra(root,character('additional'));
-        const readers=[];
+        const readers=[], muted=new Set(c.muted||[]);
         for(const k of keys) {
             const holder=node('div'), f=c.facts[k]||{}, initial=f.value || '';
             (['identity','address'].includes(k)?more:fields).append(holder);
@@ -74,7 +74,29 @@ const cardFields = (() => {
             }
             if(k==='address')holder.append(node('small',character('addressHelp')));
             let start,end,override,scope;
-            if(chapters) {
+            const grammar=['agreement','number','pronouns'].includes(k);
+            if(chapters && grammar) {
+                const shared=c.common?.facts[k]?.value;
+                const origin=shared&&!f.override?'shared':f.override?'override':'local';
+                const options=extra(holder,i18n.t('trace.'+origin)+' · '+character('book'));
+                const hide=field(options,i18n.t('cards.mute'),'','checkbox');
+                hide.checked=muted.has(k);
+                options.open=hide.checked || !!f.override;
+                if(shared){
+                    options.append(node('small',i18n.t('cards.sharedCard')+' · '+displayFact(k,shared)));
+                    override=field(options,character('override'),'','checkbox');
+                    override.checked=!!f.override;
+                    value.placeholder=displayFact(k,shared);
+                    value.addEventListener('input',()=>{
+                        override.checked=!!value.value.trim() && value.value.trim()!==displayFact(k,shared);
+                        options.open=true;
+                    });
+                    options.append(button(i18n.t('cards.useShared'),()=>{
+                        override.checked=hide.checked=false;changed();
+                    }));
+                }
+                readers.push(()=>{if(hide.checked)muted.add(k);else muted.delete(k);});
+            } else if(chapters) {
                 const range=extra(holder,character(f.override?'override':'scope')+' · '+
                     (f.spans?character('passage'):'§ '+(f.from||1)+'–'+(f.to||chapters)));
                 override=field(range,character('override'),'','checkbox');override.checked=!!f.override;
@@ -89,7 +111,7 @@ const cardFields = (() => {
                     if(initial && displayFact(k,shared)!==displayFact(k,initial))range.open=true;
                     value.oninput=()=>{range.open=true;};
                 }
-                if(!f.spans || ['agreement','number','pronouns'].includes(k)) {
+                if(!f.spans) {
                     const choices=[['book',character('book')],['chapter',character('rangeLabel')]];
                     if(f.spans)choices.unshift(['passage',character('passage')]);
                     scope=options(range,character('scope'),choices,f.spans?'passage':f.scope || (f.from>1 || f.to<chapters?'chapter':'book'));
@@ -109,13 +131,14 @@ const cardFields = (() => {
                 else if(code)v=k==='agreement'?[...agreementNames].find(([,a])=>a===code)[0]:code;
                 const next={...f,value:v};
                 if(chapters) {
+                    if(grammar)next.scope='book';
                     if(scope && scope.value!=='passage'){
                         delete next.spans;
                         next.from=scope.value==='book'?1:Number(start.value);
                         next.to=scope.value==='book'?chapters:Number(end.value);
                         if(f.scope || f.spans || scope.value==='chapter')next.scope=scope.value;
                     }
-                    if(override.checked)next.override=true;else delete next.override;
+                    if(override?.checked)next.override=true;else delete next.override;
                 }
                 facts[k]=next;
             });
@@ -170,9 +193,15 @@ const cardFields = (() => {
                 if(old && next!==old)confirmations.push([key,old]);
                 edits.push([key,next]);
             }
+            if(!chapters) {
+                const changed=['agreement','number','pronouns'].filter(k=>c.facts?.[k] &&
+                    c.facts[k].value!==facts[k]?.value).map(k=>character(k)+' · '+
+                    displayFact(k,c.facts[k].value)+' → '+(facts[k]?displayFact(k,facts[k].value):'—'));
+                if(changed.length && !confirm(i18n.t('cards.replaceCanon')+'?\n'+changed.join('\n')))return;
+            }
             const termEdits=Object.fromEntries(edits);
             if(confirmations.length && !confirm(character('confirmTerm')+'\n'+confirmations.map(([k,v])=>k+' · '+v+' → '+termEdits[k]).join('\n')))return;
-            return {card:{name:main.value.trim(),aliases,facts,evidence:quotes,scopedForms:scoped,
+            return {card:{name:main.value.trim(),aliases,facts,evidence:quotes,scopedForms:scoped,muted:[...muted],
                 nameScoped:c.nameScoped && main.value.trim()===c.name},termEdits,confirmedTerms:Object.fromEntries(confirmations)};
         };
     }

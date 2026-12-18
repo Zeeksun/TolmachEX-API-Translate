@@ -26,7 +26,7 @@ PREFERENCE_KEYS = {
     'workspaceGenre', 'refinementMode', 'translationModel', 'entityModel', 'judgeModel',
     'refinementModel', 'verifierModel', 'glossaryModel', 'generalInstructModel', 'translationBackend',
     'glossaryBackend', 'glossaryApiIndependentMigrationV1', 'frontierProvider', 'useCharacterCards',
-    'frontierBaseUrl', 'frontierApiFormat', 'characterExtractor', 'characterReviewer',
+    'frontierBaseUrl', 'frontierApiFormat', 'frontierApiReasoningEffort', 'characterExtractor', 'characterReviewer',
 }
 PREFERENCE_PATTERN = re.compile(
     r'(?:translation|glossary)Api(?:BaseUrl|Format|Model|ReasoningEffort)'

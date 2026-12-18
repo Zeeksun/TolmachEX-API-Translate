@@ -954,8 +954,16 @@
                         <div id="characterModels" class="cast-models">
                             <label><span data-i18n="cards.extractModel">Preparation</span>
                                 <select id="characterExtractor" data-i18n-tech></select></label>
+                            <div class="cast-source">
+                                <select id="characterExtractorLocal" data-i18n-aria-label="cards.extractModel" data-i18n-tech hidden></select>
+                                <a id="characterExtractorInfo" href="/settings.html#glossaryApiModel" data-i18n-title="nav.settings" hidden></a>
+                            </div>
                             <label><span data-i18n="cards.reviewModel">Verification</span>
                                 <select id="characterReviewer" data-i18n-tech></select></label>
+                            <div class="cast-source">
+                                <select id="characterReviewerLocal" data-i18n-aria-label="cards.reviewModel" data-i18n-tech hidden></select>
+                                <a id="characterReviewerInfo" href="/settings.html#frontierProvider" data-i18n-title="nav.settings" hidden></a>
+                            </div>
                         </div>
                         <span id="characterModel" class="form-hint" hidden></span>
                         <span id="characterRevisionNotice" class="form-hint" role="status" hidden></span>
@@ -975,6 +983,7 @@
                         <button type="button" id="publishBookCards" data-i18n="cards.publish"></button>
                         <button type="button" id="addBookCard" data-i18n="characters.add"></button>
                         <button type="button" id="verifyBookCards" data-i18n="cards.verify"></button>
+                        <button type="button" id="repeatBookCards" hidden></button>
                     </div>
                     </div>
                 </section>
@@ -2613,7 +2622,7 @@
                 return;
             }
             const {groups} = pendingFrontierGlossary;
-            i18n.write(document.getElementById('frontierReviewMeta'), i18n.message("home.web_search_used", {provider_label: data.provider_label, model: data.model}));
+            i18n.write(document.getElementById('frontierReviewMeta'), i18n.message("home.web_search_used", {provider_label: data.provider_label, model: data.model + verificationLevel(data)}));
             i18n.write(document.getElementById('frontierReviewSummary'), groups.length
                 ? i18n.message("home.change_s_proposed_review_them_before", {length: groups.length})
                 : i18n.message("home.no_changes_recommended_the_current_glossary"));
@@ -3642,6 +3651,11 @@
             }
         }
 
+        function verificationLevel(data) {
+            return data.reasoningEffort && data.reasoningEffort !== 'auto'
+                ? ' · ' + i18n.t('cards.effortSent', {level:data.reasoningEffort}) : '';
+        }
+
         function frontierReviewSettings(role = 'review') {
             const provider = getFrontierProvider();
             const baseUrl = tolmachPrefs.getItem('frontierBaseUrl') || customFrontierBase;
@@ -3649,7 +3663,8 @@
             return {
                 provider,
                 apiKey: browserApiKey(`${role}:${provider}`, baseUrl, apiFormat),
-                model: tolmachPrefs.getItem(`frontierModel:${provider}`) || '',
+                model: tolmachPrefs.getItem('frontierModel:'+provider) || '',
+                reasoningEffort: tolmachPrefs.getItem('frontierApiReasoningEffort') || 'auto',
                 baseUrl,
                 apiFormat,
             };
@@ -3766,7 +3781,7 @@
                 shownCloudReview = job.job_id;
                 if (id !== Number(currentTranslationId)) return;
                 await loadTranslationIntoWorkspace(id, {scroll: false, silent: true, reviewSelection: selectedIndex});
-                const provider = `${data.provider_label || data.provider} · ${data.model}`;
+                const provider = `${data.provider_label || data.provider} · ${data.model}` + verificationLevel(data);
                 status(i18n.join(
                     i18n.message('home.review_cloud_summary', {provider, applied, kept, saved}),
                     needsReview ? i18n.join(' · ', i18n.message('home.review_cloud_conflicts', {needsReview})) : '',

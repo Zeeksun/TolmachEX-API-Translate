@@ -20,27 +20,38 @@
         return data;
     }
     const panel=bookCardsPanel({request,scope:()=>scope().toString(),edit:options=>action(false,options),refresh:changed});
+    const apiModels=new Map();
     function modelChoices() {
         const source=by('generalInstructModel');
-        const local=Array.from(source.options).filter(o=>o.value && !/:cloud$/i.test(o.value));
+        const local=Array.from(source.options).filter(o=>o.value && !/:cloud$|translategemma/i.test(o.value));
         for(const role of ['characterExtractor','characterReviewer']){
-            const select=by(role), prep=role==='characterExtractor';
+            const select=by(role), prep=role==='characterExtractor', list=by(role+'Local'), info=by(role+'Info');
             const saved=tolmachPrefs.getItem(role);
-            const api=prep ? tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna'
-                : tolmachPrefs.getItem('frontierModel:'+getFrontierProvider()) || getFrontierProvider();
+            const provider=getFrontierProvider();
+            const model=prep ? tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna'
+                : tolmachPrefs.getItem('frontierModel:'+provider) || apiModels.get(provider) || i18n.t('settings.provider_default');
+            const effort=tolmachPrefs.getItem((prep?'glossary':'frontier')+'ApiReasoningEffort') || 'auto';
             const useApi=prep ? tolmachPrefs.getItem('glossaryBackend')==='custom_api'
                 : Boolean(tolmachPrefs.getItem('frontierProvider'));
-            const localName=source.value || local[0]?.value;
+            const localName=local.find(o=>o.value===source.value)?.value || local[0]?.value;
             const selected=saved || (useApi || !localName?'api':'ollama:'+localName);
-            const options=local.map(o=>new Option('Ollama · '+o.value,'ollama:'+o.value));
-            if(selected.startsWith('ollama:') && !options.some(o=>o.value===selected))
-                options.push(new Option('Ollama · '+selected.slice(7),selected));
-            select.replaceChildren(...options,new Option('API · '+api,'api'));
-            select.value=selected;
-            select.onchange=()=>{
-                try {tolmachPrefs.setItem(role,select.value);}
-                catch(error){alert(error.message);modelChoices();}
-                render();
+            const chosen=selected.startsWith('ollama:')?selected.slice(7):localName;
+            select.replaceChildren(new Option('API','api'),new Option('Ollama','ollama'));
+            select.value=selected==='api'?'api':'ollama';
+            select.options[1].disabled=!local.length;
+            list.replaceChildren(...local.map(o=>new Option(o.value,o.value)));
+            if(chosen && !local.some(o=>o.value===chosen)) {
+                const missing=new Option(chosen+' · '+i18n.t('cards.unavailable'),chosen);
+                missing.disabled=true;list.add(missing);
+            }
+            list.value=chosen || '';
+            info.textContent=[prep?'API':provider,model,effort==='auto'?i18n.t('settings.provider_default'):effort].join(' · ')+' ⚙';
+            list.hidden=select.value==='api';info.hidden=!list.hidden;
+            select.onchange=list.onchange=()=>{
+                if(select.value==='ollama' && list.selectedOptions[0]?.disabled && localName)list.value=localName;
+                try {tolmachPrefs.setItem(role,select.value==='api'?'api':'ollama:'+list.value);}
+                catch(error){alert(error.message);}
+                modelChoices();render();
             };
         }
     }
@@ -48,6 +59,10 @@
     new MutationObserver(modelChoices).observe(modelList,{childList:true});
     modelList.addEventListener('change',modelChoices);
     modelChoices();
+    fetch('/frontier-providers').then(r=>r.json()).then(({providers})=>{
+        for(const p of providers)apiModels.set(p.id,p.model);
+        modelChoices();
+    }).catch(()=>{}); // A temporary failure must not change the selected source.
     let preparationClock;
     function renderPreparationDetail() {
         clearTimeout(preparationClock);
@@ -76,9 +91,10 @@
         by('characterWorkspace').inert=!toggle.checked;
         by('characterExtractor').disabled=!toggle.checked || running || submitting || state==='completed';
         by('characterReviewer').disabled=!toggle.checked || running || submitting;
-        by('characterModel').hidden=!current?.progress?.model;
+        by('characterModel').hidden=!running;
         review.inert=!toggle.checked;
-        by('characterModel').textContent=i18n.t('settings.model_name')+' · '+(current?.progress?.model || characterPreparationModel(by('generalInstructModel').value) || '—');
+        const active=verification && ['running','pausing'].includes(verification.state)?verification:current?.progress;
+        by('characterModel').textContent=[i18n.t('settings.model_name'),active?.provider,active?.model,active?.effort].filter(Boolean).join(' · ');
         start.disabled = !toggle.checked || submitting || !current || current.locked || running || state === 'completed'
             || !(current.book || selectedFile || by('textInput')?.value.trim());
         if(current) {
@@ -97,7 +113,7 @@
         by('pauseBookCards').hidden=!running || terms;
         if(show) {
             const meter=by('operationMeter'),parts=[];
-            by('operationName').textContent=terms?i18n.t('prepare.stage.'+watchedPreparation.stage):i18n.t(verification?'cards.verify':'cards.title');
+            by('operationName').textContent=terms?i18n.t('prepare.stage.'+watchedPreparation.stage):i18n.t(verification?.mode==='unresolved'?'cards.repeat':verification?'cards.verify':'cards.title');
             if(terms && Number.isFinite(watchedPreparation.progress)) meter.value=watchedPreparation.progress;
             else if(!terms && p.total) meter.value=100*p.done/p.total;
             else meter.removeAttribute('value');

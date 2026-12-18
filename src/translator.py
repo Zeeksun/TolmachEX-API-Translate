@@ -4548,8 +4548,10 @@ def verify_glossary_with_frontier():
             submitted_model,
             base_url=submitted_base_url,
             api_format=api_format,
+            reasoning_effort=data.get('reasoningEffort', 'auto'),
         )
         return {
+            'reasoningEffort': data.get('reasoningEffort', 'auto'),
             'glossary': result.glossary, 'provider': result.provider, 'provider_label': result.provider_label,
             'model': result.model, 'changes': result.changes, 'searched': result.searched,
         }
@@ -5374,8 +5376,10 @@ def _run_frontier_review_decision(
             submitted_model,
             submitted_base_url=submitted_base_url,
             api_format=api_format,
+            reasoning_effort=payload.get('reasoningEffort', 'auto'),
         )
         return {
+            'reasoningEffort': payload.get('reasoningEffort', 'auto'),
             'translation_id': translation_id, 'provider': result.provider, 'provider_label': result.provider_label,
             'model': result.model, 'decisions': result.decisions,
         }

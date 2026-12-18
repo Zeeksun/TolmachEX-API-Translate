@@ -11,6 +11,7 @@ from translation_api import build_translation_api_config, call_model_api, Transl
 import character_prepare as preparation
 import character_store as store
 import character_publish
+from character_card_review import attach_questions
 
 
 # Constrain local generation to the same fields validated before committing a packet.
@@ -129,58 +130,6 @@ def provider(body,key_lookup):
     return {'provider':backend,'model':model,'protocol':cast.PROTOCOL},local
 
 
-def attach_questions(conn,job,groups):
-    pending={g['id']:g for g in groups if 'unresolved' in g['issues']}
-    if not pending:
-        return
-    resolved={(i,w) for i,w in conn.execute(
-        'SELECT proposal,witness FROM character_witness_decisions WHERE job=?',(job,))}
-    for body,ids in conn.execute("""SELECT v.report,json_group_array(s.proposal)
-            FROM character_verify_seen s JOIN character_verifications v ON v.id=s.run
-            WHERE s.job=? AND v.report IS NOT NULL AND v.state!='undone' GROUP BY s.run""",(job,)):
-        reviewed=pending.keys() & set(json.loads(ids))
-        if not reviewed:
-            continue
-        for d in json.loads(body)['decisions']:
-            ident=d['project']
-            if ident not in reviewed:
-                continue
-            g=pending[ident]
-            questions=[]
-            for fact in d['grammar']:
-                if fact['applied'] or not fact.get('quote'):
-                    continue
-                witness=store.digest([g['target'],fact])
-                if (ident,witness) not in resolved:
-                    questions.append(dict(fact,witness=witness))
-            g['questions']=questions
-            if 'observations' in g:
-                g['reviewReason']=d['reason'] if d['reason'] in (
-                    'ambiguous_owner','unproven_link','unconfirmed_target','part_conflict','different_people',
-                    'protected','context_limit','identity_link','conflict','evidence','draftReview') else ''
-                g['explanation']=d.get('explanation','')
-                g['suggestion']=d.get('suggestion',{})
-                g['conflictFields']=d.get('conflictFields',[])
-                if g['conflictFields']:
-                    raw=conn.execute('SELECT body FROM character_proposals WHERE job=? AND id=?',(job,ident)).fetchone()
-                    g['sources']=[dict(f['anchor'],field=f['field'],value=preparation.AGREEMENT.get(f['value'],f['value'])
-                                       if f['field']=='agreement' else f['value'])
-                                  for f in json.loads(raw[0])['facts'] if f['field'] in g['conflictFields']]
-                if d['reason']=='conflict' and 'conflict' not in g['issues']:
-                    g['issues'].append('conflict')
-                g['disputes']=[]
-                for dispute in d.get('disputes',[]):
-                    witness=store.digest([g['target'],'identity',dispute['anchor']])
-                    if (ident,witness) not in resolved:
-                        g['disputes'].append(dict(dispute,witness=witness))
-                g['checks']=[]
-            remaining=set(d.get('problems',[]))-{'evidence'}
-            if d.get('disputes'):
-                remaining.discard('identity_link')
-            g['otherIssues']=bool(remaining) or d['reason'] not in ('evidence','identity_link') or any(
-                not f['applied'] and not f.get('quote') for f in d['grammar'])
-
-
 def witness_effect(question, previous, count):
     """Use exactly the same consequences for the preview and the transaction."""
     field=question['field']
@@ -195,9 +144,7 @@ def witness_effect(question, previous, count):
     union=character_publish.pronoun_union(actual,value) if field=='pronouns' else None
     if not union:
         return 'conflict',actual
-    if question.get('scope')=='book' and not previous.get('override') and not store.restricted(previous,count):
-        return 'extend',union
-    return 'proof',actual
+    return 'extend',union
 
 
 def decide_witness(conn,book,shared,data):
@@ -247,8 +194,12 @@ def decide_witness(conn,book,shared,data):
         if effect=='extend':
             previous.update(value=value,author='user')
         elif effect=='new':
-            card['facts'][field]={'value':value,'scope':'passage','spans':[anchor],
-                                  'from':anchor['chapter'],'to':anchor['chapter']}
+            card['facts'][field]={'value':value,'scope':'book'}
+        prior=card.get('common',{}).get('facts',{}).get(field)
+        if prior and not character_publish.covers(field,prior['value'],value):
+            card['facts'][field]['override']=True
+        if field in card.get('muted',[]):
+            card['muted'].remove(field)
         evidence=dict(anchor,field=field)
         if evidence not in card['evidence']:
             card['evidence'].append(evidence)
@@ -296,8 +247,7 @@ def routes(api,db_path,key_lookup,shutdown):
             row = conn.execute('SELECT id FROM character_books WHERE fingerprint=? AND source_lang=? AND target_lang=?',
                                (request.args.get('fingerprint'), source, target)).fetchone()
             book = row['id'] if row else None
-            local = conn.execute('''SELECT count(*) FROM character_cards WHERE book_id=? AND parent IS NULL
-                                    AND id NOT IN (SELECT id FROM character_archived_cards)''', (book,)).fetchone()[0]
+            local = conn.execute('''SELECT count(*) FROM character_cards WHERE book_id=? AND parent IS NULL''', (book,)).fetchone()[0]
             # Count a linked pair once, including overlays from subsequent books.
             series=conn.execute('SELECT count(*) FROM character_shared_cards WHERE collection_id=?',(cid,)).fetchone()[0]
             inherited=series
@@ -305,8 +255,7 @@ def routes(api,db_path,key_lookup,shutdown):
                 origins=conn.execute("""SELECT id,origin_book AS originBook,origin_card AS originCard
                     FROM character_shared_cards WHERE collection_id=? AND origin_book=?""",(cid,book))
                 links=store.links_for(conn,book,cid,origins)
-                local_ids={r[0] for r in conn.execute("""SELECT id FROM character_cards WHERE book_id=?
-                    AND id NOT IN (SELECT id FROM character_archived_cards)""",(book,))}
+                local_ids={r[0] for r in conn.execute("""SELECT id FROM character_cards WHERE book_id=?""",(book,))}
                 inherited-=len({v for k,v in links.items() if v and k in local_ids})
             job = conn.execute('SELECT id,state,reason,profile FROM character_preparations WHERE book=? AND collection=?',
                                (book, cid)).fetchone()
@@ -318,7 +267,9 @@ def routes(api,db_path,key_lookup,shutdown):
             if job:
                 stats=conn.execute('SELECT * FROM character_activity WHERE job=?',(job['id'],)).fetchone()
                 done,total=conn.execute("SELECT count(CASE state WHEN 'accepted' THEN 1 END),count(*) FROM character_packets WHERE job=?",(job['id'],)).fetchone()
-                progress=dict(done=done,total=total,job=job['id'],model=json.loads(job['profile'])['model'],
+                settings=json.loads(job['profile'])
+                progress=dict(done=done,total=total,job=job['id'],model=settings['model'],
+                              provider=settings['provider'],effort=settings.get('effort'),
                               reason=preparation.stop_reason(job,state),
                               uncertain=bool(state=='interrupted' and preparation.unknown_outcome(preparation.stop_reason(job,state))
                               and json.loads(job['profile'])['provider']=='custom_api'
@@ -384,7 +335,8 @@ def routes(api,db_path,key_lookup,shutdown):
                     or 'id' in data and not isinstance(data['id'],str)):
                 raise store.CharacterError('stale',409)
             result = publication(conn,detail,shared,groups,apply=True,only=data.get('id'),
-                                               notes=data.get('publishNotes') is True and 'id' in data,stamp=data.get('stamp'))
+                                               notes=data.get('publishNotes') is True and 'id' in data,stamp=data.get('stamp'),
+                                               selection=data.get('selection'))
             return jsonify(result)
 
     @api.get(path+'/cards')
@@ -398,6 +350,8 @@ def routes(api,db_path,key_lookup,shutdown):
                 if groups and json.loads(job['profile']).get('protocol') in cast.PROTOCOLS:
                     attach_questions(conn,job['id'],groups)
                 for group in groups:
+                    group.pop('previous',None)
+                    group['recheck']='unresolved' in group['issues'] and 'observations' in group
                     group.pop('rows',None)
                     advice=conn.execute('SELECT body FROM character_advice WHERE job=? AND signature=?',(job['id'],group['adviceKey'])).fetchone()
                     group['advice']=json.loads(advice[0]) if advice and advice[0] else None

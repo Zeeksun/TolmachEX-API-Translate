@@ -141,29 +141,14 @@ def saved_draft(client, path):
     return book, job
 
 
-def test_reopen_v2_with_waiting_draft(project):
+def test_reopen_waiting_draft_preserves_lock(project):
     client, path = project
     book, job = saved_draft(client, path)
-    # Reconstitute the actual v2 completion trigger and the state it left on disk.
-    with closing(sqlite3.connect(path)) as conn, conn:
-        original = conn.execute('SELECT snapshot FROM character_runs').fetchone()[0]
-        conn.execute('DROP TRIGGER character_run_done')
-        conn.execute("""CREATE TRIGGER character_run_done AFTER UPDATE OF status ON translations
-            WHEN NEW.status IN ('stage1_completed','completed','error') BEGIN
-            UPDATE character_runs SET locked=0 WHERE translation_id=NEW.id; END""")
-        conn.execute('DROP TRIGGER character_delete_checks')
-        conn.execute('DROP TABLE character_suggestions')
-        conn.execute('DROP TABLE character_rechecks')
-        conn.execute('UPDATE character_schema SET version=2')
-        conn.execute("UPDATE translations SET status='stage1_completed' WHERE id=?", (job,))
-        assert conn.execute('SELECT locked FROM character_runs').fetchone() == (0,)
     with store.connection(path) as conn:
-        assert tuple(conn.execute('SELECT snapshot,locked FROM character_runs').fetchone()) == (original,1)
-        assert conn.execute('SELECT version FROM character_schema').fetchone()[0] == store.VERSION
-        assert json.loads(conn.execute('SELECT draft_chunks FROM translations').fetchone()[0]) == ['Черновик.']
-    with closing(sqlite3.connect(str(path)+f'.before-characters-v{store.VERSION}')) as backup:
-        assert backup.execute('SELECT version FROM character_schema').fetchone() == (2,)
-        assert backup.execute('PRAGMA integrity_check').fetchone() == ('ok',)
+        original=conn.execute('SELECT snapshot FROM character_runs').fetchone()[0]
+    with store.connection(path) as conn:
+        assert conn.execute('SELECT snapshot FROM character_runs').fetchone()[0]==original
+        assert conn.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
     assert view(client,book)['locks'][0]['id'] == job
     assert client.delete('/translations/'+str(job)).status_code == 409
 
@@ -261,7 +246,7 @@ def test_dense_scene_and_pronoun_evidence_do_not_reveal_names():
             'facts':{'agreement':{'value':'feminine'},'address':{'value':'Your Excellency'}},
             'evidence':[]} for i,name in enumerate(('Secret Identity','Neri','Vale','Dora','Lex','Wren','Tao'))]
     cards[0]['evidence']=[{'field':'mention','chapter':1,'offset':1,'quote':'I'}]
-    snap={'rules':1,'textHash':store.digest([text]),'cards':cards,'canonical':{}}
+    snap={'rules':context.RULE_VERSION,'textHash':store.digest([text]),'cards':cards,'canonical':{}}
     scene=context.Scenes(snap,[text],[text],[0])
     hints,refs=scene.select(0,text,'','')
     assert len(refs)==7 and 'Secret Identity' not in hints
@@ -269,16 +254,14 @@ def test_dense_scene_and_pronoun_evidence_do_not_reveal_names():
     assert scene.select(0,text,'x'*8500,'')==('',[])
 
 
-def test_dense_scene_keeps_long_agreement_with_spare_context_and_resumes_old_rules():
+def test_dense_scene_keeps_long_agreement_with_spare_context():
     names=['Ava','Ben','Celia','Dax','Eve','Finn']
     text=', '.join(names)+' waited.'
     cards=[{'id':n,'name':n,'aliases':[],'evidence':[],
             'facts':{'agreement':{'value':'Женское согласование, когда оно выражено в переводе.'}}}
            for n in names]
     snapshot={'cards':cards,'canonical':{},'textHash':store.digest([text])}
-    old=context.Scenes({**snapshot,'rules':1},[text],[text],[0])
     new=context.Scenes({**snapshot,'rules':context.RULE_VERSION},[text],[text],[0])
-    assert len(old.select(0,text,'','')[1])<len(names)
     assert len(new.select(0,text,'','')[1])==len(names)
     assert new.select(0,text,'x'*8500,'')==('',[])
     three=context.Scenes({**snapshot,'rules':context.RULE_VERSION,'cards':cards[:3]},[text],[text],[0])
@@ -289,14 +272,12 @@ def test_separate_grounded_forms_and_lowercase_homographs_in_new_snapshots():
     text='Alex entered. North waited. The north is cold. Lou listened.'
     card={'id':'one','name':'Alex North','aliases':['Alex','North','Lou'],'parent':None,
           'facts':{'agreement':{'value':'neutral'}},'evidence':[]}
-    def select(version,chunk,canonical):
-        snap={'cards':[card],'canonical':canonical,'rules':version,'textHash':store.digest([chunk])}
+    def select(chunk,canonical):
+        snap={'cards':[card],'canonical':canonical,'rules':context.RULE_VERSION,'textHash':store.digest([chunk])}
         return context.Scenes(snap,[chunk],[chunk],[0]).select(0,chunk,'','')
-    hints,refs=select(3,text,{'lou':{'note':'local context'}})
+    hints,refs=select(text,{'lou':{'note':'local context'}})
     assert [r['forms'] for r in refs]==[['Alex'],['North']]
     assert 'Alex North' not in hints and 'Lou' not in hints and 'north' not in hints
-    assert select(3,'The north is cold.',{})==('',[])
-    assert select(2,'The north is cold.',{})[1][0]['forms']==['north']
-    assert select(2,text,{})[1][0]['forms']==['Alex','North','north','Lou']
+    assert select('The north is cold.',{})==('',[])
     card['aliases'].append('north')
-    assert select(3,'The north is cold.',{})[1][0]['forms']==['north']
+    assert select('The north is cold.',{})[1][0]['forms']==['north']

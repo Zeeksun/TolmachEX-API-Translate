@@ -10,7 +10,7 @@
     const models = ['translationModel', 'generalInstructModel', 'refinementModel', 'judgeModel', 'verifierModel'];
     const defaults = {
         translationBackend: 'ollama', glossaryBackend: 'ollama', refinementMode: 'auto',
-        frontierBaseUrl: customFrontierBase, frontierApiFormat: 'responses',
+        frontierBaseUrl: customFrontierBase, frontierApiFormat: 'responses', frontierApiReasoningEffort: 'auto',
     };
     for (const role of ['translation', 'glossary']) {
         defaults[`${role}ApiBaseUrl`] = defaultApiBase;
@@ -224,10 +224,22 @@
         $('externalGlossarySettings').hidden = !glossary;
     }
 
+    function effortOptions() {
+        const provider = providers.find(p => p.id === draft.frontierProvider);
+        const model = ($('frontierModel').value || provider?.model || '').toLowerCase();
+        const rule = provider?.effort_rules?.find(([prefix]) => model.startsWith(prefix));
+        const control = $('frontierApiReasoningEffort');
+        for (const o of control.options) o.disabled = !!rule && o.value !== 'auto' && !rule[1].includes(o.value);
+        const valid = !!control.selectedOptions[0] && !control.selectedOptions[0].disabled;
+        control.setCustomValidity(valid ? '' : i18n.t('prepare.reason.reasoning_unsupported'));
+        return valid;
+    }
+
     function renderFrontier() {
         if (draft.frontierProvider) $('frontierProvider').value = draft.frontierProvider;
         $('frontierCustomSettings').hidden = draft.frontierProvider !== 'custom';
         $('frontierModel').value = draft[`frontierModel:${draft.frontierProvider}`] || '';
+        effortOptions();
     }
 
     function renderVerifierHint() {
@@ -287,6 +299,10 @@
     async function saveDraft() {
         if (!dirty) return true;
         if (saving || !ready) return false;
+        if (!effortOptions()) {
+            $('frontierApiReasoningEffort').reportValidity();
+            return false;
+        }
         const payload = edits();
         const custom = providers.find(provider => provider.id === 'custom');
         const customBinding = bindingFor('frontier:custom');
@@ -359,6 +375,7 @@
         draft[key] = value;
         renderBackends();
         if (key === 'frontierProvider') renderFrontier();
+        if (key.startsWith('frontierModel:') || key === 'frontierApiReasoningEffort') effortOptions();
         keyFields.forEach((field, index) => {
             const role = field.roleForField();
             if (key === 'frontierProvider' || (role && previousBindings[index] !== bindingFor(role))) {

@@ -27,7 +27,7 @@ def test_additive_publish_conflict_and_independent_deletion(project):
     assert change('save', id=shared, card=dict(name='Ren', aliases=['R'], facts={'number':{'value':'singular'}}),
                   translation='Рэн',confirmedTerms={'Ren':'Рен'}).json['id'] == shared
     ren = create(client, book, aliases=['Captain','Admiral','Renny'], facts={
-        'pronouns':{'value':'she'}, 'agreement':{'value':'local','spans':[dict(chapter=1,offset=8,quote='Ren')]}})
+        'pronouns':{'value':'she'}, 'address':{'value':'local','spans':[dict(chapter=1,offset=8,quote='Ren')]}})
     # A name alone no longer silently joins a book record to the series.
     assert publish(id=ren)['conflicts'][0]['fields']==['name']
     state=view(client,book,'Series')

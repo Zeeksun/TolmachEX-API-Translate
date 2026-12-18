@@ -135,7 +135,7 @@ def test_settings_transaction_and_bound_dpapi_keys(tmp_path, modules, monkeypatc
     base = 'https://translation.invalid/v1'
     glossary_base = 'https://glossary.invalid/v1'
     secret = 'fixture-translation-4d2ec'
-    settings = {'refinementMode': 'manual', 'generalInstructModel': 'fixture:8b', 'judgeModel': 'fixture:12b',
+    settings = {'frontierApiReasoningEffort':'high', 'refinementMode': 'manual', 'generalInstructModel': 'fixture:8b', 'judgeModel': 'fixture:12b',
                 'verifierModel': 'fixture:14b', 'refinementModel': 'fixture:9b', 'glossaryApiBaseUrl': glossary_base,
                 'translationBackend': 'openai_compatible', 'translationApiBaseUrl': base,
                 'frontierProvider': 'openai', 'frontierModel:openai': 'fixture-frontier'}
@@ -182,6 +182,7 @@ def test_settings_transaction_and_bound_dpapi_keys(tmp_path, modules, monkeypatc
         db.execute('DROP TRIGGER blocked_write')
 
     desktop, send = connect()
+    assert send().json['preferences']['frontierApiReasoningEffort']=='high'
     assert matched(send, 'translation', base, secret)
     assert send().json['preferences']['judgeModel'] == 'fixture:12b'
     assert matched(send, 'glossary', glossary_base, '')

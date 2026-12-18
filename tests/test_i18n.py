@@ -325,6 +325,9 @@ frame.onload = async () => {
         field('refinementMode', 'skip');
         field('judgeModel', 'second:8b');
         field('frontierModel', 'frontier-fixture');
+        field('frontierApiReasoningEffort', 'high');
+        check(!$('frontierApiReasoningEffort').querySelector('[value=high]').disabled, 'High unavailable');
+        check($('frontierApiReasoningEffort').querySelector('[value=max]').disabled, 'Max unavailable on fixture');
         field('translationApiKey', 'synthetic-in-ui');
         remember.click();
         const pending = w.tolmachCanLeaveSettings();
@@ -375,7 +378,8 @@ frame.src = '/settings.html';
 
     @app.get('/frontier-providers')
     def providers():
-        return jsonify(providers=[{'id': 'openai', 'label': 'OpenAI', 'model': 'sample'}])
+        return jsonify(providers=[{'id': 'openai', 'label': 'OpenAI', 'model': 'sample',
+                                    'effort_rules': [['frontier-', ['high']]]}])
 
     @app.post('/test-result')
     def report():
@@ -411,7 +415,7 @@ frame.src = '/settings.html';
     assert len(saves) == 2 and saves[0] == saves[1]
     assert saves[1]['preferences'] == {'translationBackend': 'openai_compatible', 'glossaryBackend': 'custom_api',
                                       'refinementMode': 'skip', 'judgeModel': 'second:8b',
-                                      'frontierModel:openai': 'frontier-fixture'}
+                                      'frontierModel:openai': 'frontier-fixture', 'frontierApiReasoningEffort': 'high'}
     assert saves[1]['keys']['translation']['remember'] is True
 
 

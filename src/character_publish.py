@@ -2,6 +2,7 @@
 from collections import defaultdict
 import uuid
 
+import logging
 import character_drafts as drafts
 import character_store as store
 import shared_glossary
@@ -100,14 +101,14 @@ def edit_shared(conn, scope, action, payload):
         conn.execute('DELETE FROM character_shared_cards WHERE id=? AND collection_id=?', (item, cid))
     elif action in ('save', 'create'):
         body = store.validate(payload.get('card'), [''])
-        if body['evidence'] or body.get('scopedForms'):
+        if body['evidence'] or body.get('scopedForms') or body.get('muted') or incompatible(body['facts']):
             raise store.CharacterError('invalid')
         for field, fact in body['facts'].items():
             if store.restricted(fact,1) or fact.get('override'):
                 raise store.CharacterError('invalid')
             fact.pop('scope',None)
-            fact.pop('from')
-            fact.pop('to')
+            fact.pop('from',None)
+            fact.pop('to',None)
             prior = old and old['facts'].get(field)
             if prior and prior['value'] == fact['value']:
                 body['facts'][field] = prior
@@ -166,6 +167,28 @@ def covers(field, current, proposed):
         field=='pronouns' and forms(proposed)<=forms(current))
 
 
+def incompatible(facts):
+    # Compare grammatical hints only. Pronouns never establish a person's identity.
+    from character_catalog import family
+    from character_prepare import AGREEMENT
+    values={k:f['value'] for k,f in facts.items()}
+    agreement=values.get('agreement')
+    gender=next((i for i,k in enumerate(('masculine','feminine'))
+                 if agreement in (k,AGREEMENT[k])),None)
+    families={family(w) for w in forms(values.get('pronouns',''))} & {0,1}
+    conflict=set()
+    if len(families)>1:
+        conflict.add('pronouns')
+    if families and gender is not None and gender not in families:
+        conflict.update(('agreement','pronouns'))
+    if values.get('number')=='plural':
+        if gender is not None:
+            conflict.update(('agreement','number'))
+        if families:
+            conflict.update(('pronouns','number'))
+    return conflict
+
+
 def same_range(a,b,count):
     if not store.restricted(a,count) and not store.restricted(b,count):
         return True
@@ -207,7 +230,7 @@ def link(conn,book,shared,data):
     return {'revision':detail['revision']+1}
 
 
-def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=None, independent=False, cards_only=False):
+def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=None, independent=False, cards_only=False, selection=None):
     """Plan all rows against one immutable index. Commit exactly that plan."""
     from character_catalog import variants
     from character_identity import book_form, collective
@@ -259,7 +282,12 @@ def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=
                 owners[drafts.key(n)].add(c['id'])
     if only is not None and not any(c['id']==only for c in local):
         raise store.CharacterError('stale',409)
-    result=dict(added=0,updated=0,unchanged=0,skipped=0,conflicts=[])
+    if selection is not None and (not stamp or not isinstance(selection,dict)
+            or any(not isinstance(fields,dict) or any(k not in store.BOOK_GRAMMAR or op not in ('skip','replace')
+                    for k,op in fields.items()) for fields in selection.values())):
+        raise store.CharacterError('invalid')
+    selected={(i,k) for i,fields in (selection or {}).items() for k in fields}
+    result=dict(added=0,updated=0,unchanged=0,skipped=0,conflicts=[],fields=[])
     changes=[]
     for card in local:
         item,name=card['id'],card['name']
@@ -328,9 +356,41 @@ def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=
             if drafts.key(alias) not in local_names:
                 diff('aliases','shared','',alias)
         facts=dict(current['facts']) if current else {}
+        requested=(selection or {}).get(item,{})
+        blocked=bool(issues) or any(c['parent']==item for c in local)
+        transfers={}
         for k,f in card['facts'].items():
             value=f['value']
             prior=facts.get(k,{}).get('value','')
+            if k in store.BOOK_GRAMMAR:
+                if prior and covers(k,prior,value):
+                    if not equivalent(k,prior,value):
+                        diff(k,'shared',value,prior)
+                    continue
+                if blocked or k in card.get('muted',()):
+                    diff(k,'local',value,prior)
+                    diffs[-1]['reason']='identity' if blocked else 'muted'
+                    continue
+                action=requested.get(k)
+                if action:
+                    selected.discard((item,k))
+                if prior and action!='replace':
+                    diff(k,'conflict',value,prior)
+                    diffs[-1]['canReplace']=True
+                    continue
+                if not prior and action=='replace':
+                    raise store.CharacterError('stale',409)
+                if action=='skip':
+                    diff(k,'local',value)
+                    diffs[-1]['reason']='skip'
+                    continue
+                facts[k]={v:f[v] for v in ('value','author','protected')}
+                if prior:
+                    facts[k]['author']='user'
+                transfers[k]='replace' if prior else 'add'
+                diff(k,'add',value,prior)
+                diffs[-1]['selectable']=not prior
+                continue
             if f.get('override') or store.restricted(f,detail['chapterCount']) or (
                     k in ('identity','address') and (not notes or f.get('author')!='user')):
                 if not prior or not equivalent(k,value,prior) or f.get('override') or store.restricted(f,detail['chapterCount']):
@@ -339,20 +399,21 @@ def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=
             if prior:
                 if equivalent(k,value,prior):
                     continue
-                union=pronoun_union(value,prior) if k=='pronouns' else None
-                if union and forms(union)==forms(prior):
-                    diff(k,'shared',value,prior)
-                elif union and facts[k]['author']!='user' and forms(union)==forms(value):
-                    facts[k]={v:f[v] for v in ('value','author','protected')}
-                    diff(k,'add',value,prior)
-                else:
-                    diff(k,'conflict',value,prior)
+                diff(k,'conflict',value,prior)
             else:
                 facts[k]={v:f[v] for v in ('value','author','protected')}
                 diff(k,'add',value)
         for k,f in (current['facts'] if current else {}).items():
             if k not in card['facts']:
                 diff(k,'shared','',f['value'])
+        while bad:=incompatible(facts) & transfers.keys():
+            for field in sorted(bad):
+                if transfers[field]=='replace':
+                    raise store.CharacterError('grammar_conflict',409)
+                facts.pop(field)
+                transfers.pop(field)
+                issues.append(field)
+                next(d for d in diffs if d['field']==field).update(kind='conflict',reason='grammar')
         new_terms=[]
         if current:
             publishable+= [a for a in [current['name'],*current['aliases']] if drafts.key(a) not in local_names]
@@ -374,7 +435,14 @@ def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=
         if issues:
             card['conflicts']=list(dict.fromkeys(issues))
             result['conflicts'].append(dict(id=item,name=name,fields=card['conflicts'],sharedId=target,diffs=diffs))
-            continue
+            # A disputed spelling cannot veto the grammar of a proven identity.
+            if blocked or not current and any(k not in store.BOOK_GRAMMAR for k in issues):
+                if not current:
+                    for k in transfers:
+                        next(d for d in diffs if d['field']==k).update(kind='local',reason='identity',selectable=False)
+                continue
+            if current and not transfers and not any(d['kind']=='add' for d in diffs):
+                continue
         if current and not any(d['kind']=='add' for d in diffs):
             result['unchanged']+=1
             continue
@@ -384,6 +452,19 @@ def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=
         if only:
             detail['proposed']=body
         changes.append((item,target,body,new_terms))
+    if selected:
+        raise store.CharacterError('stale',409)
+    changed={i for i,*_ in changes}
+    for card in local:
+        if only is not None and card['id']!=only:
+            continue
+        for d in card.get('diffs',[]):
+            if d['field'] not in store.BOOK_GRAMMAR or not d['local']:
+                continue
+            status=d.get('reason') or ('replace' if d['kind']=='add' and d['shared'] else d['kind'])
+            if card['id'] not in changed and status in ('replace','add'):
+                status='identity'
+            result['fields'].append(dict(id=card['id'],field=d['field'],status=status))
     if apply and changes:
         for item,target,body,new_terms in changes:
             if target:
@@ -401,4 +482,8 @@ def project(conn, detail, shared, *, apply=False, only=None, notes=False, stamp=
             if new_terms:
                 shared_glossary.store(conn,scope,new_terms)
         conn.execute('UPDATE character_collections SET revision=revision+1 WHERE id=?',(cid,))
+    if apply:
+        for record in result['fields']:
+            logging.getLogger('translation_logger').info('Character publication card=%s field=%s result=%s',
+                record['id'],record['field'],record['status'])
     return result

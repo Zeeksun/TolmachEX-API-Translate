@@ -1,6 +1,5 @@
 """Book/series invariants. All examples and model replies are synthetic."""
 import json
-import sqlite3
 
 import pytest
 
@@ -80,69 +79,42 @@ def test_wolfe_from_cast_to_translation_and_next_book(project,monkeypatch,manual
     check_translation(enroll(client,sequel),[sequel])
 
 
-def test_beta10_manual_spans_survive_until_explicit_edit(project):
-    client,path=project
-    first='Ren came.'
-    text=first+' Ren answered.'
-    book=enroll(client,text)
-    proof=dict(chapter=1,offset=0,quote=first)
-    item=create(client,book,facts={'number':dict(value='singular',spans=[proof]),
-                                  'pronouns':dict(value='he',scope='passage',spans=[proof])})
-    def edit(change):
-        state=view(client,book)
-        old=state['cards'][0]
-        change(old)
-        assert client.post(f'/api/characters/books/{book}/save',
-                           json=dict(id=item,revision=state['revision'],card=old)).status_code==200
-        return view(client,book)['cards'][0]
-    same=edit(lambda c:c['aliases'].append('R'))
-    assert same['facts']['number']['spans']==[proof] and not same['evidence']
-    saved=edit(lambda c:c['facts'].update(number=dict(value='singular',scope='book')))
-    assert not store.restricted(saved['facts']['number'],1)
-    assert saved['evidence']==[dict(proof,field='number')]
-    assert saved['facts']['pronouns']==same['facts']['pronouns']
+@pytest.mark.parametrize('k',store.BOOK_GRAMMAR)
+def test_fragment_grammar_rejected_but_local_evidence_preserved(project,k):
+    client,_=project
+    book=enroll(client)
+    proof=dict(chapter=1,offset=8,quote='Ren')
+    base='/api/characters/books/'+book+'/create'
+    for f in [dict(value='x',spans=[proof]),dict(value='x',scope='chapter')]:
+        response=client.post(base,json=dict(revision=view(client,book)['revision'],card=dict(name='Ren',facts={k:f})))
+        assert response.status_code==400 and response.json['error_code']=='range'
+    create(client,book,'Ren',facts={k:dict(value='x')},evidence=[dict(proof,field=k)])
+    c,=view(client,book)['cards']
+    assert c['facts'][k]['scope']=='book' and c['evidence']==[dict(proof,field=k)]
+    assert not {'from','to','spans'} & c['facts'][k].keys()
 
 
-def test_neutral_exception_and_canon_keep_v6_snapshot_semantics():
-    text=['Ren enters.', 'Ren leaves.', 'Ren waits.']
-    base=dict(name='Ren',aliases=[],evidence=[])
-    shared=dict(base,id='canon',inherited=True,parent='L',
-                facts={'agreement':dict(value='masculine'),'pronouns':dict(value='he/his'),'number':dict(value='singular')})
-    local=dict(base,id='L',facts={'agreement':{'value':'neutral','from':2,'to':2,'scope':'chapter'}})
-    def hint(rules,i=1):
-        snap=dict(cards=[local,shared],rules=rules,textHash=store.digest(text),canonical={})
-        return context.Scenes(snap,text,text,[0,1,2]).select(i,text[i],'','')[0]
-    assert 'neutral' in hint(6) and 'he/his' in hint(6)
-    assert 'masculine' in hint(context.RULE_VERSION)
+def test_explicit_exception_and_muting_apply_across_book():
+    chapters=['Vale arrived.','Vale stayed.']
+    base=dict(name='Vale',aliases=[],evidence=[])
+    shared=dict(base,id='S',parent='L',inherited=True,facts={'agreement':dict(value='masculine'),'pronouns':dict(value='he')})
+    local=dict(base,id='L',facts={'agreement':dict(value='neutral')},common=shared)
+    def hint(i):
+        snap=dict(cards=[local,shared],rules=context.RULE_VERSION,canonical={},textHash=store.digest(chapters))
+        return context.Scenes(snap,chapters,chapters,[0,1]).select(i,chapters[i],'','')[0]
+    assert 'masculine' in hint(0)
     local['facts']['agreement']['override']=True
-    fields=context.effective(dict(local,common=shared),3)
-    assert fields['agreement']['outside']=='masculine'
-    assert fields['pronouns']['outsideOnly']
-    masked=hint(context.RULE_VERSION)
-    assert 'neutral' in masked and 'singular' in masked and 'he/his' not in masked
-    assert 'he/his' in hint(6)
-    assert all('masculine' in hint(context.RULE_VERSION,i) for i in [0,2])
-
-
-def test_exception_applies_only_inside_its_scope():
-    text=['Ren enters.', 'Ren leaves.', 'Ren waits.']
-    base=dict(name='Ren',aliases=[],evidence=[])
-    shared=dict(base,id='canon',inherited=True,parent='local',facts={'agreement':dict(value='first')})
-    local=dict(base,id='local',facts={'agreement':{'value':'second','from':2,'to':2,'override':True}})
-    snap=dict(cards=[local,shared],rules=context.RULE_VERSION,textHash=store.digest(text),canonical={})
-    scenes=context.Scenes(snap,text,text,[0,1,2])
-    for i,expected in enumerate(['first','second','first']):
-        hint,refs=scenes.select(i,text[i],'','')
-        assert expected in hint and refs[0]['facts']==[('local' if i==1 else 'canon','agreement')]
-    local['facts']['agreement'].update({'from':1,'to':3})
-    assert 'second' in scenes.select(0,text[0],'','')[0]
-    assert 'first' not in scenes.select(0,text[0],'','')[0]
+    assert 'pronouns' not in context.effective(local,2)
+    for i in range(2):
+        assert 'neutral' in hint(i) and 'pronouns' not in hint(i)
+    local['muted']=['agreement','pronouns']
+    assert not hint(1) and not context.effective(local,2)
 
 
 def test_exchange_preserves_author_and_explicit_scope(project):
     client,path=project
     book=enroll(client)
-    item=create(client,book,facts={'number':dict(value='singular',scope='chapter')})
+    item=create(client,book,facts={'number':dict(value='singular',scope='book')})
     with store.connection(path) as db:
         db.execute("UPDATE character_cards SET body=json_set(body,'$.facts.number.author','verification') WHERE id=?",(item,))
     root='/api/characters/exchange/'
@@ -154,7 +126,7 @@ def test_exchange_preserves_author_and_explicit_scope(project):
     assert preview()['after']['facts']['number']['author']=='import'
 
 
-def test_v9_upgrade_and_delete_preserve_book_terms_and_snapshots(project):
+def test_delete_preserves_book_terms_and_snapshots(project):
     client,path=project
     book=enroll(client)
     other=enroll(client,'Other Ren.')
@@ -170,14 +142,7 @@ def test_v9_upgrade_and_delete_preserve_book_terms_and_snapshots(project):
         shared_glossary.store(db,scope,[store.shared_glossary.GlossaryTerm('Ren','Рен')])
         db.execute("INSERT INTO translations(id,filename,source_lang,target_lang,model,status) VALUES (800,'a','en','ru','local','completed')")
         db.execute("INSERT INTO character_runs VALUES (800,?,?,0,?)",(book,cid,json.dumps({'original':True})))
-        db.execute('DROP TABLE character_distinct')
-        db.execute('DROP TABLE character_witness_decisions')
-        db.execute('UPDATE character_schema SET version=9')
-    with store.connection(path) as db:
-        assert db.execute('SELECT version FROM character_schema').fetchone()[0]==store.VERSION
         assert db.execute('PRAGMA quick_check').fetchone()[0]=='ok'
-    with sqlite3.connect(str(path)+f'.before-characters-v{store.VERSION}') as backup:
-        assert backup.execute('SELECT version FROM character_schema').fetchone()[0]==9
     state=view(client,book,'A')
     response=client.post('/api/characters/shared/delete',query_string={**PAIR,'name':'A'},
                          json=dict(id='shared',collection=state['collection']))
@@ -255,7 +220,7 @@ def test_atomic_comparison_stamps_and_permanent_terms(project):
     client,path=project
     manager(client,'create','Series')
     book=enroll(client)
-    item=create(client,book,'Ren',facts={'pronouns':dict(value='her/she'),'number':dict(value='singular',scope='chapter')})
+    item=create(client,book,'Ren',facts={'pronouns':dict(value='her/she'),'number':dict(value='singular',scope='book')})
     base='/api/characters/books/'+book+'/preparation/'
     def page():
         return client.get(base+'cards?shared=Series').json
@@ -271,7 +236,7 @@ def test_atomic_comparison_stamps_and_permanent_terms(project):
     current=page()
     assert current['comparison']['unchanged']==1
     c=current['cards'][0]
-    assert 'number' not in c['common']['facts']
+    assert c['common']['facts']['number']['value']=='singular'
     c['facts']['pronouns']['value']='she/her'
     assert client.post('/api/characters/books/'+book+'/save',json=dict(
         revision=current['revision'],id=item,card=c)).status_code==200

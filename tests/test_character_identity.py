@@ -61,7 +61,7 @@ def test_independent_scopes_and_unavailable_sentence(project,monkeypatch):
     result['pronouns'][0]['scope']='passage'
     _,_,page,report,_=submit(project,monkeypatch,text,[person('Celesta Wright')],[result])
     c,=page['cards']
-    assert c['facts']['pronouns']['scope']=='passage'
+    assert 'pronouns' not in c['facts'] and page['groups'][0]['questions'][0]['value']=='she'
     assert c['facts']['agreement']['scope']=='book'
     assert report['issues']['foreign_proof']==1
     snap=dict(cards=[c],rules=context.RULE_VERSION,canonical={},textHash=store.digest([text]))

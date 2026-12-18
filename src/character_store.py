@@ -12,7 +12,8 @@ import shared_glossary
 from terminology import TerminologyManager
 
 
-VERSION = 11
+VERSION = 12
+BOOK_GRAMMAR = ("agreement", "number", "pronouns")
 GRAMMAR = ('identity', 'pronouns', 'agreement', 'number')
 FIELDS = (*GRAMMAR, 'address')
 RETIRED = {'character', 'voice'}
@@ -72,19 +73,6 @@ def without_descriptions(card):
     return clean_card
 
 
-def retire_descriptions(conn):
-    for table in ('character_cards', 'character_shared_cards', 'character_draft_edits'):
-        for rowid, body in conn.execute(f'SELECT rowid,body FROM {table}'):
-            original = json.loads(body)
-            revised = without_descriptions(original)
-            if original != revised:
-                conn.execute(f'UPDATE {table} SET body=? WHERE rowid=?', (dump(revised), rowid))
-    conn.execute("DELETE FROM character_proposals WHERE json_extract(body,'$.field') IN ('character','voice')")
-    conn.execute("""UPDATE character_proposals SET body=json_remove(body,'$.original')
-                    WHERE json_extract(body,'$.original.field') IN ('character','voice')""")
-    conn.execute('DELETE FROM character_draft_views')
-
-
 def add_series_schema(conn):
     # These decisions belong to a specific pair / witness, not a glossary name.
     conn.execute("""CREATE TABLE IF NOT EXISTS character_distinct(
@@ -98,7 +86,7 @@ def add_series_schema(conn):
 
 
 def migrate(conn, path):
-    from character_context import add_schema, extend_draft_locks
+    from character_context import add_schema
     from character_recheck import add_schema as add_recheck_schema
     from character_prepare import add_schema as add_preparation_schema
     def current():
@@ -108,12 +96,12 @@ def migrate(conn, path):
     conn.execute('BEGIN IMMEDIATE')
     try:
         previous = current()
-        if previous not in (0,1,2,3,4,5,6,7,8,9,10,VERSION):
+        if previous not in (0, VERSION):
             raise CharacterError('schema',503)
         if previous < VERSION:
             # The write reservation serializes migrations. A separate reader backs
             # up the last committed database without trying to upgrade its lock.
-            backup = Path(str(path) + ('.before-characters-v1' if not previous else f'.before-characters-v{VERSION}'))
+            backup = Path(str(path) + '.before-characters-v1')
             if backup.exists():
                 # Keep the original recovery point, including when a reader still has it open on Windows.
                 backup = backup.with_name(backup.name + '.' + uuid.uuid4().hex)
@@ -127,43 +115,17 @@ def migrate(conn, path):
                 os.replace(pending, backup)
             finally:
                 pending.unlink(missing_ok=True)
-            if not previous:
-                for sql in SCHEMA:
-                    conn.execute(sql)
-                conn.execute('INSERT INTO character_schema VALUES (?)', (VERSION,))
-            if previous < 2:
-                add_schema(conn)
-            elif previous == 2:
-                extend_draft_locks(conn)
-            if previous < 4:
-                add_recheck_schema(conn)
+            for sql in SCHEMA:
+                conn.execute(sql)
+            conn.execute('INSERT INTO character_schema VALUES (?)', (VERSION,))
+            add_schema(conn)
+            add_recheck_schema(conn)
             add_preparation_schema(conn)
             from character_verification import add_schema as add_verification_schema
-            add_verification_schema(conn)
-            conn.execute('CREATE TABLE IF NOT EXISTS character_archived_cards(id TEXT PRIMARY KEY)')
-            add_series_schema(conn)
             from character_trace import add_schema as add_trace_schema
+            add_verification_schema(conn)
+            add_series_schema(conn)
             add_trace_schema(conn)
-            if 0 < previous <= 8:
-                # Keep the original data. Exclude only unchanged, automatically created cards
-                # with no publication, manual links, or active translation depending on them.
-                for ident,body,expected in conn.execute('''
-                        SELECT c.id,c.body,m.body_hash FROM character_cards c
-                        JOIN character_verify_marks m ON m.card=c.id AND m.book=c.book_id
-                        JOIN character_verifications v ON v.id=m.run
-                        WHERE c.parent IS NULL AND v.state IN ('completed','completed_with_issues')
-                        AND NOT EXISTS(SELECT 1 FROM character_shared_cards WHERE origin_card=c.id)
-                        AND NOT EXISTS(SELECT 1 FROM character_cards WHERE parent=c.id)
-                        AND NOT EXISTS(SELECT 1 FROM character_overlays WHERE local=c.id)
-                        AND NOT EXISTS(SELECT 1 FROM character_runs WHERE book_id=c.book_id AND locked=1)'''):
-                    if digest(json.loads(body))==expected:
-                        conn.execute('INSERT OR IGNORE INTO character_archived_cards VALUES(?)',(ident,))
-                # Quarantine experimental jobs without deleting evidence or touching published/manual cards.
-                for table in ('character_preparations','character_verifications'):
-                    conn.execute(f"UPDATE {table} SET collection='archived:' || id WHERE collection NOT LIKE 'archived:%'")
-            if 0 < previous < 7:
-                retire_descriptions(conn)
-            conn.execute('UPDATE character_schema SET version=?',(VERSION,))
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -237,6 +199,12 @@ def validate(body, chapters):
             facts[key]['scope'] = scope
         if fact.get('override') is True:
             facts[key]['override'] = True
+        if key in BOOK_GRAMMAR:
+            if scope not in (None,'book') or restricted(fact,len(chapters)) or 'spans' in fact:
+                raise CharacterError('range')
+            facts[key].pop('from')
+            facts[key].pop('to')
+            facts[key]['scope']='book'
         if 'spans' in fact:
             spans=fact['spans']
             if not isinstance(spans,list) or not spans or len(spans)>10000:
@@ -264,6 +232,11 @@ def validate(body, chapters):
             raise CharacterError('evidence')
         anchored.append({'chapter': chapter, 'offset': offset, 'quote': quote, 'field': field})
     record = {'name': name, 'aliases': aliases, 'facts': facts, 'evidence': anchored}
+    muted = body.get('muted', [])
+    if not isinstance(muted,list) or any(k not in BOOK_GRAMMAR for k in muted):
+        raise CharacterError('invalid')
+    if muted:
+        record['muted'] = sorted(set(muted))
     scoped = body.get('scopedForms', [])
     if not isinstance(scoped,list) or len(scoped)>5000:
         raise CharacterError('invalid')
@@ -285,8 +258,6 @@ def validate(body, chapters):
 
 def load_cards(conn, book_id):
     sql='SELECT id,parent,body FROM character_cards WHERE book_id=?'
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='character_archived_cards'").fetchone():
-        sql+=' AND id NOT IN (SELECT id FROM character_archived_cards)'
     return [dict(id=row['id'], parent=row['parent'], **json.loads(row['body']))
             for row in conn.execute(sql+' ORDER BY rowid', (book_id,))]
 
@@ -356,7 +327,11 @@ def details(conn, book_id, shared_name=None):
         bindings = {local for local,target in conn.execute(
             """SELECT origin_card,id FROM character_shared_cards WHERE origin_book=? AND collection_id<>?""",
             (book_id,coll['id'])) if (local,target) not in excluded}
+        canon={c['id']:c for c in inherited}
         for card in cards:
+            linked=canon.get(links.get(card['id']))
+            if linked:
+                card['common']={k:linked[k] for k in ('name','aliases','facts')}
             if not links.get(card['id']) and (card['id'] in bindings or card['id'] in links):
                 card['bindingConflict'] = True
         cards.extend(c for c in inherited if not c['parent'] or c['parent']!=c['originCard'])
@@ -394,7 +369,7 @@ def change(conn, book_id, action, payload, *, new_id=None):
                 if prior and dict(prior, author='user') == fact:
                     fact['author'] = prior['author']
                 if prior and prior.get('spans') and not fact.get('spans'):
-                    # In older manual cards the range may be the only copy of the proof.
+                    # Preserve the source when changing a local note.
                     for anchor in prior['spans']:
                         evidence=dict(anchor,field=key)
                         if evidence not in validated['evidence']:

@@ -41,7 +41,11 @@ function getGlossaryApiSettings() {
 }
 
 function castChoice(role) {
-    return document.getElementById(role)?.value || tolmachPrefs.getItem(role) || '';
+    const choice=document.getElementById(role)?.value;
+    if(choice!=='ollama')return choice || tolmachPrefs.getItem(role) || '';
+    const option=document.getElementById(role+'Local')?.selectedOptions[0];
+    if(!option || option.disabled)throw Error(i18n.t('cards.unavailable'));
+    return 'ollama:'+option.value;
 }
 
 function characterVerificationSettings() {

@@ -146,7 +146,8 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         if(partial)detail.append(el('h3',questions?tr('witnessDecision'):tr('pendingAdditions')));
         const locked=overview.locked;
         let name,aliases;
-        const values={},ranges={},choices={};
+        for(const k of card.muted||[])detail.append(el('p',character(k)+' · '+tr('mute')));
+        const values={},choices={},selection={};
         if(group && !partial) {
             name=field(character('name'),card.name);aliases=field(character('aliases'),card.aliases.join('\n'),true);
         } else if(card.aliases.length) detail.append(el('p',card.aliases.join(' · ')));
@@ -162,8 +163,6 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                     continue;
                 }
                 values[k]=field(label,displayFact(k,f.value));
-                if(f.spans && !card.nameScoped && !group?.disputes?.length)
-                    ranges[k]=select(character('scope'),[['passage',character('passage')],['book',character('book')]]);
             }
             else detail.append(el('p',label+' · '+displayFact(k,f.value)));
         }
@@ -182,7 +181,6 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             if(values[k]||!rows.length||prior?.facts[k])continue;
             choices[k]={rows,select:select(character(k),[['',tr('noChange')],...rows.map((r,i)=>[String(i),
                 displayFact(k,r.value)+' · § '+r.chapter+' · '+r.offset])])};
-            if(!card.nameScoped)ranges[k]=select(character('scope'),[['passage',character('passage')],['book',character('book')]]);
         }
         for(const q of group?.sources || []) {
             detail.append(el('p',[character(q.field),displayFact(q.field,q.value),'§ '+q.chapter].join(' · ')),
@@ -209,7 +207,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                 detail.append(el('p',tr(effect==='conflict'?'useEditor':effect==='proof'?'proofOnly':'witnessEffect')));
                 if(effect==='extend'||effect==='new')
                     detail.append(el('p',[character('acceptProof'),displayFact(fact.field,fact.result),
-                        character(effect==='new'?'passage':'book')].join(' · ')));
+                        character('book')].join(' · ')));
                 for(const [label,decision] of [['acceptProof','accept'],['rejectProof','reject']]){
                     if(decision==='accept' && effect==='conflict')continue;
                     const b=button(character(label),run(()=>witness(group,fact,decision)));
@@ -264,14 +262,8 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                     if(!item.select.value)continue;
                     const q=item.rows[Number(item.select.value)];
                     const a={quote:q.quote,chapter:q.chapter,offset:q.offset};
-                    revised.facts[k]={value:q.value,from:q.chapter,to:q.chapter,scope:'passage',spans:[a]};
+                    revised.facts[k]={value:q.value,scope:'book'};
                     revised.evidence.push({...a,field:k});
-                }
-                for(const [k,r] of Object.entries(ranges)){
-                    const f=revised.facts[k];
-                    if(f && r.value==='book'){
-                        delete f.spans;Object.assign(f,{scope:'book',from:1,to:page.chapters});
-                    }
                 }
                 if(partial)revised.evidence=revised.evidence.filter(e=>revised.facts[e.field]);
                 return revised;
@@ -295,13 +287,13 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                     notes=document.createElement('input');notes.type='checkbox';entry(character('share_notes'),notes);
                 }
                 action(tr(card.sharedId?'updateOne':'addOne'),()=>{
-                    if(confirm(card.name+' · '+tr('commitSeries')+'?'))return publish(card.id,snapshot,!!notes?.checked);
+                    if(confirm(card.name+' · '+tr('commitSeries')+'?'))return publish(card.id,snapshot,!!notes?.checked,selection);
                 },locked);
             }
             if(card.conflicts)detail.append(el('p',card.conflicts.map(character).join(' · ')));
             if(card.sharedId)action(tr('sharedCard'),()=>showCommon(card));
             if(page.collection && !card.parent)action(character('links'),()=>links(card),locked);
-            if(card.diffs?.length)diffs(card,detail);
+            if(card.diffs?.length)diffs(card,detail,selection);
             if(card.parent)detail.append(el('p','↳ '+page.cards.find(x=>x.id===card.parent)?.name));
             action(i18n.t('portable.remove_2'),async()=>{
                 if(!confirm(card.name+' · '+tr('deleteLocal')))return;
@@ -344,6 +336,10 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         by('bookExchange').disabled=!overview?.book || overview.locked;
         by('openCharacterCards').disabled=!overview?.book;
         by('openCharacterCards').textContent=character('home_review')+(groups.length?' ('+groups.length+')':'');
+        const repeat=by('repeatBookCards'), pending=groups.filter(g=>g.recheck).length;
+        repeat.textContent=tr('repeat')+' ('+pending+')';
+        repeat.hidden=!page?.job;
+        repeat.disabled=!pending || overview?.locked || overview?.busy;
         by('verifyBookCards').disabled=!groups.length || overview?.locked || overview?.busy;
         by('verificationReports').hidden=!page?.reports?.length;
         by('sourceCoverage').hidden=!page?.job;
@@ -473,15 +469,27 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         show(null,found);
         action(tr('localCard'),()=>show(null,c));
     }
-    function diffs(c,box) {
+    function diffs(c,box,selection=null) {
         for(const d of c.diffs||[]){
             const row=el('div','');row.className='card-diff '+d.kind;
             const f=c.facts[d.field];
-            const label=[character(d.field),d.form,f?.from && '§ '+f.from+'–'+f.to,
+            const label=[character(d.field),d.form,f?.from && f.scope!=='book' && '§ '+f.from+'–'+f.to,
                 f?.spans && character('passage'),f?.override && character('override')].filter(Boolean).join(' · ');
             row.append(el('b',label+' · '+character('delta_'+d.kind)),
                 el('span',character('book')+' · '+(displayFact(d.field,d.local)||'—')),
                 el('span',tr('sharedCard')+' · '+(displayFact(d.field,d.shared)||'—')));
+            if(d.reason)row.append(el('small',tr('transfer_'+d.reason)));
+            if(selection && (d.selectable||d.canReplace)){
+                const label=el('label',tr(d.canReplace?'replaceCanon':'fillCanon'));
+                const input=el('input','');input.type='checkbox';
+                input.checked=d.canReplace ? selection[c.id]?.[d.field]==='replace' : selection[c.id]?.[d.field]!=='skip';
+                input.onchange=()=>{
+                    const fields=selection[c.id]??={};
+                    if(input.checked===!!d.canReplace)fields[d.field]=d.canReplace?'replace':'skip';
+                    else delete fields[d.field];
+                };
+                label.prepend(input);row.append(label);
+            }
             box.append(row);
         }
         for(const f of c.scopedForms||[])box.append(el('p',character('local')+' · § '+f.chapter+' · '+f.form));
@@ -497,7 +505,15 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         open(tr('compare')+' · '+sharedGlossaryName());
         const cards=visibleCards().filter(c=>!c.inherited), groups=page.groups;
         const same=new Set(cards.filter(c=>c.linked && !c.diffs?.length && !c.scopedForms?.length && !c.partial && !c.excluded));
-        const plan=page.comparison;
+        const plan=page.comparison, selection={};
+        const transferCards=cards.filter(c=>c.diffs?.some(d=>d.selectable||d.canReplace));
+        detail.append(el('p',tr('transferHint')));
+        const counts=[
+            ['delta_new',cards.filter(c=>c.diffs?.some(d=>d.kind==='new')).length],
+            ['delta_add',cards.flatMap(c=>c.diffs||[]).filter(d=>d.selectable).length],
+            ['delta_conflict',cards.flatMap(c=>c.diffs||[]).filter(d=>d.canReplace).length],
+            ['delta_local',plan.skipped+cards.flatMap(c=>c.diffs||[]).filter(d=>d.reason).length]];
+        detail.append(el('p',counts.map(([k,n])=>character(k)+' · '+n).join('   ')));
         detail.append(el('p',character('same')+' · '+same.size),
             el('p',i18n.t('cards.report',{...plan,conflicts:plan.conflicts.length})));
         const search=field(character('find'),'');
@@ -512,7 +528,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                 const types=new Set((c.diffs||[]).map(d=>character('delta_'+d.kind)));
                 if(c.excluded || c.scopedForms?.length)types.add(character('local'));
                 if(c.partial)types.add(tr('pending'));
-                box.append(el('summary',[c.name,...types].join(' · ')));effective(c.effective,box);diffs(c,box);
+                box.append(el('summary',[c.name,...types].join(' · ')));effective(c.effective,box);diffs(c,box,selection);
                 box.append(button(tr('localCard'),()=>show(null,c,groups.filter(g=>g.target===c.id))));
                 if(c.sharedId)box.append(button(tr('sharedCard'),run(()=>showCommon(c))));
                 list.append(box);
@@ -521,19 +537,30 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                 list.append(button(g.name+' · '+tr('pending'),()=>show(g,g.card)));
         }
         search.oninput=draw;draw();
-        if(plan.added+plan.updated)action(tr('commitSeries'),()=>publish(undefined,fresh),overview.locked||overview.busy);
+        if(plan.added+plan.updated || transferCards.length)action(tr('commitSeries'),()=>publish(undefined,fresh,false,selection),overview.locked||overview.busy);
     });
-    async function publish(id,snapshot=page,publishNotes=false){
+    async function publish(id,snapshot=page,publishNotes=false,selection={}){
+        const replacements=[];
+        for(const c of snapshot.cards)for(const d of c.diffs||[]){
+            if(selection[c.id]?.[d.field]==='replace')
+                replacements.push(c.name+' · '+character(d.field)+' · '+displayFact(d.field,d.shared)+' → '+displayFact(d.field,d.local));
+        }
+        if(replacements.length && !confirm(tr('replaceCanon')+'?\n'+replacements.join('\n')))return;
         const initial=key, source=overview.book;
         checkScope();
         const failed=await flushWorkspaceGlossarySave();
         if(initial!==scope() || source!==overview?.book || failed && failed===workspaceGlossaryContext)throw Error(character('stale'));
-        const report=await request(url('/publish'),post({id,publishNotes,revision:snapshot.revision,stamp:snapshot.publishStamp,
+        const report=await request(url('/publish'),post({id,publishNotes,selection,revision:snapshot.revision,stamp:snapshot.publishStamp,
             collection:{id:snapshot.collection,revision:snapshot.collectionRevision}}));
         if(initial!==scope() || source!==overview?.book)return;
         const changed=report.added+report.updated;
         open(character(changed?(report.conflicts.length || report.skipped?'partialSaved':'saved'):'nothingSaved'));
         detail.append(el('p',i18n.t('cards.report',{...report,conflicts:report.conflicts.length})));
+        for(const d of report.fields||[]){
+            const name=snapshot.cards.find(c=>c.id===d.id)?.name;
+            const status=['add','shared','local','conflict'].includes(d.status)?character('delta_'+d.status):tr('transfer_'+d.status);
+            detail.append(el('p',[name,character(d.field),status].join(' · ')));
+        }
         for(const issue of report.conflicts){
             const row=el('section','');
             row.append(el('h3',issue.name));
@@ -549,17 +576,18 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         refresh();
     }
     by('publishBookCards').onclick=()=>by('compareBookCards').click();
-    async function verify(only=null) {
+    async function verify(only=null,mode='normal') {
         const initial=key, expectedJob=page?.job;
-        const config=characterVerificationSettings();
+        const config={...characterVerificationSettings(),mode};
         const {apiKey,...settings}=config;
         const preview=await request(url('/verification/preview'),post({...settings,only}));
         if(initial!==scope() || expectedJob!==page?.job)return;
-        open(tr('verify'));
-        detail.append(el('p',preview.provider+' · '+preview.model),el('p',i18n.t('cards.verifyPlan',preview)));
+        open(tr(mode==='unresolved'?'repeat':'verify'));
+        detail.append(el('p',[preview.provider,preview.model,preview.effort].filter(Boolean).join(' · ')),el('p',i18n.t('cards.verifyPlan',preview)));
+        if(preview.effort)detail.append(el('p',tr('effortHelp')));
         if(config.provider!=='ollama' && preview.requests)detail.append(el('p',tr('externalCheck')));
         if(preview.reason)detail.append(el('p',characterPreparationReason(preview.reason)));
-        if(preview.saved)action(tr('savedOnly'),async()=>{
+        if(preview.saved)action([tr('savedOnly'),...(!preview.localCurrent?preview.savedProfile:[])].filter(Boolean).join(' · '),async()=>{
             if(initial!==scope() || expectedJob!==page?.job)throw Error(character('stale'));
             await request(url('/verification/start'),post({...settings,only,localOnly:true,localCurrent:preview.localCurrent,collection:preview.collection,stamp:preview.localStamp}));
             dialog.close();refresh();
@@ -573,6 +601,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         },!preview.requests).id='confirmBookVerification';
     }
     by('verifyBookCards').onclick=run(()=>verify());
+    by('repeatBookCards').onclick=run(()=>verify(null,'unresolved'));
     by('sourceCoverage').onclick=run(async()=>{
         checkScope();
         const job=page.job;
@@ -587,6 +616,11 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         for(const item of page.reports){
             const report=item.report,box=el('details','');
             box.append(el('summary',i18n.t(report.protocol==='cast-v2'?'cards.projectCounts':'cards.verifyCounts',report)));
+            if(report.profile){
+                const p=report.profile;
+                box.append(el('p',[tr(report.mode==='unresolved'?'repeat':'verify'),p.provider,p.model,p.effort].filter(Boolean).join(' · ')));
+                if(p.effort)box.append(el('small',tr('effortHelp')));
+            }
             if(report.protocol==='cast-v2')box.append(el('p',i18n.t('cards.identityCounts',report)));
             for(const [code,count] of Object.entries(report.issues||{}))box.append(el('p',characterPreparationReason(code)+' · '+count));
             if(report.withGrammar!=null)box.append(el('p',i18n.t('cards.grammarCounts',report)));
@@ -610,6 +644,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                             d.technical?characterPreparationReason(d.technical):reviewReason(d.reason)].filter(Boolean).join(' · ')));
                         if(d.explanation && d.explanation!==d.reason)log.append(el('p',d.explanation));
                         if(d.proof)log.append(el('blockquote',d.proof));
+                        for(const q of d.excluded||[])log.append(el('p',tr('excludedObservation')+' · '+character(q.field)+' · '+q.mention),el('blockquote',q.anchor.quote));
                         for(const q of d.disputes||[])log.append(el('p',q.reason),el('blockquote',q.anchor.quote));
                         for(const fact of d.grammar||[]){
                             log.append(el('p',[character(fact.field),displayFact(fact.field,fact.value),

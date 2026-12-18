@@ -105,12 +105,8 @@ def test_unknown_paid_packet_and_pause_survive_navigation(project,monkeypatch):
     assert len(calls)==len(done['packets'])+1 and calls[1]==calls[2]
 
 
-def test_atomic_migration_from_v4(project,monkeypatch):
+def test_atomic_initial_schema_creation(project,monkeypatch):
     _,path=project
-    with store.connection(path) as conn:
-        for name in ('character_proposals','character_packets','character_preparations'):
-            conn.execute('DROP TABLE '+name)
-        conn.execute('UPDATE character_schema SET version=4')
     original=prep.add_schema
     def fail(conn):
         original(conn)
@@ -120,7 +116,7 @@ def test_atomic_migration_from_v4(project,monkeypatch):
         with pytest.raises(sqlite3.OperationalError),store.connection(path):
             pass
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute('SELECT version FROM character_schema').fetchone()==(4,)
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='character_schema'").fetchone()
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='character_packets'").fetchone()
     with store.connection(path) as conn:
         assert conn.execute('PRAGMA integrity_check').fetchone()[0]=='ok' and not conn.execute('PRAGMA foreign_key_check').fetchall()

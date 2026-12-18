@@ -156,29 +156,18 @@ def test_verification_transport_uses_glossary_verifier_without_tools(monkeypatch
         api.provider({**config,'confirmExternal':False},lookup)
 
 
-def test_migration_preserves_ids_and_immutable_legacy_snapshot(project):
+def test_previous_beta_is_not_migrated_or_modified(project):
     client,path=project
     book=enroll(client,'Nora came back.')
-    ident=create(client,book,'Nora',facts={'agreement':{'value':'feminine'}})
+    item=create(client,book,'Nora',facts={'agreement':{'value':'feminine'}})
     with sqlite3.connect(path) as db:
-        body=json.loads(db.execute('SELECT body FROM character_cards WHERE id=?',(ident,)).fetchone()[0])
-        body['facts']['voice']={'value':'obsolete'}
-        body['evidence']=[dict(field='voice',chapter=1,offset=0,quote='Nora'),dict(field='mention',chapter=1,offset=0,quote='Nora')]
-        db.execute('UPDATE character_cards SET body=? WHERE id=?',(store.dump(body),ident))
-        db.execute('UPDATE character_schema SET version=6')
-        snapshot=store.dump(dict(cards=[dict(id=ident,**body)],rules=4))
-        job=db.execute("INSERT INTO translations(filename,source_lang,target_lang,model,status) VALUES('fixture','en','ru','local','interrupted')").lastrowid
-        db.execute('INSERT INTO character_runs VALUES(?,?,NULL,1,?)',(job,book,snapshot))
-    with store.connection(path) as db:
-        saved,=store.load_cards(db,book)
-        assert saved['id']==ident and set(saved['facts'])=={'agreement'} and [e['field'] for e in saved['evidence']]==['mention']
-        assert db.execute('SELECT snapshot FROM character_runs').fetchone()[0]==snapshot
-        with pytest.raises(store.CharacterError,match='legacy_snapshot'):
-            context.resume_snapshot(db,job)
-        with pytest.raises(store.CharacterError,match='legacy_snapshot'):
-            context.frozen_hints(db,job)
-    with sqlite3.connect(str(path)+f'.before-characters-v{store.VERSION}') as backup:
-        assert backup.execute('SELECT version FROM character_schema').fetchone()==(6,)
+        db.execute('UPDATE character_schema SET version=11')
+    with pytest.raises(store.CharacterError,match='schema'):
+        with store.connection(path):
+            pytest.fail('previous beta opened')
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT version FROM character_schema').fetchone()==(11,)
+        assert db.execute('SELECT id FROM character_cards').fetchone()==(item,)
     assert 'voice' not in json.dumps(extract.ENTITY_FORMAT) and 'psycholog' not in verify.protocol.INSTRUCTIONS
 
 

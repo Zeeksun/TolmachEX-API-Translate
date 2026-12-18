@@ -52,12 +52,12 @@ def checked_packet(packet, scope, chapters):
         raise store.CharacterError('invalid')
     incoming={}
     for record in packet['cards']:
-        if not isinstance(record,dict) or set(record)-{'scopedForms','nameScoped'}!={'id','name','aliases','facts','evidence','parent'}:
+        if not isinstance(record,dict) or set(record)-{'scopedForms','nameScoped','muted'}!={'id','name','aliases','facts','evidence','parent'}:
             raise store.CharacterError('invalid')
         key=identity(record['id'])
         if key in incoming:
             raise store.CharacterError('invalid')
-        if scope['kind']=='shared' and (record['parent'] or record['evidence'] or record.get('scopedForms')):
+        if scope['kind']=='shared' and (record['parent'] or record['evidence'] or record.get('scopedForms') or record.get('muted')):
             raise store.CharacterError('invalid')
         # Shared facts are book independent. The common validator verifies their
         # type and length without accepting source citations from another book.
@@ -66,7 +66,7 @@ def checked_packet(packet, scope, chapters):
             for fact in body['facts'].values():
                 if fact.get('override') or store.restricted(fact,1):
                     raise store.CharacterError('invalid')
-                fact.pop('from');fact.pop('to');fact.pop('scope',None)
+                fact.pop('from',None);fact.pop('to',None);fact.pop('scope',None)
         incoming[key]={'id':key,'parent':identity(record['parent']) if record['parent'] is not None else None,**body}
     for record in incoming.values():
         parents=set()

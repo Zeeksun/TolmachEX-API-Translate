@@ -116,10 +116,9 @@ def test_stable_late_grammar_does_not_lift_a_pronoun_limit(limited):
     auto=dict(name='Robin',aliases=[],facts={},evidence=[])
     issues=set()
     review.apply_grammar(p,[dict(f,scope='book') for f in facts],p,[],auto,issues,3,verified=True)
-    assert not issues
+    assert 'evidence' in issues
     for saved in [manual,auto]:
-        assert saved['facts']['pronouns']['scope']==limited
-        assert store.restricted(saved['facts']['pronouns'],3)
+        assert 'pronouns' not in saved['facts']
         assert all(not store.restricted(saved['facts'][k],3) for k in ('agreement','number'))
         snap=dict(cards=[dict(saved,id='r',parent=None)],rules=context.RULE_VERSION,canonical={},
                   textHash=store.digest(chapters))
@@ -127,11 +126,11 @@ def test_stable_late_grammar_does_not_lift_a_pronoun_limit(limited):
         for i,chunk in enumerate(chapters):
             hint=scenes.select(i,chunk,'','')[0]
             assert 'feminine' in hint and 'singular' in hint
-            assert ('"she"' in hint)==(i==1)
+            assert '"she"' not in hint
     other=dict(chapter=3,offset=0,quote='Robin said she would leave.')
     unresolved=dict(facts={},evidence=[])
     review.apply_grammar(p,[dict(facts[0],anchor=other,scope='book')],p,[],unresolved,issues,3,verified=True)
-    assert 'conflict' in issues and 'pronouns' not in unresolved['facts']
+    assert 'evidence' in issues and 'pronouns' not in unresolved['facts']
 
 
 def test_manual_draft_excludes_rival_witness(project,monkeypatch):
@@ -176,12 +175,12 @@ def test_roles_identity_and_translation(project,monkeypatch,tmp_path,local):
 def test_equal_labels_and_undo(project,monkeypatch):
     text='Reed Vale opened his notebook. Reed Vale closed it as he felt the cold wind around him.'
     people=[person('Reed Vale'),person('Reed Vale','s2','uncertain')]
-    answers=[card('p1','s2','he','masculine',['he','him'],scope='passage'),
-             card('p2','s1',pronouns=['his'],scope='passage',decision='merge',target='p1',proof=['s1','s2'],reason='Same notebook')]
+    answers=[card('p1','s2','he','masculine',['he','him']),
+             card('p2','s1',pronouns=['his'],decision='merge',target='p1',proof=['s1','s2'],reason='Same notebook')]
     book,before,after,report,post=submit(project,monkeypatch,text,people,answers)
     assert report['merged']==1 and len(after['cards'])==1 and not after['groups']
     forms=after['cards'][0]['facts']['pronouns']
-    assert forms['value']=='he/him/his' and len(forms['spans'])==2
+    assert forms['value']=='he/him/his' and forms['scope']=='book' and 'spans' not in forms
     post('/verification/undo',{'job':after['reports'][0]['id']})
     assert not view(project[0],book)['cards']
 
@@ -298,7 +297,7 @@ def test_new_rank_and_new_fact_survive_long_repetition():
     assert owner['facts'][0]['anchor']['chapter']==32
 
 
-def test_legacy_jobs_are_isolated_and_manual_edits_stay(project,monkeypatch):
+def test_manual_edits_and_jobs_stay_intact_in_previous_beta(project,monkeypatch):
     client,path=project
     book,_,after,_,_=submit(project,monkeypatch,'Alice came. Tony left.',
                              [person('Alice'),person('Tony','s2')],[card('p1'),card('p2','s2')])
@@ -306,11 +305,11 @@ def test_legacy_jobs_are_isolated_and_manual_edits_stay(project,monkeypatch):
         db.execute("UPDATE character_cards SET body=json_set(body,'$.aliases',json_array('Al')) WHERE id=?",
                    (next(c['id'] for c in after['cards'] if c['name']=='Alice'),))
         db.execute("UPDATE character_schema SET version=8")
-        db.execute("DROP TABLE character_archived_cards")
-    active=client.get(f'/api/characters/books/{book}/preparation/cards').json
-    assert [c['aliases'] for c in active['cards']]==[['Al']]
-    assert not active['job'] and not active['reports']
-    with store.connection(path) as db:
+    response=client.get(f'/api/characters/books/{book}/preparation/cards')
+    assert response.status_code==503 and response.json['error_code']=='schema'
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT json_extract(body,'$.aliases[0]') FROM character_cards WHERE json_extract(body,'$.name')='Alice'").fetchone()==('Al',)
+        assert db.execute('SELECT count(*) FROM character_verifications').fetchone()==(1,)
         assert db.execute('SELECT count(*) FROM character_cards').fetchone()[0]==2
         assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
 
@@ -339,17 +338,21 @@ def test_independent_character_models_in_edge(project,tmp_path):
         const options=get('generalInstructModel');
         options.replaceChildren(new Option('A','test-a'),new Option('B','test-b'),new Option('C','test:cloud'));
         options.dispatchEvent(new Event('change'));
-        if([...get('characterReviewer').options].some(o=>o.value.includes(':cloud')))throw Error('Cloud tag');
-        choose('characterExtractor','ollama:test-a');choose('characterReviewer','ollama:test-b');
+        if([...get('characterReviewerLocal').options].some(o=>o.value.includes(':cloud')))throw Error('Cloud tag');
+        choose('characterExtractor','ollama');choose('characterExtractorLocal','test-a');
+        choose('characterReviewer','ollama');choose('characterReviewerLocal','test-b');
         if(w.characterPreparationModel('')!=='test-a' || w.characterVerificationSettings().model!=='test-b')
             throw Error('Independent local settings');
         choose('characterExtractor','api');
         if(w.characterVerificationSettings().provider!=='ollama')throw Error('Review changed with preparation');
-        choose('characterReviewer','api');choose('characterExtractor','ollama:test-b');
+        choose('characterReviewer','api');choose('characterExtractor','ollama');choose('characterExtractorLocal','test-b');
         if(w.characterVerificationSettings().provider==='ollama' || w.characterPreparationModel('')!=='test-b')
             throw Error('Independent external settings');
         options.replaceChildren();options.dispatchEvent(new Event('change'));
-        if(w.characterPreparationModel('')!=='test-b')throw Error('Offline model changed to API');
+        let blocked=false;
+        try {w.characterPreparationModel('');} catch(e) {blocked=true;}
+        if(!blocked || get('characterExtractor').value!=='ollama' ||
+           get('characterExtractorLocal').value!=='test-b')throw Error('Offline model changed to API');
     }
     frame.onload=()=>check().then(()=>fetch('/result',{method:'POST',body:'ok'}))
         .catch(e=>fetch('/result',{method:'POST',body:String(e)}));

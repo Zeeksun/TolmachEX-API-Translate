@@ -17,6 +17,7 @@ CHOICES = {
     'refinementMode': {'auto', 'manual', 'skip'},
     'frontierProvider': PROVIDERS.keys(),
     'frontierApiFormat': API_FORMATS,
+    'frontierApiReasoningEffort': REASONING_EFFORTS,
     'theme': {'light', 'dark'},
     'interfaceLanguage': INTERFACE_LANGUAGES,
 }

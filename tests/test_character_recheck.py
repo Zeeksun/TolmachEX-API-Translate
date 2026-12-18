@@ -132,15 +132,10 @@ def test_selecting_affected_chunks_in_edge(changed,monkeypatch,tmp_path):
     assert json.loads(client.get(f'/translations/{job}').json['final_chunks'])==draft
 
 
-def test_upgrade_v3_preserves_cards_and_draft(changed):
+def test_reopening_recheck_preserves_cards_and_draft(changed):
     client,path,job,_,_=changed
     base=f'/translations/{job}'
     original=client.get(base).json
-    with sqlite3.connect(path) as conn:
-        conn.execute('DROP TRIGGER character_delete_checks')
-        conn.execute('DROP TABLE character_suggestions')
-        conn.execute('DROP TABLE character_rechecks')
-        conn.execute('UPDATE character_schema SET version=3')
     assert client.post(base+'/character-checks').status_code==200
     after=client.get(base).json
     assert all(after[k]==original[k] for k in ('draft_chunks','final_chunks','character_status','status'))

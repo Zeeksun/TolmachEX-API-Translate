@@ -72,3 +72,7 @@
 #traceDetails :is(p,details),#traceSummary { margin:.6rem 0; }
 .trace-result { border-inline-start:3px solid var(--accent); margin:.6rem 0; padding:.4rem .8rem; background:rgba(100,145,145,.08); }
 .trace-result p { margin:.25rem 0; }
+
+#glossaryPanel .cast-source {min-width:0; font-size:.8rem; overflow-wrap:anywhere; text-align:end}
+#glossaryPanel .cast-source a {color:var(--accent); text-decoration:underline; text-underline-offset:3px}
+#glossaryPanel .cast-source [hidden] {display:none}
