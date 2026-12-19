@@ -8,9 +8,10 @@ from glossary_progress import GlossaryProgress, ProgressError
 
 from character_store import attach_overlays, CharacterError, book_row, collection, digest, dump, load_cards, register, shared_cards
 
-RULE_VERSION = 9
+RULE_VERSION = 10
 OVERRIDE_PRIORITY = 7
-SHORT_HEADER = 'Use these genders for verbs even for ambiguous names. Never reveal identities.\n'
+SHORT_HEADER = ('Use these genders for verbs and actions, including dialogue tags. '
+                'Distinguish speaker, addressee and subject. Preserve who is addressed. Never reveal identities.\n')
 
 SCHEMA = (
     """CREATE TABLE character_runs(translation_id INTEGER PRIMARY KEY,book_id TEXT NOT NULL,
@@ -254,11 +255,15 @@ def resume_snapshot(conn, job):
 
 
 def render_block(cards, refs):
+    from character_prepare import AGREEMENT
+    concise={v:k for k,v in AGREEMENT.items() if k in ('masculine','feminine')}
     rows = []
     for ref in refs:
         row = {'mention':ref['forms'][0]}
         for card_id, field in ref['facts']:
             row[field] = cards[card_id]['facts'][field]['value']
+            if ref.get('compact') and field=='agreement':
+                row[field]=concise.get(row[field],row[field])
         rows.append(dump(row))
     return SHORT_HEADER + '\n'.join(rows) if rows else ''
 
@@ -314,6 +319,8 @@ class Scenes:
         self.lowercase_forms = set()
         self.groups = defaultdict(list)
         self.bounded = defaultdict(set)
+        from character_identity import book_form, competing_title, terms
+        personal=defaultdict(set)
         for card in self.cards.values():
             root = card
             while root.get('parent'):
@@ -322,7 +329,8 @@ class Scenes:
             global_forms = list(card['aliases'])
             if not card.get('nameScoped'):
                 global_forms.append(card['name'])
-            from character_identity import book_form
+            for word in terms(card['name']):
+                personal[word].add(root['id'])
             global_forms=[f for f in global_forms if book_form(card,f) and not root.get('nameScoped')]
             for entry in card.get('scopedForms',[]):
                 self.bounded[entry['form'].casefold()].add(root['id'])
@@ -330,6 +338,12 @@ class Scenes:
                 self.owners[form.casefold()].add(root['id'])
                 if form.islower():
                     self.lowercase_forms.add(form.casefold())
+        # A second full name may be known even if its owner has no short alias.
+        book_text='\n'.join(chapters)
+        for form,owners in list(self.owners.items()):
+            if personal[form]-owners or competing_title(form,book_text):
+                self.bounded[form].update(owners)
+                del self.owners[form]
         self.forms = [(re.compile(r'(?<!\w)'+re.escape(f)+r'(?!\w)',re.I),ids)
                       for f,ids in self.owners.items()]
         self.positions = []
@@ -344,7 +358,18 @@ class Scenes:
             if pos >= 0:
                 cursor[chapter] = pos+len(part)
 
-    def select(self, index, text, previous, terminology, context_window=8192, *, trace=None):
+    def split_position(self, index, original, parts):
+        chapter,start,_=self.positions[index]
+        spans=[]
+        cursor=0
+        for part in parts:
+            at=original.find(part,cursor)
+            offset=start+at if start>=0 and at>=0 else -1
+            spans.append((chapter,offset,offset+len(part)))
+            cursor=at+len(part)
+        self.positions[index:index+1]=spans
+
+    def select(self, index, text, previous="", terminology="", *, trace=None):
         chapter, start, end = self.positions[index]
         def skipped(root, reason, field='', form=''):
             if trace is not None:
@@ -376,7 +401,7 @@ class Scenes:
             for pos,size,form,owners in hits:
                 claims[pos,size,form].update(owners)
             hits=[(*span,owners) for span,owners in claims.items()]
-        from character_identity import collective, role
+        from character_identity import role
         if trace is not None:
             folded=text.casefold()
             for form,roots in self.bounded.items():
@@ -440,20 +465,10 @@ class Scenes:
                 root = next(iter(ids))
                 if not matches[root]:
                     matches[root].append(visible)
-        # One byte per token is conservative for an unknown tokenizer. Reserve
-        # space for the existing instructions, text and generated translation.
-        free = context_window - 600 - len((text+previous+terminology).encode()) - max(512, 2*len(text.encode()))
+        # Selection is independent of the connection. The renderer measures
+        # the complete prompt and may split a scene before any dispatch.
         if trace is not None:
-            trace.update(free=free,chapter=chapter)
-        if free < 80:
-            for root in matches:
-                skipped(root,'budget')
-            return '', []
-        header = SHORT_HEADER
-        # Start near 192 tokens; allow dense scenes more room. Use bytes as an
-        # upper-bound estimate for the hard remaining-window constraint.
-        budget = min(free, max(384, len(header.encode()) + len(matches)*100))
-        used = len(header.encode())
+            trace['chapter']=chapter
         dialogue = any(mark in text for mark in ('"', '“', '«', '—'))
         candidates = []
         for root, forms in matches.items():
@@ -511,30 +526,16 @@ class Scenes:
                 skipped(root,'address','address')
             candidates.append((root, forms, values, sources, {}))
 
-        # Give all grounded speakers their agreement information before
-        # spending the remaining space on forms of address.
-        fields = ['agreement', 'pronouns', 'number']
+        fields = ['agreement','pronouns','number']
         if dialogue:
             fields.append('address')
-        def tier(c):
-            return 2 if collective(self.cards[c[0]]['name']) else int(role(c[1][0]))
-        batches=[[c for c in candidates if tier(c)==level] for level in range(3)]
-        for batch,field in ((batch,field) for batch in batches for field in fields):
-            limit = budget
-            if field in ('agreement', 'pronouns', 'number'):
-                limit = free
-            for root, forms, values, _, row in batch:
-                if len(values[field]) != 1:
-                    if values[field]:
-                        skipped(root,'conflict',field)
-                    continue
-                proposed = {**row, 'mention':forms[0], field:next(iter(values[field]))}
-                cost = len(dump(proposed).encode()) - (len(dump(row).encode()) if row else -1)
-                if used + cost <= limit:
-                    row.update(proposed)
-                    used += cost
-                else:
-                    skipped(root,'budget',field,forms[0])
+        for root, forms, values, _, row in candidates:
+            for field in fields:
+                if len(values[field])==1:
+                    row['mention']=forms[0]
+                    row[field]=next(iter(values[field]))
+                elif values[field]:
+                    skipped(root,'conflict',field)
         rows, evidence = [], []
         for root, forms, _, sources, row in candidates:
             if row:
@@ -545,7 +546,6 @@ class Scenes:
 
         # Show only independent, visible spellings. Never expand a mention to
         # a hidden name or send an alias list that reveals a shared identity.
-        limit = min(free, used + budget)
         for root, forms, _, sources, row in candidates:
             grammar = {k:row[k] for k in ('agreement','pronouns','number') if k in row}
             if not grammar:
@@ -563,14 +563,10 @@ class Scenes:
                 if re.search(r'(?<!\w)'+re.escape(key)+r'(?!\w)',forms[0].casefold()):
                     continue
                 line = dump({'mention':form, **grammar})
-                cost = len(line.encode()) + 1
-                if used + cost <= limit:
-                    used += cost
-                    rows.append(line)
-                    evidence.append({'character':root,'forms':[form],
-                                     'facts':[source for k in grammar for source in sources[k]]})
-                else:
-                    skipped(root,'budget',form=form)
+                rows.append(line)
+                evidence.append({'character':root,'forms':[form],
+                                 'facts':[source for k in grammar for source in sources[k]]})
+        block=SHORT_HEADER+'\n'.join(rows) if rows else ''
         if trace is not None:
-            trace['used']=used if rows else 0
-        return (header+'\n'.join(rows) if rows else ''), evidence
+            trace['used']=len(block.encode())
+        return block, evidence

@@ -202,7 +202,8 @@ def test_individual_witness_not_whole_draft(project,monkeypatch):
     answer['pronouns'].append(dict(at='s3',form='his'))
     book,_,after,_,post=submit(project,monkeypatch,text,people,[answer,card('p2','s2')])
     group,=after['groups']
-    question,=group['questions']
+    assert group['optionalOnly'] and not group['questions']
+    question,=group['extraProofs']
     body=dict(decision='accept',proposal=group['id'],etag=group['etag'],job=after['job'],
               witness=question['witness'],collection=None,revision=after['revision'])
     assert post('/witness',body)['ok']
@@ -286,7 +287,8 @@ def test_four_cards_partial_series_and_repeated_publish(project,monkeypatch):
     assert all('Captain' not in c['common']['aliases'] for c in state['cards'])
     assert publish(state)['unchanged']==4
     group,=state['groups']
-    question,=group['questions']
+    assert group['optionalOnly'] and not group['questions']
+    question,=group['extraProofs']
     post('/witness',dict(decision='reject',proposal=group['id'],etag=group['etag'],job=state['job'],
                          witness=question['witness'],collection=dict(id=state['collection'],revision=state['collectionRevision']),
                          revision=state['revision']))

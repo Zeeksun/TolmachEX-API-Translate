@@ -374,13 +374,14 @@ def call_model_api(
     reported_usage_only=False,
     schema_name="glossary_entries",
     capture_incomplete=False,
+    read_timeout=None,
 ) -> Tuple[Any, Dict[str, int]]:
     """Use one attempt budget for transport, compatibility and output recovery."""
     responses = config['protocol'] == 'responses'
     key = (config['endpoint'], config['protocol'], config['model'], schema_name)
     mode = _MODE_CACHE.get(key, STRUCTURED_MODES[0]) if schema is not None else 'text'
     token_field = 'max_output_tokens' if responses else 'max_completion_tokens'
-    budget = MAX_COMPLETION_TOKENS
+    budget = min(MAX_COMPLETION_TOKENS,config.get('completion_limit',MAX_COMPLETION_TOKENS))
     correction = False
     headers = {
         'Authorization': f"Bearer {config['api_key']}",
@@ -421,10 +422,10 @@ def call_model_api(
         try:
             response = client.post(
                 config['endpoint'], headers=headers, json=payload,
-                timeout=(15, READ_TIMEOUT_SECONDS), allow_redirects=False,
+                timeout=(15, read_timeout or READ_TIMEOUT_SECONDS), allow_redirects=False,
             )
         except requests.RequestException as exc:
-            if preparing and not isinstance(exc, requests.ConnectTimeout):
+            if (preparing or config.get('protect_dispatch')) and not isinstance(exc, requests.ConnectTimeout):
                 # A dropped response doesn't establish that the POST failed.
                 report('network_timeout' if isinstance(exc, requests.Timeout) else 'network_error',
                        category=type(exc).__name__, retry=False, uncertain=True)
@@ -450,6 +451,11 @@ def call_model_api(
         try:
             if not 200 <= status < 300:
                 details = _error_details(response)
+                if config.get('protect_dispatch') and status in (400,413,422) and any(
+                        k in ' '.join(details) for k in ('context_length_exceeded','context window',
+                            'maximum context length','too many input tokens')):
+                    report('context_limit',http=status,request_id=request_id)
+                    raise TranslationAPIError('The API rejected the context length. Set the actual, smaller server window in Settings and resume to repartition the draft.','context_limit')
                 if status == 402 or any(
                     term in details[0] or term in details[2] for term in
                     ('insufficient_quota', 'insufficient_balance', 'insufficient balance',
@@ -479,6 +485,10 @@ def call_model_api(
                     report('token_field_fallback', http=status, request_id=request_id)
                     token_field = 'max_tokens'
                     continue
+                # Keep the established backoff for explicit unavailability (503)
+                # and rate limiting. A gateway timeout cannot establish rejection.
+                if config.get('protect_dispatch') and (status in (408,500,502,504) or status>=520):
+                    raise TranslationAPIError(f'HTTP {status}. The provider may have processed this request.', 'uncertain')
                 delay = next(remaining_delays, None) if can_retry and status in RETRYABLE_STATUSES else None
                 report('http_error', http=status, request_id=request_id, retry=delay is not None)
                 if delay is not None:
@@ -488,7 +498,8 @@ def call_model_api(
                     continue
                 if preparing and status == 409:
                     raise TranslationAPIError('The provider reported an HTTP 409 conflict.', 'provider_conflict')
-                code = 'auth' if status in {401, 403} else 'temporary' if status in RETRYABLE_STATUSES else 'api_error'
+                transient=status in RETRYABLE_STATUSES or (single_attempt and (status==408 or status>=500))
+                code = 'auth' if status in {401, 403} else 'temporary' if transient else 'api_error'
                 raise TranslationAPIError(_response_error_message(response), code)
             malformed_envelope = False
             try:

@@ -28,7 +28,7 @@ SCHEMA=schema_object(dict(decisions={'type':'array','items':DECISION},links={'ty
 
 def profile(body):
     mode=body.get('mode','normal')
-    if mode not in ('normal','unresolved') or (mode=='unresolved' and body.get('only') is not None):
+    if mode not in ('normal','unresolved','expanded') or (mode!='normal' and body.get('only') is not None):
         raise store.CharacterError('invalid')
     provider=body.get('provider')
     if provider=='ollama':
@@ -53,6 +53,10 @@ def profile(body):
 
 def provider(body,key_lookup):
     p=profile(body)
+    choice=str(body.get('timeoutSeconds','auto'))
+    if choice not in ('auto','300','600','900'):
+        raise store.CharacterError('invalid')
+    timeout=(600 if p.get('effort')=='max' else 300) if choice=='auto' else int(choice)
     if p['provider']=='ollama':
         from character_prepare_api import provider as prepare_provider
         _,local=prepare_provider(p,None)
@@ -91,7 +95,8 @@ def provider(body,key_lookup):
                 schema=(cast.REVIEW_BOOK if prompt.startswith('Review these proposed book identities') else
                         cast.REVIEW if prompt.startswith('Review these proposed') else SCHEMA)
                 text,usage=call_model_api(config,prompt,schema=schema,schema_name='character_verification',
-                                          diagnostic=diagnostic,single_attempt=True,reported_usage_only=True,capture_incomplete=True)
+                                          diagnostic=diagnostic,single_attempt=True,reported_usage_only=True,capture_incomplete=True,
+                                          read_timeout=timeout)
             except TranslationAPIError as exc:
                 exc.usage={**(getattr(exc,'usage',{}) or {}),**extra}
                 raise
@@ -102,7 +107,7 @@ def provider(body,key_lookup):
             class SingleRequest:
                 def post(self,url,**kwargs):
                     try:
-                        response=requests.post(url,**{**kwargs,'allow_redirects':False})
+                        response=requests.post(url,**{**kwargs,'allow_redirects':False,'timeout':(15,timeout)})
                     except requests.RequestException as exc:
                         raise store.CharacterError(prep.failure_reason(exc),502) from None
                     request_id=response.headers.get('request-id') or response.headers.get('x-request-id') or ''
@@ -114,6 +119,8 @@ def provider(body,key_lookup):
                         response.close()
                         if unsupported:
                             raise store.CharacterError('reasoning_unsupported',400)
+                        if response.status_code>=500 or response.status_code==408:
+                            raise store.CharacterError('temporary',502)
                         raise store.CharacterError('auth' if response.status_code in (401,403) else 'api_error',502)
                     data=response.json()
                     tokens=data.get('usage') or data.get('usageMetadata') or {}
@@ -157,7 +164,8 @@ def routes(api,db_path,key_lookup,shutdown):
             local_current=True
             local_saved=saved
             saved_profile=[]
-            if old and json.loads(old['profile']).get('mode')==p['mode'] and old['profile']!=store.dump(p) and old['state']!='undone':
+            if (old and bool(verify.repeat_mode(json.loads(old['profile'])))==bool(verify.repeat_mode(p))
+                    and old['profile']!=store.dump(p) and old['state']!='undone'):
                 _,_,_,prior,_,prior_stamp,_=verify.inputs(conn,book_id,shared,data.get('only'),json.loads(old['profile']))
                 if len(prior)>saved:
                     local_saved,local_stamp,local_current=len(prior),prior_stamp,False
@@ -167,6 +175,8 @@ def routes(api,db_path,key_lookup,shutdown):
             if reason=='invalid_response' and not saved==len(plan['packets']):
                 reason='legacy_invalid'
             return jsonify(stamp=stamp,collection=plan['collection'],count=plan['count'],disputes=plan['disputes'],
+                           uncertainCount=len(plan['blocked']),answeredCount=len(plan['answered']),
+                           remaining=len(plan['packets'])-saved-len(plan['blocked'])-len(plan['answered']),
                            requests=len(plan['packets'])-saved,saved=local_saved,savedProfile=saved_profile,localStamp=local_stamp,localCurrent=local_current,reason=reason,
                            provider=p['provider'],model=p['model'],effort=p.get('effort'),mode=p['mode'],retry=retry)
 
@@ -191,7 +201,7 @@ def routes(api,db_path,key_lookup,shutdown):
                 if old is None:
                     raise store.CharacterError('nothing_saved',409)
                 p=profile(data) if data.get('localCurrent') is True else json.loads(old['profile'])
-                if p.get('mode')!=data.get('mode','normal'):
+                if bool(verify.repeat_mode(p))!=bool(verify.repeat_mode(data)):
                     raise store.CharacterError('stale',409)
             generate=None
         else:

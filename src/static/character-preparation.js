@@ -1,5 +1,5 @@
 // Gateway shared by the home page and editor. The dialog defaults to cancellation.
-async function confirmCharacterRequest(model, uncertain, canSplit) {
+async function confirmCharacterRequest(model, uncertain, canSplit, retry=false) {
     const dialog = document.createElement('dialog');
     dialog.className = 'character-confirm';
     dialog.setAttribute('aria-labelledby','characterConfirmMessage');
@@ -16,7 +16,7 @@ async function confirmCharacterRequest(model, uncertain, canSplit) {
     };
     const cancel = button('cancelCharacterRequest','cancel','home.cancel');
     cancel.autofocus = true;
-    form.append(message,cancel,button('acceptCharacterRequest','start','characters.home_prepare'));
+    form.append(message,cancel,button('acceptCharacterRequest','start',retry || !model?'cards.payAgain':'characters.home_prepare'));
     if(canSplit)form.append(button('splitCharacterRequest','smaller','cards.splitRetry'));
     dialog.append(form);
     document.body.append(dialog);
@@ -51,7 +51,7 @@ function castChoice(role) {
 function characterVerificationSettings() {
     const choice=castChoice('characterReviewer');
     if(choice.startsWith('ollama:'))return {provider:'ollama',model:choice.slice(7)};
-    return frontierReviewSettings('frontier');
+    return {...frontierReviewSettings('frontier'), timeoutSeconds:tolmachPrefs.getItem('characterTimeout') || 'auto'};
 }
 
 function characterPreparationModel(localModel) {

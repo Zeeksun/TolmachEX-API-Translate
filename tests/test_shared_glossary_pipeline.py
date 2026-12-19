@@ -34,6 +34,10 @@ class ModelTransport:
 
     def request(self, method, url, **kwargs):
         method = method.lower()
+        if method == 'get' and url == 'http://localhost:11434/api/ps':
+            return response({'models': []})
+        if method == 'post' and url == 'http://localhost:11434/api/show':
+            return response({'parameters':'num_ctx 8192'})
         if method == 'get' and url == 'http://localhost:11434/api/tags':
             return response({'models': []})
         assert method == 'post', (method, url)

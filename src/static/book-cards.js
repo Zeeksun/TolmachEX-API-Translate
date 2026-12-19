@@ -8,7 +8,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
     let page=null, overview=null, key='', operation=false;
     const url=(suffix='')=>'/api/characters/books/'+encodeURIComponent(overview.book)+'/preparation'+suffix+
         '?'+new URLSearchParams({shared:sharedGlossaryName()});
-    const filters=['all','confirmed','pending','inherited','aiApproved','partial','conflict','attention'];
+    const filters=['all','confirmed','pending','inherited','aiApproved','partial','conflict','attention','optional'];
     const {displayFact,button}=cardFields;
     let dirty=false, queue=null;
     const mayLeave=()=>!dirty || confirm(i18n.t('glossary.discard_all_unsaved_changes_in_this'));
@@ -23,19 +23,19 @@ function bookCardsPanel({request, scope, edit, refresh}) {
     }
     function review(){
         queue=null;
-        if(!page?.groups.length){
+        if(!page?.groups.some(g=>!g.optionalOnly)){
             by('cardFilter').value='all';by('cardQuery').value='';render();by('cardQuery').focus();return;
         }
         queue=new Set();
         next();
     }
     function next(){
-        const group=page.groups.find(g=>!queue.has(g.id));
+        const group=page.groups.find(g=>!g.optionalOnly && !queue.has(g.id));
         if(!group){
             queue=null;dialog.close();return;
         }
         show(group,group.card);
-        by('bookCardHeading').prepend((page.groups.filter(g=>!queue.has(g.id)).length)+' · ');
+        by('bookCardHeading').prepend((page.groups.filter(g=>!g.optionalOnly && !queue.has(g.id)).length)+' · ');
         action(character('skip'),()=>{queue.add(group.id);next();});
     }
     async function afterDecision(){
@@ -84,6 +84,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         values.forEach(([v,l])=>n.add(new Option(l,v)));return entry(label,n);
     }
     function tags(group,card) {
+        if(group?.optionalOnly)return ['optional'];
         if(group) return ['pending',...(group.issues.length?['attention']:[]),...(group.issues.includes('conflict')?['conflict']:[])];
         return [card.inherited?'inherited':card.verified?'aiApproved':'confirmed',...(card.partial?['partial']:[]),...(!card.inherited?[card.linked?'linked':'localCard']:[]),
             ...(card.additions?['additions']:[]),...(card.conflicts || card.bindingConflict?['conflict','attention']:[])];
@@ -199,9 +200,29 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                 }
             }
         }
+        if(group?.extraProofs?.length) {
+            const more=el('details','');
+            more.append(el('summary',tr('optional')+' · '+group.extraProofs.length));
+            for(const fact of group.extraProofs){
+                more.append(el('p',character(fact.field)+' · '+displayFact(fact.field,fact.value)+' · § '+fact.chapter),el('blockquote',fact.quote));
+                if(prior && !prior.inherited)for(const [label,decision] of [['acceptProof','accept'],['rejectProof','reject']]){
+                    const b=button(character(label),run(()=>witness(group,fact,decision)));
+                    b.disabled=locked;more.append(b);
+                }
+            }
+            detail.append(more);
+        }
+        const questionsByValue=new Map();
         for(const fact of group?.questions || []) {
-            detail.append(el('p',[tr('attention'),character(fact.field),displayFact(fact.field,fact.value),'§ '+fact.chapter].join(' · ')),
-                          el('blockquote',fact.quote));
+            const key=JSON.stringify([fact.field,fact.value,fact.scope,fact.effect]);
+            if(!questionsByValue.has(key))questionsByValue.set(key,[]);
+            questionsByValue.get(key).push(fact);
+        }
+        for(const facts of questionsByValue.values()) {
+            const first=facts[0];
+            detail.append(el('h4',[tr('attention'),character(first.field),displayFact(first.field,first.value),facts.length].join(' · ')));
+            for(const fact of facts) {
+            detail.append(el('p','§ '+fact.chapter),el('blockquote',fact.quote));
             if(fact.witness && group.target && page.cards.some(c=>!c.inherited && c.id===group.target)) {
                 const effect=fact.effect;
                 detail.append(el('p',tr(effect==='conflict'?'useEditor':effect==='proof'?'proofOnly':'witnessEffect')));
@@ -214,6 +235,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                     b.disabled=locked;detail.append(b);
                 }
             }
+        }
         }
         for(const row of group?.differences || []) {
             detail.append(el('p',[character(row.field==='alias'?'aliases':row.field),displayFact(row.field,row.previous),displayFact(row.field,row.value),'§ '+row.chapter].filter(Boolean).join(' · ')),
@@ -249,6 +271,23 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             const choice=group.issues.includes('ambiguous') && candidates.length && !group.target?select(character('prep_target'),[
                 ['','—'],...(group.contextual?[]:[['new',character('new')]]),
                 ...available.map(c=>[c.id,[c.name,c.sample || c.aliases?.join(', ') || tr('confirmed')].join(' · ')])]):null;
+            const scopeBox=el('div','');
+            let nameScope;
+            if(choice){
+                detail.append(scopeBox);
+                choice.onchange=()=>{
+                    const target=available.find(c=>c.id===choice.value);
+                    nameScope=null;
+                    scopeBox.replaceChildren();
+                    if(!target)return;
+                    if(target.bookMentions){
+                        const label=el('label',tr('nameScope')+' · '+target.bookMentions+' ');
+                        nameScope=el('select','');
+                        nameScope.append(new Option(tr('wholeBook'),'book'),new Option(character('passage'),'passage'));
+                        label.append(nameScope);scopeBox.append(label);
+                    } else scopeBox.append(el('p',tr('limitedName')));
+                };
+            }
             function editedCard() {
                 const revised={...card,name:partial?card.name:name.value.trim(),
                     aliases:partial?[]:aliases.value.split('\n').map(s=>s.trim()).filter(Boolean),
@@ -272,7 +311,8 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             if(editable)action(tr('saveDraft'),()=>submit([group],'edit',{card:editedCard()}),locked);
             if(editable)action(partial?tr('applyBook'):character('accept_proposal'),async()=>{
                 if(choice && !choice.value)throw Error(character('prep_target'));
-                await submit([group],'accept',{card:editedCard(),resolve:true,separate:choice?.value==='new',target:choice?.value==='new'?null:choice?.value});
+                await submit([group],'accept',{card:editedCard(),resolve:true,nameScope:nameScope?.value,
+                    separate:choice?.value==='new',target:choice?.value==='new'?null:choice?.value});
             },locked || group.contextual && !candidates.length);
             if(group.issues.length)action(tr('verifyOne'),()=>verify(group.id),locked || overview.busy);
             action(partial?tr('keep'):character('prep_reject'),()=>submit([group],'reject'),locked);
@@ -335,12 +375,24 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         by('acceptBookCards').disabled=overview?.locked || by('acceptBookCards').hidden;
         by('bookExchange').disabled=!overview?.book || overview.locked;
         by('openCharacterCards').disabled=!overview?.book;
-        by('openCharacterCards').textContent=character('home_review')+(groups.length?' ('+groups.length+')':'');
+        const active=groups.filter(g=>!g.optionalOnly);
+        by('openCharacterCards').textContent=character('home_review')+(active.length?' ('+active.length+')':'');
+        const summary=new Map();
+        for(const g of groups){
+            const type=g.optionalOnly?'optional':g.issues.includes('conflict')?'conflict':
+                g.disputes?.length || ['unproven_link','ambiguous_owner','different_people','identity_link'].includes(g.reviewReason)?'identity_link':
+                g.recheck?'attention':'pending';
+            summary.set(type,(summary.get(type)||0)+1);
+        }
+        by('cardIssueCounts').textContent=[...summary].map(([k,n])=>tr(k)+' '+n).join(' · ');
+        const extra=by('expandedBookCards');
+        extra.hidden=!groups.some(g=>g.optionalOnly);
+        extra.disabled=!!(overview?.locked || overview?.busy);
         const repeat=by('repeatBookCards'), pending=groups.filter(g=>g.recheck).length;
         repeat.textContent=tr('repeat')+' ('+pending+')';
         repeat.hidden=!page?.job;
         repeat.disabled=!pending || overview?.locked || overview?.busy;
-        by('verifyBookCards').disabled=!groups.length || overview?.locked || overview?.busy;
+        by('verifyBookCards').disabled=!active.length || overview?.locked || overview?.busy;
         by('verificationReports').hidden=!page?.reports?.length;
         by('sourceCoverage').hidden=!page?.job;
         const locks=by('characterLocks');
@@ -388,7 +440,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         const ready=page.groups.filter(g=>!g.issues.length);
         open(tr('acceptAll'));
         detail.append(el('p',ready.map(g=>g.name).join(' · ')));
-        const remaining=page.groups.filter(g=>g.issues.length);
+        const remaining=page.groups.filter(g=>!g.optionalOnly && g.issues.length);
         if(remaining.length)detail.append(el('p',tr('attention')+' ('+remaining.length+') · '+remaining.map(g=>g.name).join(' · ')));
         action(character('accept_proposal')+' ('+ready.length+')',()=>submit(ready,'accept'));
     };
@@ -582,7 +634,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
         const {apiKey,...settings}=config;
         const preview=await request(url('/verification/preview'),post({...settings,only}));
         if(initial!==scope() || expectedJob!==page?.job)return;
-        open(tr(mode==='unresolved'?'repeat':'verify'));
+        open(tr(mode==='expanded'?'expanded':mode==='unresolved'?'repeat':'verify'));
         detail.append(el('p',[preview.provider,preview.model,preview.effort].filter(Boolean).join(' · ')),el('p',i18n.t('cards.verifyPlan',preview)));
         if(preview.effort)detail.append(el('p',tr('effortHelp')));
         if(config.provider!=='ollama' && preview.requests)detail.append(el('p',tr('externalCheck')));
@@ -592,16 +644,24 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             await request(url('/verification/start'),post({...settings,only,localOnly:true,localCurrent:preview.localCurrent,collection:preview.collection,stamp:preview.localStamp}));
             dialog.close();refresh();
         }).id='applySavedVerification';
-        if(preview.retry)detail.append(el('p',character('retry_decision')));
-        action(tr('verify'),async()=>{
+        const send=async continueOnly=>{
+            if(!continueOnly && preview.retry && await confirmCharacterRequest(preview.model,true,false,true)!=='start')return;
             if(initial!==scope() || expectedJob!==page?.job)throw Error(character('stale'));
             await request(url('/verification/start'),post({...config,only,stamp:preview.stamp,collection:preview.collection,
-                confirmExternal:config.provider!=='ollama',retry:preview.retry}));
+                confirmExternal:config.provider!=='ollama',continueOnly,retry:continueOnly?null:preview.retry}));
             dialog.close();refresh();
-        },!preview.requests).id='confirmBookVerification';
+        };
+        if(preview.retry)detail.append(el('p',character('retry_decision')));
+        if(preview.retry || preview.answeredCount) {
+            detail.append(el('p',i18n.t('cards.remaining',preview)));
+            if(preview.remaining && (!preview.saved || preview.localCurrent))
+                action(tr('safeOnly'),()=>send(true)).id='continueUnsent';
+        }
+        action(tr(preview.retry?'payAgain':'verify'),()=>send(false),!preview.requests).id='confirmBookVerification';
     }
     by('verifyBookCards').onclick=run(()=>verify());
     by('repeatBookCards').onclick=run(()=>verify(null,'unresolved'));
+    by('expandedBookCards').onclick=run(()=>verify(null,'expanded'));
     by('sourceCoverage').onclick=run(async()=>{
         checkScope();
         const job=page.job;
@@ -618,10 +678,11 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             box.append(el('summary',i18n.t(report.protocol==='cast-v2'?'cards.projectCounts':'cards.verifyCounts',report)));
             if(report.profile){
                 const p=report.profile;
-                box.append(el('p',[tr(report.mode==='unresolved'?'repeat':'verify'),p.provider,p.model,p.effort].filter(Boolean).join(' · ')));
+                box.append(el('p',[tr(report.mode==='expanded'?'expanded':report.mode==='unresolved'?'repeat':'verify'),p.provider,p.model,p.effort].filter(Boolean).join(' · ')));
                 if(p.effort)box.append(el('small',tr('effortHelp')));
             }
             if(report.protocol==='cast-v2')box.append(el('p',i18n.t('cards.identityCounts',report)));
+            if(report.changedFields!=null)box.append(el('p',i18n.t('cards.changes',report)));
             for(const [code,count] of Object.entries(report.issues||{}))box.append(el('p',characterPreparationReason(code)+' · '+count));
             if(report.withGrammar!=null)box.append(el('p',i18n.t('cards.grammarCounts',report)));
             if(item.state==='undone')box.append(el('p',tr('undone')));
@@ -641,14 +702,14 @@ function bookCardsPanel({request, scope, edit, refresh}) {
                             log.append(el('p',tr('suggested')+' · '+d.name+' · '+tr('decision_'+d.suggested)));
                         const change=d.before!==d.after?displayFact(d.field,d.before)+' → '+displayFact(d.field,d.after):'';
                         log.append(el('p',[d.name,tr('decision_'+d.action),'§ '+d.chapter,change,
-                            d.technical?characterPreparationReason(d.technical):reviewReason(d.reason)].filter(Boolean).join(' · ')));
+                            d.optionalOnly?tr('optional'):d.technical?characterPreparationReason(d.technical):reviewReason(d.reason)].filter(Boolean).join(' · ')));
                         if(d.explanation && d.explanation!==d.reason)log.append(el('p',d.explanation));
                         if(d.proof)log.append(el('blockquote',d.proof));
                         for(const q of d.excluded||[])log.append(el('p',tr('excludedObservation')+' · '+character(q.field)+' · '+q.mention),el('blockquote',q.anchor.quote));
                         for(const q of d.disputes||[])log.append(el('p',q.reason),el('blockquote',q.anchor.quote));
                         for(const fact of d.grammar||[]){
                             log.append(el('p',[character(fact.field),displayFact(fact.field,fact.value),
-                                fact.applied?tr('appliedFacts'):tr('attention'),fact.applied?fact.reason:characterPreparationReason(fact.reason)].filter(Boolean).join(' · ')));
+                                fact.proofOnly?tr('optional'):fact.applied?tr('appliedFacts'):tr('attention'),fact.applied?fact.reason:characterPreparationReason(fact.reason)].filter(Boolean).join(' · ')));
                             if(fact.quote)log.append(el('blockquote','§ '+fact.chapter+' · '+fact.quote));
                         }
                     }
@@ -666,6 +727,6 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             detail.append(box);
         }
     };
-    return {load,clear,render,editLocal,review,counts:()=>({cards:page?visibleCards().filter(c=>!c.parent).length:null,groups:page?.groups?.length??0,conflicts:page ?
+    return {load,clear,render,editLocal,review,counts:()=>({cards:page?visibleCards().filter(c=>!c.parent).length:null,groups:page?.groups?.filter(g=>!g.optionalOnly).length??0,conflicts:page ?
         page.groups.filter(g=>g.issues.includes('conflict')).length + page.cards.filter(c=>c.conflicts).length : 0})};
 }

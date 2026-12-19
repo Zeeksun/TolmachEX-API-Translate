@@ -902,6 +902,7 @@
                             <button type="button" class="glossary-prompt-action" id="updateSharedGlossaryBtn" hidden data-i18n="home.update_shared_glossary">Update Shared Glossary</button>
                             <button type="button" class="glossary-prompt-action" id="syncSharedGlossaryBtn" hidden data-i18n="home.sync_with_shared_glossary">Sync with Shared Glossary</button>
                         </div>
+                        <details class="shared-entries" id="relatedTerms" hidden><summary data-i18n="cards.related">Check related terms</summary><div></div></details>
                         <details class="shared-entries" id="sharedEntries" hidden>
                             <summary id="sharedEntriesSummary"></summary>
                             <div class="shared-entries-list" id="sharedEntriesList"></div>
@@ -984,6 +985,8 @@
                         <button type="button" id="addBookCard" data-i18n="characters.add"></button>
                         <button type="button" id="verifyBookCards" data-i18n="cards.verify"></button>
                         <button type="button" id="repeatBookCards" hidden></button>
+                        <button type="button" id="expandedBookCards" hidden data-i18n="cards.expanded">Expanded review</button>
+                        <small id="cardIssueCounts"></small>
                     </div>
                     </div>
                 </section>
@@ -1470,6 +1473,7 @@
         // Set once Start (Stage 1) finishes, so Continue knows which draft to refine.
         let currentTranslationId = null;
         let currentTranslationBackend = 'ollama';
+        let uncertainTranslation = null;
         let currentTranslationApiBaseUrl = '';
         // The in-process run that the Pause button currently controls: a
         // translation id (Start/Continue) or a "prepare-…" id (PREPARE).
@@ -2282,6 +2286,10 @@
             return sources;
         }
 
+        function relatedTermLines(pairs) {
+            return (pairs || []).map(pair=>pair.map(t=>
+                t.source+' → '+t.target+' ('+i18n.t(t.shared?'trace.shared':'characters.book')+')').join(' / '));
+        }
         let sharedEntriesTimer;
 
         function renderSharedEntries() {
@@ -2311,7 +2319,9 @@
             const sources = payload.sharedGlossary ? glossarySources(payload.glossary) : [];
             show(sources.filter(source => sharedAppliedSources.has(source.toLowerCase()))
                 .map(source => ({canonical: source})));
-            if (!sources.length) return;
+            const related = document.getElementById('relatedTerms');
+            related.hidden=true;
+            if (!payload.glossary.trim()) return;
             sharedEntriesTimer = setTimeout(async () => {
                 try {
                     const response = await fetch(`${API_URL}/shared-terminology-preview`, {
@@ -2325,6 +2335,11 @@
                         && payload.glossary === document.getElementById('glossary').value
                         && Object.entries(sharedGlossaryPair()).every(([field, value]) => payload[field] === value)) {
                         show(data.inherited);
+                        const lines=relatedTermLines(data.related);
+                        related.querySelector('div').replaceChildren(...lines.map(line=>{
+                            const p=document.createElement('p');p.textContent=line;return p;
+                        }));
+                        related.hidden=!lines.length;
                     }
                 } catch (error) {
                     console.warn('Could not check shared terminology:', error);
@@ -3268,6 +3283,11 @@
             });
 
             (chunk.signals || []).forEach(signal => {
+                if(signal.test==='agreement') {
+                    appendReviewSignal(container,i18n.t('cards.agreementCheck'),
+                        [signal.label,i18n.t('cards.expect_'+signal.expected)]);
+                    return;
+                }
                 const testName = signal.test ? String(signal.test).replaceAll('_', ' ') : 'quality signal';
                 appendReviewSignal(
                     container,
@@ -5402,7 +5422,9 @@
             const conflicts = data.inherited.filter(entry => entry.book).length;
             const added = data.inherited.filter(entry => entry.added).length;
             i18n.write(document.getElementById('sharedStartReviewSummary'), i18n.message("home.shared_terms_conflicts_added_from_the", {length: data.inherited.length, conflicts, added}));
-            document.getElementById('sharedStartConflicts').textContent = data.inherited.map(entry => entry.book
+            const warnings=relatedTermLines(data.related);
+            document.getElementById('sharedStartConflicts').textContent = (warnings.length?
+                i18n.t('cards.related')+'\n'+warnings.join('\n')+'\n\n':'')+data.inherited.map(entry => entry.book
                 ? `Book: ${entry.book}\nShared: ${entry.canonical}`
                 : `Shared: ${entry.canonical}`).join('\n\n');
             document.getElementById('sharedStartGlossary').textContent = data.glossary;
@@ -5457,6 +5479,7 @@
             // Persist that fact with the job rather than leaving every term
             // marked "proposed" after the user has launched translation.
             formData.append('glossaryApproved', 'true');
+            formData.append('translationContextWindow',tolmachPrefs.getItem('translationContextWindow') || '');
             appendSharedGlossaryFields(formData);
             if (formData.has('sharedGlossary')) {
                 translateBtn.disabled = true;
@@ -5940,6 +5963,8 @@
             forgetStage1Finished(id);
             try {
                 await loadTranslationIntoWorkspace(id, { scroll: true, silent: false });
+                const retryUnknown=uncertainTranslation===Number(id);
+                if(retryUnknown && await confirmCharacterRequest('',true,false)!=='start')return;
                 let apiKey = '';
                 if (currentTranslationBackend === 'openai_compatible') {
                     const api = getTranslationApiSettingsForStart();
@@ -5953,7 +5978,8 @@
                 await streamStage1Job(`${API_URL}/resume-translation/${id}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ translation_api_key: apiKey }),
+                    body: JSON.stringify({ translation_api_key: apiKey, retryUnknown,
+                        translationContextWindow:tolmachPrefs.getItem('translationContextWindow') || '' }),
                 }, { claimed: true });
             } finally {
                 releaseLiveStream();
@@ -6091,6 +6117,7 @@
                 notice.hidden = !characterStatus || !(characterStatus.changed || characterStatus.archived);
                 if (!notice.hidden) notice.textContent = i18n.t(characterStatus.archived?'characters.archived_snapshot':'characters.changed_since', {count:characterStatus.changed});
                 currentTranslationBackend = t.translation_backend || 'ollama';
+                uncertainTranslation = t.translation_api_uncertain ? Number(t.id) : null;
                 currentTranslationApiBaseUrl = t.translation_api_base_url || '';
                 updateApiUsageInfo({
                     input_tokens: t.translation_api_input_tokens,
@@ -6396,7 +6423,8 @@
                     body: JSON.stringify({
                         text: text,
                         title: title,
-                        author: author
+                        author: author,
+                        target_lang: document.getElementById('targetLanguage').value
                     })
                 });
                 

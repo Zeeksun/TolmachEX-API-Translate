@@ -62,6 +62,8 @@ window.characterTraceView=(()=>{
             detail.append(why);
         }
         if(item.free!=null)detail.append(node('p',t('space')+' · '+(item.used||0)+' / '+Math.max(0,item.free)));
+        if(item.window)detail.append(node('p',t('budgetInfo')+' · '+item.window+' ('+item.windowSource+') · ≈'+item.estimatedInput+
+            ' / '+item.inputBytes+' B · '+item.outputReserve+' · '+item.previousRemoved));
         if(item.block){
             const raw=node('details');
             raw.append(node('summary',item.verified?t('block'):t('reconstructed')),node('pre',item.block));

@@ -201,7 +201,7 @@ function applyTolmachEXBranding() {
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyTolmachEXBranding, {once:true});
 else applyTolmachEXBranding();
 
-const preferenceKeys = /^(?:theme|interfaceLanguage|(?:workspaceSourceLanguage|workspaceTargetLanguage|workspaceGenre)|refinementMode|(?:translation|entity|judge|refinement|verifier|glossary|generalInstruct)Model|(?:translation|glossary)Backend|glossaryApiIndependentMigrationV1|frontier(?:Provider|BaseUrl|ApiFormat|ApiReasoningEffort)|(?:translation|glossary)Api(?:BaseUrl|Format|Model|ReasoningEffort)|(?:frontierModel|sharedGlossary|sharedGlossaryMarks):[A-Za-z0-9:_-]{1,160})$/;
+const preferenceKeys = /^(?:translationContextWindow|characterTimeout|theme|interfaceLanguage|(?:workspaceSourceLanguage|workspaceTargetLanguage|workspaceGenre)|refinementMode|(?:translation|entity|judge|refinement|verifier|glossary|generalInstruct)Model|(?:translation|glossary)Backend|glossaryApiIndependentMigrationV1|frontier(?:Provider|BaseUrl|ApiFormat|ApiReasoningEffort)|(?:translation|glossary)Api(?:BaseUrl|Format|Model|ReasoningEffort)|(?:frontierModel|sharedGlossary|sharedGlossaryMarks):[A-Za-z0-9:_-]{1,160})$/;
 
 function importablePreference(key, value) {
     if (!preferenceKeys.test(key) || typeof value !== 'string' || value.length > 400000) return false;

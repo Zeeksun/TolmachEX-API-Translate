@@ -9,6 +9,7 @@
     const dialog = $('leaveSettingsDialog');
     const models = ['translationModel', 'generalInstructModel', 'refinementModel', 'judgeModel', 'verifierModel'];
     const defaults = {
+        translationContextWindow:'', characterTimeout:'auto',
         translationBackend: 'ollama', glossaryBackend: 'ollama', refinementMode: 'auto',
         frontierBaseUrl: customFrontierBase, frontierApiFormat: 'responses', frontierApiReasoningEffort: 'auto',
     };
@@ -297,6 +298,7 @@
     }
 
     async function saveDraft() {
+        if(!$('translationContextWindow').reportValidity())return;
         if (!dirty) return true;
         if (saving || !ready) return false;
         if (!effortOptions()) {

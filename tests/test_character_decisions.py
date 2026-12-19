@@ -115,8 +115,8 @@ def test_shorter_name_can_survive_unbound_rank_and_budget():
     assert 'singular' in s.select(0,text,'','',trace=t)[0]
     assert any(reason=='scope' for _,reason,_,_ in t['omitted'])
     t={}
-    assert s.select(0,text,'x'*8500,'',trace=t)==('',[])
-    assert any(reason=='budget' for _,reason,_,_ in t['omitted'])
+    assert 'singular' in s.select(0,text,'x'*8500,'',trace=t)[0]
+    assert not any(reason=='budget' for _,reason,_,_ in t['omitted'])
 
 
 def test_trace_transport_errors_and_resume_order(project,monkeypatch,tmp_path):
@@ -177,7 +177,7 @@ def test_stable_pronouns_survive_additional_witness(project,monkeypatch):
     assert value['scope']=='book' and set(value['value'].split('/'))=={'he','his','himself'}
 
 
-def test_groups_are_not_people_and_existing_rules_yield_space(project,monkeypatch):
+def test_groups_are_not_people_and_existing_rules_survive_selection(project,monkeypatch):
     source='The crew listened. Marines waited. Ren nodded.'
     _,before,_,_,_=submit(project,monkeypatch,source,
         [person('crew'),person('Marines','s2'),person('Ren','s3')],[card('p1','s3')])
@@ -188,9 +188,9 @@ def test_groups_are_not_people_and_existing_rules_yield_space(project,monkeypatc
     scenes=context.Scenes(snap,[source],[source],[0])
     assert 'collective' in scenes.select(0,source,'','')[0]
     log={}
-    hints,refs=scenes.select(0,source,'','',600+512+len(source)+len(context.SHORT_HEADER)+48,trace=log)
-    assert [r['character'] for r in refs]==['Ren'] and 'collective' not in hints
-    assert any(root=='crew' and reason=='budget' for root,reason,_,_ in log['omitted'])
+    hints,refs=scenes.select(0,source,trace=log)
+    assert {r['character'] for r in refs}=={'Ren','crew'} and 'collective' in hints
+    assert not any(reason=='budget' for _,reason,_,_ in log.get('omitted',[]))
 
 
 def test_mismatching_payload_stops_before_transport(project):

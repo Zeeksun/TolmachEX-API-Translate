@@ -134,6 +134,17 @@ def witness_key(target, fact):
     return store.digest([target,fact['field'],fact['value'],a['chapter'],a['offset'],a['quote']])
 
 
+def proof_only(record, question):
+    from character_prepare import AGREEMENT
+    from character_publish import covers
+    k=question['field']
+    stored=record.get('facts',{}).get(k)
+    value=AGREEMENT.get(question['value'],question['value']) if k=='agreement' else question['value']
+    return bool(question.get('quote') and question.get('scope')=='book' and stored
+                and not stored.get('spans') and k not in record.get('muted',[])
+                and covers(k,stored['value'],value))
+
+
 def attach_questions(conn,job,groups):
     import character_prepare as preparation
     pending={g['id']:g for g in groups if 'unresolved' in g['issues']}
@@ -152,14 +163,17 @@ def attach_questions(conn,job,groups):
             if ident not in reviewed:
                 continue
             g=pending[ident]
+            current=conn.execute('SELECT body FROM character_cards WHERE id=?',(g['target'],)).fetchone()
+            record=json.loads(current[0]) if current else {}
             questions=[]
             for fact in d['grammar']:
                 if fact['applied'] or not fact.get('quote'):
                     continue
                 witness=witness_key(g['target'],fact)
                 if (ident,witness) not in resolved:
-                    questions.append(dict(fact,witness=witness))
-            g['questions']=questions
+                    questions.append(dict(fact,witness=witness,proofOnly=proof_only(record,fact)))
+            g['questions']=[q for q in questions if not q.get('proofOnly')]
+            g['extraProofs']=[q for q in questions if q.get('proofOnly')]
             g['previous']=d
             if 'observations' in g:
                 g['reviewReason']=d['reason'] if d['reason'] in (
@@ -186,6 +200,9 @@ def attach_questions(conn,job,groups):
                 remaining.discard('identity_link')
             g['otherIssues']=bool(remaining) or d['reason'] not in ('evidence','identity_link') or any(
                 not f['applied'] and not f.get('quote') for f in d['grammar'])
+            g['optionalOnly']=bool(g['extraProofs'] and not g['questions'] and not g['otherIssues']
+                                   and not g.get('disputes') and not d.get('conflictFields')
+                                   and d['action'] in ('approve','merge') and 'conflict' not in g['issues'])
 
 
 def plan(conn, row, cid, job, detail, groups, only, repeat=False):
@@ -211,6 +228,8 @@ def plan(conn, row, cid, job, detail, groups, only, repeat=False):
         if (ident in edits and not (only or repeat)) or (only and ident != only):
             continue
         g = groupmap[ident]
+        if repeat and repeat!='expanded' and g.get('optionalOnly'):
+            continue
         related = []
         for candidate in g['choices']:
             i = candidate['id']
@@ -236,7 +255,7 @@ def plan(conn, row, cid, job, detail, groups, only, repeat=False):
                 from character_context import effective
                 values={k:f['value'] for k,f in effective(approved_card,detail['chapterCount']).items()
                         if k in store.BOOK_GRAMMAR} if approved_card else {}
-                questions=g.get('questions',[])
+                questions=g.get('questions',[])+g.get('extraProofs',[])
                 part['followup']=dict(approved=values, problems=previous.get('problems',[]),
                     reason=previous.get('explanation') or previous['reason'],fields=g.get('conflictFields',[]))
                 part['pendingFacts']=[{k:v for k,v in q.items() if k!='witness'} for q in questions]
@@ -628,6 +647,9 @@ def proposed(p,d,person,owners,chapters):
     ident = person['id']
     def competing(form):
         return owners.get(key(form),set())-{ident,p['project']}
+    def safe(form):
+        return not competing(form) and not card.get('nameScoped') and not (
+            p.get('version')==2 and identity.competing_title(form,'\n'.join(chapters)))
     if competing(name) or d.get('disputes') or p.get('restrictedName'):
         for a in p['base']:
             scoped(card,name,'alias',a)
@@ -648,7 +670,7 @@ def proposed(p,d,person,owners,chapters):
         if generic(form) or kind in ('address','title','role') or (p.get('version')==2 and identity.role(form)):
             scoped(card,form,'title' if kind!='role' else 'role',a)
         elif (key(form) in {key(v) for v in cast.variants(name)} or
-              p.get('version')==2 and key(form) in identity.terms(name)) and not competing(form) and not card.get('nameScoped'):
+              p.get('version')==2 and key(form) in identity.terms(name)) and safe(form):
             if p.get('version')==2 and not visible(form,re.sub(re.escape(name),'',a['quote'],flags=re.I)):
                 continue
             if form not in card['aliases']:
@@ -669,7 +691,7 @@ def proposed(p,d,person,owners,chapters):
             issues.add('identity_link')
     if d['action']=='merge' and key(name)!=key(p['name']):
         short=p['name']
-        if (key(short) in {key(v) for v in cast.variants(name)} and not competing(short)
+        if (key(short) in {key(v) for v in cast.variants(name)} and safe(short)
                 and not card.get('nameScoped') and any(visible(short,re.sub(re.escape(name),'',a['quote'],flags=re.I))
                                                        for a in p['base'])):
             if short not in card['aliases']:
@@ -688,10 +710,25 @@ def proposed(p,d,person,owners,chapters):
     return card,issues
 
 
+def contextual(f, p):
+    """Only local observations that cannot determine a person's narrative gender."""
+    if p.get('source')!='en' or f['scope']!='passage':
+        return False
+    word=key(f['mention'])
+    if f['field'] in ('agreement','number') and word in ('i','me','we','us','you','our','your'):
+        return f['value'] in ('collective','neutral','plural','singular')
+    return (f['field']=='agreement' and f['value']=='inanimate' and
+            word.removeprefix('the ') in ('ship','vessel','destroyer','machine','shuttle','cruiser','starship')
+            and not visible(word,p['name']))
+
+
 def excluded_observations(p, decision, person):
     """Only unapproved observations with independent evidence of a different owner."""
     removed=[]
     for f in p['facts']:
+        if contextual(f,p):
+            removed.append(f)
+            continue
         a=f['anchor']
         text=a['quote']
         word=f['mention']
@@ -893,7 +930,8 @@ def validate_groups(incoming,terminal,people,choices):
         values=defaultdict(set)
         for i in group:
             p,d=incoming[i]
-            for f in p['facts']+d.get('facts',[]):
+            excluded=excluded_observations(p,d,people[dest])
+            for f in [v for v in p['facts'] if v not in excluded]+d.get('facts',[]):
                 value=cast.family(f['value']) if f['field']=='pronouns' else f['value']
                 values[f['field']].add(value)
         conflicts=[k for k,v in values.items() if len(v)>1]
@@ -1032,6 +1070,7 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
         suggestion={}
         issues=set()
         model_op=answers_by_root[root] if modern else op
+        optional=False
         if op=='merge' and (root not in terminal or target not in choices and target not in confirmed):
             op='defer'
             reason=(d.get('problems') or ['unconfirmed_target' if root in terminal else 'unproven_link'])[0] if modern else 'identity_link'
@@ -1070,15 +1109,19 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
                         conflict_fields.append(k)
                 # An omitted answer is not a decision on a previous disputed witness.
                 for q in p.get('pendingFacts',[]):
-                    k=q['field']
-                    saved=record['facts'].get(k)
-                    if (saved and covers(k,saved['value'],q['value'])) or any(
+                    if any(
                             witness_key(target,f)==witness_key(target,q) for f in grammar if f.get('quote')):
                         continue
                     if any(witness_key(target,f)==witness_key(target,q) for f in d.get('excludedProof',[])):
                         continue
                     grammar.append(q)
                     issues.add('evidence')
+                if modern:
+                    pending=[f for f in grammar if not f['applied']]
+                    for f in pending:
+                        f['proofOnly']=proof_only(record,f)
+                    optional=bool(pending and issues=={'evidence'} and not conflict_fields
+                                  and not d.get('disputes') and all(f['proofOnly'] for f in pending))
                 confirmed.add(local)
                 if not journal['cards'][local] or journal['marks'][local]:
                     conn.execute('INSERT OR REPLACE INTO character_verify_marks VALUES(?,?,?,?)',
@@ -1094,7 +1137,7 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
             for q in p.get('pendingFacts',[]):
                 if not any(witness_key(target,f)==witness_key(target,q) for f in grammar if f.get('quote')):
                     grammar.append(q)
-        if op=='defer' or issues:
+        if op=='defer' or (issues and not optional):
             held.add(root)
         if op=='reject':
             report['rejected']+=1
@@ -1105,11 +1148,14 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
             conn.execute('UPDATE character_proposals SET state=?,card=? WHERE job=? AND id=?',(state,local,job['id'],root))
         prev=conn.execute('SELECT * FROM character_verify_seen WHERE job=? AND proposal=?',(job['id'],root)).fetchone()
         journal['seen'][root]=list(prev) if prev else None
-        conn.execute('INSERT OR REPLACE INTO character_verify_seen VALUES(?,?,?,?)',(job['id'],root,original[root],run))
+        # A checkpoint without an answer must not replace the last substantive
+        # decision. Its disputes, witnesses and source anchors remain reachable.
+        if not (prev and op=='defer' and d.get('issue')):
+            conn.execute('INSERT OR REPLACE INTO character_verify_seen VALUES(?,?,?,?)',(job['id'],root,original[root],run))
         a=p['base'][0]
         report['decisions'].append(dict(project=root,name=p['name'],row=root,field='mention',action=op,
             target=local,reason=reason,grammar=grammar,chapter=a['chapter'],offset=a['offset'],evidence=store.digest(a)[:14],
-            technical=d.get('issue'),proof=a['quote'],before='',after='',partial=bool(issues)))
+            technical=d.get('issue'),proof=a['quote'],before='',after='',partial=bool(issues and not optional),optionalOnly=optional))
         if modern:
             report['decisions'][-1].update(suggested=model_op,disputes=d.get('disputes',[]),
                                           problems=sorted(issues),explanation=model_reasons[root],excluded=d.get('excludedProof',[]),
@@ -1120,7 +1166,22 @@ def apply(conn,book,cid,job,detail,packets,original,chapters,run,journal,report)
                       partial=sum(d['partial'] and d['action']!='defer' for d in decisions),
                       deferred=sum(d['action']=='defer' for d in decisions),
                       complete=sum(d['action'] in ('approve','merge') and not d['partial'] for d in decisions),
-                      questions=sum(len(d['disputes'])+sum(not f['applied'] for f in d['grammar'])+
+                      optional=sum(d['optionalOnly'] for d in decisions),
+                      resolved=sum(bool(incoming[d['project']][0].get('followup')) and
+                                   d['project'] not in held for d in decisions),
+                      questions=sum(len(d['disputes'])+len({(f['field'],f['value'],f.get('scope')) for f in d['grammar']
+                                                             if not f['applied'] and not f.get('proofOnly')})+
                                     int('conflict' in d['problems']) for d in decisions))
+        report['changedFields']=0
+        report['unchanged']=0
+        for ident,old in journal['cards'].items():
+            before=json.loads(old[0]) if old else {}
+            after=json.loads(conn.execute('SELECT body FROM character_cards WHERE book_id=? AND id=?',(book,ident)).fetchone()[0])
+            def values(data):
+                return {k:v['value'] for k,v in data.get('facts',{}).items()}
+            change=len(values(after).items()-values(before).items())
+            report['changedFields']+=change
+            report['unchanged']+=int(bool(old) and not change and before.get('aliases')==after.get('aliases')
+                                     and before.get('scopedForms',[])==after.get('scopedForms',[]))
     report.update(created=sum(old is None for old in journal['cards'].values()),approved=len(confirmed),unresolved=len(held))
     return confirmed,held

@@ -22,6 +22,7 @@ from updates import UpdateError
 
 
 PREFERENCE_KEYS = {
+    'translationContextWindow', 'characterTimeout',
     'theme', 'interfaceLanguage', 'activeTranslationId', 'workspaceSourceLanguage', 'workspaceTargetLanguage',
     'workspaceGenre', 'refinementMode', 'translationModel', 'entityModel', 'judgeModel',
     'refinementModel', 'verifierModel', 'glossaryModel', 'generalInstructModel', 'translationBackend',

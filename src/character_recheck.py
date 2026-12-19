@@ -53,7 +53,6 @@ def prepare(conn, job):
     canon = {k:asdict(term) for k,term in glossary.items() if k in forms}
     current = {**frozen,'rules':context.RULE_VERSION,'revision':book['revision'],'collection':coll,'cards':cards,'canonical':canon}
     chunks = json.loads(row['original_chunks'])
-    drafts = json.loads(row['draft_chunks'])
     mapping = json.loads(row['chunk_chapter_map']) if row['chunk_chapter_map'] else [0]*len(chunks)
     changed_forms = {form for c in [*frozen['cards'], *cards] if c['id'] in changed for form in [c['name'],*c['aliases'],*(item['form'] for item in c.get('scopedForms',[]))]}
     pattern = (re.compile(r'(?<!\w)(?:'+'|'.join(re.escape(f) for f in sorted(changed_forms,key=len,reverse=True))+r')(?!\w)',re.I)
@@ -68,8 +67,10 @@ def prepare(conn, job):
     affected = {}
     for i,source in enumerate(chunks):
         terminology = terms.prompt_context(source)
-        hint,_ = scenes.select(i,source,drafts[i-1] if i else '',terminology)
+        hint,new_refs = scenes.select(i,source)
         refs = old_refs.get(i,[])
+        if any(r.get('compact') for r in refs):
+            hint=context.render_block(scenes.cards,[dict(r,compact=True) for r in new_refs])
         used = any(r['character'] in changed or any(cid in changed for cid,_ in r['facts']) for r in refs)
         matched = sorted({m.group() for m in pattern.finditer(source)}) if pattern else []
         if before.get(i,'') != hint or used or matched:

@@ -231,9 +231,6 @@ class AppMonitor:
                 },
                 'system_metrics': self.get_system_metrics()
             }
-            if include_ollama:
-                metrics_data['ollama_gpu'] = self.get_ollama_gpu_metrics()
-            
             if self.metrics.total_requests > 0:
                 metrics_data['translation_metrics']['success_rate'] = (
                     self.metrics.successful_translations / self.metrics.total_requests * 100
@@ -241,7 +238,10 @@ class AppMonitor:
             else:
                 metrics_data['translation_metrics']['success_rate'] = 0
                 
-            return metrics_data
+        # An unresponsive CLI must not hold up model dispatch or checkpointing.
+        if include_ollama:
+            metrics_data['ollama_gpu'] = self.get_ollama_gpu_metrics()
+        return metrics_data
 
 
 # The one logger and the one monitor for the process. Built here rather than in

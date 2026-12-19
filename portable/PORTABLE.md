@@ -2,7 +2,17 @@
 
 TolmachEX is an independently maintained fork of Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). TolmachEX modifications and development are maintained by Zeeksun.
 
-For the private 1.3.0-beta.16 preview, see [the testing guide](BETA_RU.md). Extract into a new directory. Older beta character databases are not migrated. The preview has no automatic update channel.
+For the private 1.3.0-beta.17 preview, see [the testing guide](BETA_RU.md). Extract into a new directory. Older beta character databases are not migrated. The preview has no automatic update channel.
+
+### Translation context in this preview
+
+Leave **Translation context window** empty for automatic selection. A manual value is in tokens and applies to draft translation on Start and Resume. Clear it when changing endpoints unless the same limit applies. Ollama reports a running model through [the running models endpoint](https://docs.ollama.com/api/ps). If the model is unloaded, the program looks for an explicit num_ctx through [model details](https://docs.ollama.com/api/show). A trained maximum alone cannot establish the actual allocation. In the absence of a configured value the local request asks for 4096, subject to a lower reported ceiling.
+
+The public API registry uses exact OpenAI model identifiers and the official base URL. For example, see [GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1), [GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4), [GPT-5.6 Sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol) and [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna). A proxy or an unfamiliar identifier starts with an assumed 8192-token window. Actual limits may be smaller. No inference request is made to discover a limit.
+
+The diagnostic token estimate is approximate. The planner measures the rendered prompt in UTF-8 bytes and uses a conservative allowance of one token per byte, 96 additional tokens for framing and at least 256 for the answer. These allowances cannot model every tokenizer, provider template or reasoning budget. Relevant rules remain part of the prompt when it is shortened. The planner can split at a paragraph or sentence boundary, which can increase the number of requests. If the server reports a smaller limit, set that limit before resuming.
+
+Character checks use a separate API read timeout. Auto allows 600 seconds at max effort and 300 seconds otherwise. Read timeouts and connection drops can leave a request billable. Apply saved results first. Continuing with unsent requests excludes uncertain packets. Resending them requires a separate confirmation. No local check can determine provider billing.
 
 ## Launch
 

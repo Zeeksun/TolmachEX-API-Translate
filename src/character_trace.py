@@ -102,6 +102,8 @@ def inspect(conn, job):
         item['attempts'].append(dict(state=state,matched=verified,http=detail.get('http'),reason=detail.get('reason')))
         item.update(state=state,omitted=detail.get('omitted',[]),free=detail.get('free'),used=detail.get('used'),
                     refs=detail['refs'],block=block,matched=matching,verified=verified)
+        item.update({k:detail[k] for k in ('window','windowSource','estimatedInput','inputBytes',
+                                         'outputReserve','previousRemoved') if k in detail})
     for item in items:
         for ref in item.pop('refs',[]):
             facts=[]

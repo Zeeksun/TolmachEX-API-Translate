@@ -161,12 +161,12 @@ def test_previous_beta_is_not_migrated_or_modified(project):
     book=enroll(client,'Nora came back.')
     item=create(client,book,'Nora',facts={'agreement':{'value':'feminine'}})
     with sqlite3.connect(path) as db:
-        db.execute('UPDATE character_schema SET version=11')
+        db.execute('UPDATE character_schema SET version=12')
     with pytest.raises(store.CharacterError,match='schema'):
         with store.connection(path):
             pytest.fail('previous beta opened')
     with sqlite3.connect(path) as db:
-        assert db.execute('SELECT version FROM character_schema').fetchone()==(11,)
+        assert db.execute('SELECT version FROM character_schema').fetchone()==(12,)
         assert db.execute('SELECT id FROM character_cards').fetchone()==(item,)
     assert 'voice' not in json.dumps(extract.ENTITY_FORMAT) and 'psycholog' not in verify.protocol.INSTRUCTIONS
 

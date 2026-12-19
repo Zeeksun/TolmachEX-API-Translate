@@ -187,7 +187,7 @@ def review(conn, book, shared, job, *, save=False):
                        (detail['fingerprint'],detail['sourceLanguage'],detail['targetLanguage'])).fetchone()
     canon=store.shared_glossary.revision(conn,(shared,detail['sourceLanguage'],detail['targetLanguage'])) if shared else None
     # Rebuild projected fields after a change to the evidence rules. Keep manual edits.
-    stamp=store.digest(['grammar-v3',detail['revision'],detail['collection'],local[0] if local else None,canon])
+    stamp=store.digest(['grammar-v4',detail['revision'],detail['collection'],local[0] if local else None,canon])
     cached=conn.execute('SELECT groups_json FROM character_draft_views WHERE job=? AND stamp=?',(job,stamp)).fetchone()
     if cached:
         groups=json.loads(cached[0])
@@ -439,6 +439,20 @@ def decide(conn, book, shared, request):
                 if not base:
                     raise store.CharacterError('stale',409)
             shared_target=target if base and base.get('inherited') else None
+            # Scope is decided on the server from the current candidates and
+            # book text. A new series link gets a book-local overlay only.
+            link=next((c for c in group['choices'] if c['id']==target),None)
+            if base and link and 'bookMentions' in link and group['name']==proposed['name']:
+                form=group['name']
+                if link['bookMentions'] and request.get('nameScope','book')=='book':
+                    if form not in proposed['aliases']:
+                        proposed['aliases'].append(form)
+                else:
+                    from character_card_review import scoped as remember_occurrence
+                    proposed['aliases']=[v for v in proposed['aliases'] if key(v)!=key(form)]
+                    for anchor in proposed['evidence']:
+                        if anchor['field']=='source':
+                            remember_occurrence(proposed,form,'alias',anchor)
             if shared_target:
                 link=conn.execute('SELECT local FROM character_overlays WHERE book=? AND collection=? AND shared=?',(book,cid,target)).fetchone()
                 target=link[0] if link else None

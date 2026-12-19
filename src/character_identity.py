@@ -37,8 +37,35 @@ def book_form(card, form):
     places = [s for s in card.get('scopedForms', ()) if key(s['form']) == key(form)]
     if not places:
         return True
-    return (named_form(card['name'], form) and
-            all(s['kind'] in ('alias', 'surname') and s['scope']=='passage' for s in places))
+    # A verifier can label a personal surname both a surname and an
+    # address. Such a sample cannot narrow an independently approved name.
+    return (not any(s['scope']=='chapter' or s['kind']=='speaker' for s in places)
+            and (named_form(card['name'],form) or
+                 form in card['aliases'] and all(s['kind'] in ('alias','callsign') for s in places)))
+
+
+def competing_title(form, text):
+    """Separate a family reference or explicit namesake from a personal alias."""
+    pattern = (r'(?<!\w)(?:(?:mr|mrs|ms|miss)\.?\s+(?:and|&)\s+(?:mr|mrs|ms|miss)\.?\s+'
+               r'|(?:another|the other|a different|a second)\s+)'+re.escape(form)+r'(?!\w)')
+    if re.search(pattern,text,re.I):
+        return True
+    honorifics={m[1].lower().rstrip('.') for m in re.finditer(
+        r'\b(Mrs?\.?|Ms\.?|Miss)\s+'+re.escape(form)+r'(?!\w)',text,re.I)}
+    return 'mr' in honorifics and len(honorifics)>1
+
+
+def book_candidate(p, owner, other_ids, text):
+    name=p['name']
+    if (other_ids or p.get('question') or p.get('checks') or owner.get('nameScoped')
+            or owner.get('bindingConflict') or collective(name)
+            or role(name) or not terms(name) or key(name)==key(owner['name'])
+            or any(role(w) for w in name.split())
+            or not (named_form(owner['name'],name) or bridge(owner['name'],name,p['evidence']))):
+        return 0
+    if competing_title(name,text):
+        return 0
+    return len(re.findall(r'(?<!\w)'+re.escape(name)+r'(?!\w)',text))
 
 
 def terms(name):

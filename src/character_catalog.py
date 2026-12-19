@@ -94,6 +94,11 @@ For a wrongly attributed observation, add an excluded item with at (sentence ID)
 owner (literal other subject in that sentence) and reason. Distinguish a ship in quoted dialogue
 from the speaker in the narration. Do not discard contradictory evidence about the same person.
 For follow-up questions use the approved values as immutable context. Reconsider only open issues.
+Identify the speaker, addressee and subject of each narrative clause separately. I, we and you
+inside speech do not establish book agreement. Verify personal pronouns outside speech first.
+Prefer independent direct evidence for each property. Do not add redundant or doubtful citations.
+When a surname uniquely identifies a full name, cite both endpoints and explain the link.
+Check for namesakes and family members. A shared surname alone is insufficient.
 For every sentence in check return one links item with at, decision (same, distinct or uncertain),
 proof (the first anchor and the checked occurrence) and reason explaining continuity beyond name or rank.
 Use [] if check is empty. An uncertain or distinct occurrence must never supply aliases or grammar.
@@ -371,7 +376,7 @@ class Catalog:
         return changed,bad
 
 def projected(p, detail, owners, ident):
-    from character_card_review import apply_grammar, scoped
+    from character_card_review import apply_grammar, scoped, contextual
     card = dict(name=p['name'], aliases=[], scopedForms=[], evidence=[], facts={})
     issues = {'inferred'}
     for a in p['evidence']:
@@ -394,11 +399,13 @@ def projected(p, detail, owners, ident):
     source=dict(p, source=detail['sourceLanguage'], passages=p['evidence'])
     if 'units' in p:
         source['version']=2
-    apply_grammar(source,p['facts'],p,rivals,card,issues,detail['chapterCount'])
+        source['facts']=[f for f in p['facts'] if not contextual(f,source)]
+    apply_grammar(source,source['facts'],p,rivals,card,issues,detail['chapterCount'])
     return card,issues
 
 
 def project(conn, job, detail):
+    import character_identity as identity
     cards = existing_cards(detail['cards'])
     rows = {i:(json.loads(b),dest) for i,b,dest in conn.execute(
         "SELECT id,body,card FROM character_proposals WHERE job=? AND state='pending' ORDER BY rowid", (job,))}
@@ -409,6 +416,7 @@ def project(conn, job, detail):
             if not generic(v):
                 owners[key(v)].add(ident)
     groups = []
+    book_text=None
     for ident,(p,dest) in rows.items():
         card,issues = projected(p,detail,owners,ident)
         related = set(p['candidates'])
@@ -424,6 +432,14 @@ def project(conn, job, detail):
                        for c in choices if c['id'] not in p['distinct'] and ident not in people[c['id']].get('distinct',[])]
             if not choices:
                 issues.discard('ambiguous')
+            for choice in choices:
+                if not choice['approved'] or dest:
+                    continue
+                if book_text is None:
+                    book_text='\n'.join(json.loads(conn.execute(
+                        'SELECT chapters FROM character_books WHERE id=?',(detail['id'],)).fetchone()[0]))
+                rivals=owners[key(p['name'])]-{ident,choice['id']}
+                choice['bookMentions']=identity.book_candidate(p,cards[choice['id']],rivals,book_text)
         signature = store.digest([p,card,choices,dest,detail['revision'],detail['collection']])
         groups.append(dict(id=ident, name=p['name'], card=card, choices=choices, target=dest,
             contextual=False, issues=sorted(issues), differences=[], links=[], rows=[ident], etag=signature,

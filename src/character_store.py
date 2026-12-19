@@ -12,7 +12,7 @@ import shared_glossary
 from terminology import TerminologyManager
 
 
-VERSION = 12
+VERSION = 13
 BOOK_GRAMMAR = ("agreement", "number", "pronouns")
 GRAMMAR = ('identity', 'pronouns', 'agreement', 'number')
 FIELDS = (*GRAMMAR, 'address')

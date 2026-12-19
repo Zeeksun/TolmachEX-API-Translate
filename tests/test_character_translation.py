@@ -251,7 +251,8 @@ def test_dense_scene_and_pronoun_evidence_do_not_reveal_names():
     hints,refs=scene.select(0,text,'','')
     assert len(refs)==7 and 'Secret Identity' not in hints
     assert all(any(k=='agreement' for _,k in r['facts']) for r in refs)
-    assert scene.select(0,text,'x'*8500,'')==('',[])
+    assert scene.select(0,text,'x'*8500,'')==(hints,refs)
+    assert 'Secret Identity' not in scene.select(0,text)[0]
 
 
 def test_dense_scene_keeps_long_agreement_with_spare_context():
@@ -263,7 +264,8 @@ def test_dense_scene_keeps_long_agreement_with_spare_context():
     snapshot={'cards':cards,'canonical':{},'textHash':store.digest([text])}
     new=context.Scenes({**snapshot,'rules':context.RULE_VERSION},[text],[text],[0])
     assert len(new.select(0,text,'','')[1])==len(names)
-    assert new.select(0,text,'x'*8500,'')==('',[])
+    assert len(new.select(0,text,'x'*8500,'')[1])==len(names)
+    assert new.select(0,text)[0].count('"agreement"')==len(names)
     three=context.Scenes({**snapshot,'rules':context.RULE_VERSION,'cards':cards[:3]},[text],[text],[0])
     assert len(three.select(0,text,'','')[1])==3
 

@@ -161,7 +161,7 @@ def decide_witness(conn,book,shared,data):
     group=next((g for g in groups if g['id']==data.get('proposal') and g['etag']==data.get('etag')),None)
     if not group:
         raise store.CharacterError('stale',409)
-    question=next((q for q in group.get('questions',[])+group.get('disputes',[])
+    question=next((q for q in group.get('questions',[])+group.get('disputes',[])+group.get('extraProofs',[])
                    if q['witness']==data.get('witness')),None)
     card=next((c for c in detail['cards'] if c['id']==group['target'] and not c.get('inherited')),None)
     if not question or not card:
@@ -189,6 +189,8 @@ def decide_witness(conn,book,shared,data):
         anchor={k:question[k] for k in ('chapter','offset','quote')}
         previous=card['facts'].get(field)
         effect,value=witness_effect(question,previous,detail['chapterCount'])
+        if question.get('proofOnly') and (effect!='proof' or field in card.get('muted',[])):
+            raise store.CharacterError('stale',409)
         if effect=='conflict':
             raise store.CharacterError('different_'+field,409)
         if effect=='extend':
@@ -196,9 +198,9 @@ def decide_witness(conn,book,shared,data):
         elif effect=='new':
             card['facts'][field]={'value':value,'scope':'book'}
         prior=card.get('common',{}).get('facts',{}).get(field)
-        if prior and not character_publish.covers(field,prior['value'],value):
+        if effect!='proof' and prior and not character_publish.covers(field,prior['value'],value):
             card['facts'][field]['override']=True
-        if field in card.get('muted',[]):
+        if effect!='proof' and field in card.get('muted',[]):
             card['muted'].remove(field)
         evidence=dict(anchor,field=field)
         if evidence not in card['evidence']:
@@ -211,7 +213,8 @@ def decide_witness(conn,book,shared,data):
         conn.execute('DELETE FROM character_verify_marks WHERE card=?',(card['id'],))
     conn.execute('INSERT INTO character_witness_decisions VALUES(?,?,?,?)',
                  (job['id'],group['id'],question['witness'],decision))
-    if len(group['questions'])+len(group.get('disputes',[]))==1 and not group['otherIssues']:
+    if (len(group['questions'])+len(group.get('disputes',[]))+len(group.get('extraProofs',[]))==1
+            and not group['otherIssues']):
         conn.execute("UPDATE character_proposals SET state='accepted' WHERE id=? AND job=?",
                      (group['id'],job['id']))
     conn.execute('UPDATE character_books SET revision=revision+1 WHERE id=?',(book,))
@@ -351,7 +354,8 @@ def routes(api,db_path,key_lookup,shutdown):
                     attach_questions(conn,job['id'],groups)
                 for group in groups:
                     group.pop('previous',None)
-                    group['recheck']='unresolved' in group['issues'] and 'observations' in group
+                    group['expanded']='unresolved' in group['issues'] and 'observations' in group
+                    group['recheck']=group['expanded'] and not group.get('optionalOnly')
                     group.pop('rows',None)
                     advice=conn.execute('SELECT body FROM character_advice WHERE job=? AND signature=?',(job['id'],group['adviceKey'])).fetchone()
                     group['advice']=json.loads(advice[0]) if advice and advice[0] else None
@@ -361,7 +365,7 @@ def routes(api,db_path,key_lookup,shutdown):
                 groups=[]
             marks={i:stored==store.digest(json.loads(body)) for i,stored,body in conn.execute(
                 'SELECT m.card,m.body_hash,c.body FROM character_verify_marks m JOIN character_cards c ON c.id=m.card WHERE m.book=?',(book_id,))}
-            partial={g['target'] or g['id'] for g in groups}
+            partial={g['target'] or g['id'] for g in groups if not g.get('optionalOnly')}
             for card in detail['cards']:
                 if card['id'] in marks:
                     card['verified']=marks[card['id']]

@@ -61,7 +61,7 @@ def progress(conn,path,run):
     state=prep.effective_state(path,run['book'],run)
     profile=json.loads(run['profile'])
     return dict(job=run['id'],state=state,stage='waiting' if any(r[0]=='sent' for r in packets) else 'consolidating',
-                done=sum(r[0] in ('accepted','partial','needs_retry') for r in packets),total=len(packets),checked=checked,
+                done=sum(r[0] in ('accepted','partial') for r in packets),total=len(packets),checked=checked,
                 model=profile['model'],provider=profile['provider'],effort=profile.get('effort'),mode=profile.get('mode'),elapsed=max(0,(run['stopped'] or int(time.time()))-run['started']),
                 reason=prep.stop_reason(run,state),uncertain=state=='interrupted' and any(r[0]=='sent' for r in packets),
                 input=sum(u['input_tokens'] for u in usage if type(u.get('input_tokens')) is int) if any(type(u.get('input_tokens')) is int for u in usage) else None,
@@ -517,7 +517,7 @@ def finalize(conn,book,shared,run,job,report,journal,confirmed,held,original):
     # The pass itself may have created the local target of an outstanding row.
     # Record that final input so an unchanged unresolved question is retried only on explicit request.
     current_signatures={}
-    if held:
+    if held or report.get('optional'):
         current=plan(conn,book,shared)
         current_signatures=current['signatures']
         conn.executemany('UPDATE character_verify_seen SET signature=? WHERE job=? AND proposal=? AND run=?',
@@ -537,11 +537,13 @@ def finalize(conn,book,shared,run,job,report,journal,confirmed,held,original):
         problems.setdefault(code,sum(d['technical']==code for d in report['decisions']))
     report['issues']=dict(problems)
     if report.get('protocol')==cast.PROTOCOL:
+        report['filteredLinks']=report['issues'].pop('identity_link',0)
         report['technicalCount']=sum(n for code,n in problems.items() if code!='identity_link')
     report['rows']={op:sum(d['action']==op for d in report['decisions']) for op in OPS if any(d['action']==op for d in report['decisions'])}
-    extra_held=any(not f['applied'] for d in report['decisions'] for f in d['grammar'])
-    state='completed_with_issues' if held or problems or extra_held else 'completed'
-    reason=next(iter(problems),'') or ('review_pending' if held or extra_held else '')
+    extra_held=any(not f['applied'] and not f.get('proofOnly') for d in report['decisions'] for f in d['grammar'])
+    actionable={k:v for k,v in problems.items() if k!='identity_link' or report.get('protocol')!=cast.PROTOCOL}
+    state='completed_with_issues' if held or actionable or extra_held else 'completed'
+    reason=next(iter(actionable),'') or ('review_pending' if held or extra_held else '')
     for decision in report['decisions']:
         if decision['action'] in ('reject','defer'):
             prep.LOG.info('Character verification decision run=%s project=%s row=%s evidence=%s action=%s reason=%s',
@@ -604,8 +606,12 @@ def raw_answers(conn,run,seq,packet,batch):
     return {},{}
 
 
+def repeat_mode(profile):
+    return 'expanded' if profile.get('mode')=='expanded' else profile.get('mode')=='unresolved'
+
+
 def inputs(conn,book,shared,only,profile):
-    planned=plan(conn,book,shared,only,profile.get('mode')=='unresolved')
+    planned=plan(conn,book,shared,only,repeat_mode(profile))
     old=latest(conn,book,planned['collection'])
     packets=[]
     if old and old['profile']==store.dump(profile) and old['state']!='undone':
@@ -618,7 +624,6 @@ def inputs(conn,book,shared,only,profile):
         if part.get('version')==2:
             return store.digest(part)
         return row['id']
-    retry=None
     reviewed=dict(conn.execute('SELECT proposal,signature FROM character_verify_seen WHERE run=?',(old['id'],))) if old else {}
     local_packets={}
     def collect(packet,batch,source_run,seen):
@@ -650,8 +655,6 @@ def inputs(conn,book,shared,only,profile):
                 parts=json.loads(pkt['payload'])
                 if any(r['id'] in planned['signatures'] and cache_key(r,p) not in reusable for p in parts for r in p['rows']):
                     collect(pkt,parts,prior,{})
-                    if not retry and pkt['state']=='sent':
-                        retry=prior['id']
     # Resume precisely the same set of requests and the same verification profile.
     same=bool(old and old['state'] not in FINISHED and packets and
               old['signature']==store.digest([planned['stamp'],saved,profile]) and
@@ -679,13 +682,33 @@ def inputs(conn,book,shared,only,profile):
             ids={r['id']:cache_key(r,p) for p in batch for r in p['rows']}
             if all(k in reusable for k in ids.values()):
                 available[seq]=({i:reusable[k] for i,k in ids.items()},{})
-    # An abandoned send stays visible even after taking the local-only recovery path.
-    if old and old['state']!='undone':
-        for encoded, in conn.execute("SELECT payload FROM character_verify_packets WHERE run=? AND state IN ('unknown','sent')",(old['id'],)):
-            if any(r['id'] in planned['signatures'] for part in json.loads(encoded) for r in part['rows']):
-                retry=old['id']
+    # Changing provider, effort, or the most recent run does not settle an outstanding POST.
+    def ids_in(batch):
+        return {r['id'] for part in batch for r in part['rows']}
+    wanted={seq:ids_in(batch) for seq,batch in enumerate(planned['packets']) if seq not in available}
+    uncertain={}
+    for rid,seq,payload in conn.execute("""SELECT p.run,p.seq,p.payload FROM character_verify_packets p
+            JOIN character_verifications v ON p.run=v.id WHERE v.book=? AND v.collection=?
+            AND v.extraction=? AND p.state IN ('unknown','sent')""",(book,planned['collection'],planned['job'])):
+        group=ids_in(json.loads(payload))
+        if any(group & ids for ids in wanted.values()):
+            uncertain[rid,seq]=group
+    runs={rid for rid,_ in uncertain}
+    retry=next(iter(runs)) if len(runs)==1 else store.digest(sorted(uncertain)) if runs else None
+    blocked={i for i,ids in wanted.items() if any(ids & group for group in uncertain.values())}
+    # Continue an incomplete pass with new settings without repurchasing its answered projects.
+    completed=set()
+    if (old and old['state']!='undone' and old['extraction']==planned['job'] and
+            bool(repeat_mode(json.loads(old['profile'])))==bool(repeat_mode(profile))):
+        prior=list(conn.execute("SELECT state,payload FROM character_verify_packets WHERE run=?",(old['id'],)))
+        if any(state in ('pending','sent','needs_retry','unknown','skipped') for state,_ in prior):
+            for state,encoded in prior:
+                if state in ('accepted','partial','received','skipped'):
+                    completed.update(ids_in(json.loads(encoded)))
+    planned.update(blocked=blocked,uncertain=uncertain,
+                   answered={i for i,ids in wanted.items() if ids & completed}-blocked)
     signature=store.digest([planned['stamp'],planned['packets'],profile])
-    token=store.digest([signature,sorted(available),old['id'] if old else '',retry])
+    token=store.digest([signature,sorted(available),old['id'] if old else '',sorted(uncertain),sorted(planned['answered'])])
     return planned,old,same,available,signature,token,retry
 
 
@@ -702,8 +725,12 @@ def start(path,book,shared,body,profile,generate,shutdown):
             planned,old,same,available,signature,token,retry=inputs(conn,book,shared,body.get('only'),profile)
             if planned['collection']!=body.get('collection') or token!=body.get('stamp') or not planned['packets']:
                 raise ERROR('stale',409)
-            if not local and retry and body.get('retry')!=retry:
+            safe=body.get('continueOnly') is True
+            if not local and not safe and retry and body.get('retry')!=retry:
                 raise ERROR('retry_decision',409)
+            planned['skip']=(planned['blocked']|planned['answered']) if safe else set()
+            if safe and not local and len(planned['skip'])+len(available)>=len(planned['packets']):
+                raise ERROR('nothing_saved',409)
             if local and not available:
                 raise ERROR('nothing_saved',409)
             if same:
@@ -752,10 +779,15 @@ def work(path,book,shared,run,planned,only,generate,guard,shutdown):
                 pkt=conn.execute('SELECT * FROM character_verify_packets WHERE run=? AND seq=?',(run,seq)).fetchone()
                 if pkt['state'] in ('accepted','partial'):
                     continue
-                if generate is None:
-                    state='unknown' if pkt['state']=='sent' else 'needs_retry'
+                if generate is None or seq in planned.get('skip',()):
+                    state=('unknown' if pkt['state'] in ('sent','unknown') else
+                           'skipped' if seq in planned.get('answered',()) else 'needs_retry')
                     conn.execute('UPDATE character_verify_packets SET state=? WHERE run=? AND seq=?',(state,run,seq))
                     continue
+                sending={r['id'] for part in batch for r in part['rows']}
+                for (rid,prior),group in planned.get('uncertain',{}).items():
+                    if group<=sending:
+                        conn.execute("UPDATE character_verify_packets SET state='acknowledged' WHERE run=? AND seq=? AND state IN ('unknown','sent')",(rid,prior))
                 conn.execute("UPDATE character_verify_packets SET state='sent' WHERE run=? AND seq=?",(run,seq))
             stage='transport'
             token=prep.PACKET.set(f'run={run} packet={seq+1}')
@@ -805,7 +837,7 @@ def work(path,book,shared,run,planned,only,generate,guard,shutdown):
             conn.execute('BEGIN IMMEDIATE')
             if paused(conn,run,shutdown):
                 return
-            if plan(conn,book,shared,only,profile.get('mode')=='unresolved')['stamp']!=planned['stamp']:
+            if plan(conn,book,shared,only,repeat_mode(profile))['stamp']!=planned['stamp']:
                 raise ERROR('stale',409)
             parts=[]
             for pkt in conn.execute('SELECT * FROM character_verify_packets WHERE run=? ORDER BY seq',(run,)):
