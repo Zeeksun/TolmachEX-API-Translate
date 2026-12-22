@@ -608,6 +608,7 @@
   "home.no_open_chunks_need_review_switch": "No open chunks need review. Switch to All chunks to inspect resolved and unflagged text.",
   "home.chunk": "Chunk {value1}",
   "home.open": "Open",
+  "home.review_open": "Open",
   "home.resolved": "Resolved",
   "home.apply": "Apply",
   "home.apply_proposed_fix": "Apply proposed fix {value1}",

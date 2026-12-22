@@ -60,9 +60,9 @@ Le délai de lecture de l’API des fiches concerne uniquement leur vérificatio
 
 La préparation regroupe les noms récurrents et propose des traductions. Ouvrez la proposition enregistrée si un glossaire existe déjà. Comparez les variantes et corrigez les noms avant de démarrer. La progression par API dépend du texte et des réglages.
 
-- `exact` — Utilisez la lettre du texte cible lettre par lettre. Idéal pour les étiquettes fixes. Les vérifications de delta terminologique contrôlent ces entrées de manière déterministe.
-- `inflectable` — Conservez la traduction agréée mais permettez les terminaisons grammaticales. C'est le mode normal pour les noms.
-- `preferred` — Utilisez la traduction là où elle convient ; le modèle peut choisir une autre forme lorsque le contexte l'exige.
+- `exact` — Conservez la graphie exacte du glossaire, par exemple pour les codes et les libellés fixes. Le contrôle terminologique signale les écarts.
+- `inflectable` — Gardez la traduction convenue en adaptant les terminaisons à la phrase. Ce mode convient généralement aux noms.
+- `preferred` — Privilégiez la traduction proposée quand elle convient. Le modèle peut choisir une autre formulation selon le contexte.
 
 ```text
 L-04 => Л-04 | exact
@@ -104,9 +104,9 @@ La préparation via une API personnalisée enregistre localement chaque passage 
 
 ## Révision et exportation
 
-Dans l'Espace de révision, commencez par **Besoin de révision**. Comparez le Texte source, le Brouillon et le Final modifiable. Appliquez les corrections manuellement ou appuyez sur **Révision automatique du segment** pour laisser le fournisseur cloud configuré choisir d'appliquer ou de conserver la modification et enregistrer ce segment. **Révision automatique de tous** fait passer un fournisseur au-dessus de chaque segment ouvert avec les corrections applicables. Vous pouvez également générer deux ou trois alternatives et choisir explicitement l'une d'elles.
+Dans l’espace de révision, sélectionnez **Besoin de révision**. Comparez la source, le brouillon et le texte final. Corrigez le texte à la main ou choisissez **Réviser automatiquement le segment**. Le fournisseur décide des corrections à retenir et le logiciel enregistre aussitôt le résultat. Le bouton **Tout réviser automatiquement (API)** traite tous les segments en attente qui ont des corrections applicables. Vous pouvez aussi générer deux ou trois variantes et en choisir une.
 
-Les tests de vérification de qualité s'exécutent uniquement lorsque vous appuyez sur leur flèche. Résolvez les constats bloquants, enregistrez toutes les modifications manuelles, puis utilisez Copie, TXT, PDF ou EPUB. Les traductions récentes restent dans les archives locales et peuvent être ouvertes, poursuivies, réessayées, téléchargées ou supprimées.
+Dans le contrôle qualité, cliquez sur la flèche de chaque vérification à lancer. Corrigez les erreurs importantes et enregistrez les modifications. Copiez le texte ou exportez-le au format TXT, PDF ou EPUB. Dans les archives locales, vous pouvez ouvrir, reprendre, télécharger ou supprimer une traduction.
 
 ![Espace de révision](assets/screenshots/04-review-editor.jpg)
 

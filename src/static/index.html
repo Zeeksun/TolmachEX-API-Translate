@@ -3204,7 +3204,7 @@
                 const state = document.createElement('span');
                 const resolved = chunk.review_status === 'resolved';
                 state.className = `review-chunk-state${resolved ? ' is-resolved' : ''}`;
-                i18n.write(state, resolved ? i18n.message("home.resolved") : i18n.message("home.open"));
+                i18n.write(state, resolved ? i18n.message("home.resolved") : i18n.message("home.review_open"));
 
                 row.append(name, reason, state);
                 list.appendChild(row);

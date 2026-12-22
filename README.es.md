@@ -60,9 +60,9 @@ El tiempo de espera de la API de verificación de fichas solo afecta a esa tarea
 
 La preparación agrupa nombres repetidos y sugiere traducciones. Abre la propuesta guardada si ya hay un glosario. Compara alternativas y corrige nombres antes de empezar. El progreso de la API está ligado al original y la configuración.
 
-- `exact` — Usa la letra del texto objetivo letra por letra. Lo mejor para etiquetas fijas. Las comprobaciones de delta de terminología verifican estas entradas de forma determinista.
-- `inflectable` — Mantén la representación acordada pero permite las terminaciones gramaticales. Este es el modo normal para nombres.
-- `preferred` — Usa la representación donde encaje; el modelo puede elegir otra forma cuando el contexto lo requiera.
+- `exact` — Conserve la grafía exacta del glosario. Es útil para códigos y etiquetas fijas. La comprobación de terminología detecta las variantes que no coinciden.
+- `inflectable` — Mantenga la traducción acordada y adapte las terminaciones a la gramática de la frase. Es la opción habitual para los nombres.
+- `preferred` — Use la traducción propuesta si encaja en la frase. El modelo puede elegir otra forma según el contexto.
 
 ```text
 L-04 => Л-04 | exact
@@ -104,9 +104,9 @@ La preparación con una API personalizada guarda localmente cada fragmento verif
 
 ## Revisar y exportar
 
-En la mesa de revisión, comience con **Necesita revisión**. Compare el Original, el Borrador y el Final editable. Aplique correcciones manualmente o presione **Revisar fragmento automáticamente** para que el proveedor en la nube configurado decida aplicar o mantener y guarde ese fragmento. **Revisar todo automáticamente** hace que un proveedor revise cada fragmento abierto con correcciones aplicables. También puede generar dos o tres alternativas y elegir explícitamente una.
+En la mesa de revisión, elija **Necesita revisión**. Compare el original, el borrador y el texto final. Corrija el texto a mano o pulse **Revisar fragmento automáticamente**. El proveedor decide qué cambios aceptar y el programa guarda el resultado de inmediato. Con **Revisar todo automáticamente (API)** se revisan todos los fragmentos pendientes que tengan correcciones aplicables. También puede generar dos o tres alternativas y elegir una.
 
-Las pruebas de Control de calidad solo se ejecutan cuando presiona su flecha. Resuelva los hallazgos bloqueantes, guarde cualquier edición manual y luego use Copiar, TXT, PDF o EPUB. Las traducciones recientes permanecen en el Archivo local y pueden abrirse, continuar, reintentarse, descargarse o eliminarse.
+En Control de calidad, pulse la flecha junto a cada prueba que quiera ejecutar. Resuelva los problemas graves y guarde los cambios. Copie el texto o expórtelo en TXT, PDF o EPUB. En el archivo local puede abrir, continuar, descargar o eliminar las traducciones guardadas.
 
 ![Mesa de revisión](assets/screenshots/04-review-editor.jpg)
 

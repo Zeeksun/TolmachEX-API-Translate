@@ -445,6 +445,16 @@ def test_catalog_keys_and_parameters(code):
             assert all(name in text for name in PROTECTED.findall(source)), key
 
 
+def test_review_walkthrough_names_the_actual_controls():
+    # Matching keys and placeholders alone cannot detect shifted button labels.
+    for code in LANGUAGES:
+        strings = catalog(code)
+        walkthrough = strings['guide.in_review_desk_start_with_needs']
+        for key in ('home.needs_review', 'home.review_chunk_automatically', 'home.review_all_automatically'):
+            assert strings[key].removesuffix(' (API)') in walkthrough, (code, key)
+        assert strings['home.save_final'] in strings['guide.apply_changes_one_finding_apply_proposed'], code
+
+
 def test_static_labels_match_the_initial_translation_guard():
     """i18n.paint leaves changed labels alone to avoid overwriting live data."""
     english = catalog('en')
