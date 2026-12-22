@@ -80,7 +80,9 @@ def select_release(releases, current=APP_VERSION):
         version = version_tuple(tag)
         if version is None or version <= newest:
             continue
-        name = archive_name(tag) + '.zip'
+        # v1.0 shipped before the archive gained a patch component. The
+        # next two-part tag, v1.1, already used v1.1.0 in its filename.
+        name = 'TolmachEX-v1.0-Windows-x64-Portable.zip' if tag == 'v1.0' else archive_name(tag) + '.zip'
         url = f'{DOWNLOADS}{tag}/{name}'
         assets = item.get('assets')
         for asset in assets if isinstance(assets, list) else ():

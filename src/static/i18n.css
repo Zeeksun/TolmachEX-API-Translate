@@ -35,6 +35,19 @@
     min-width: 0;
 }
 
+:is(button, a, summary, select, input, textarea):focus-visible {
+    outline: 2px solid var(--accent, Highlight);
+    outline-offset: 2px;
+}
+.app-topbar .local-status > * { max-width: 100%; overflow-wrap: anywhere; }
+:is(dialog, [role="status"], [role="alert"], .form-hint) { overflow-wrap: anywhere; }
+dialog { max-inline-size: calc(100vw - 24px); max-block-size: calc(100vh - 24px); }
+dialog :is(button, input, select, textarea) { min-inline-size: 0; max-inline-size: 100%; }
+@media (max-width: 720px) {
+    .app-topbar .local-status { letter-spacing: normal; row-gap: 10px; }
+    .app-topbar .brand { letter-spacing: .04em; }
+}
+
 .language-picker {
     position: relative;
     flex: none;

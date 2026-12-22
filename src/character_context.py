@@ -8,7 +8,7 @@ from glossary_progress import GlossaryProgress, ProgressError
 
 from character_store import attach_overlays, CharacterError, book_row, collection, digest, dump, load_cards, register, shared_cards
 
-RULE_VERSION = 10
+RULE_VERSION = 11
 OVERRIDE_PRIORITY = 7
 SHORT_HEADER = ('Use these genders for verbs and actions, including dialogue tags. '
                 'Distinguish speaker, addressee and subject. Preserve who is addressed. Never reveal identities.\n')
@@ -260,6 +260,8 @@ def render_block(cards, refs):
     rows = []
     for ref in refs:
         row = {'mention':ref['forms'][0]}
+        if 'occurrence' in ref:
+            row['only occurrence in current text (1-based)'] = ref['occurrence']
         for card_id, field in ref['facts']:
             row[field] = cards[card_id]['facts'][field]['value']
             if ref.get('compact') and field=='agreement':
@@ -383,6 +385,7 @@ class Scenes:
         # Merge owners at a specific source occurrence before eliminating overlaps.
         # A bare surname cannot claim part of someone else's full name.
         claims=defaultdict(set)
+        callsigns=set()
         for root,group in self.groups.items():
             for card in group:
                 for item in card.get('scopedForms',[]):
@@ -397,6 +400,8 @@ class Scenes:
                         if item['scope']=='chapter' or (start>=0 and item['offset']<=start+m.start()
                                 and start+m.end()<=item['offset']+len(item['quote'])):
                             owners.add(root)
+                            if item['kind']=='callsign' and item['scope']=='passage':
+                                callsigns.add(span)
         if scoped_names:
             for pos,size,form,owners in hits:
                 claims[pos,size,form].update(owners)
@@ -445,6 +450,19 @@ class Scenes:
                 for owner in ids:
                     skipped(owner,'ambiguous',form=form)
         ambiguous={f for f,owners in scoped_owners.items() if len(owners)>1}
+        # A transferred callsign can also designate the label itself. Restrict
+        # the hint to the single proven occurrence, counting the current chunk
+        # only. Never choose between competing people or expose the quotation.
+        positions={}
+        for key in list(ambiguous):
+            owners=scoped_owners[key]
+            if None not in owners or len(owners)!=2 or key in self.owners:
+                continue
+            spans=sorted(span for span in claims if span[2].casefold()==key)
+            bound=[span for span in spans if claims[span]]
+            if len(bound)==1 and bound[0] in callsigns and len(claims[bound[0]])==1:
+                positions[key]=spans.index(bound[0])+1
+                ambiguous.remove(key)
         if ambiguous:
             for root,forms in matches.items():
                 for f in forms:
@@ -461,7 +479,7 @@ class Scenes:
                 if len(q['quote']) <= 80:
                     anchored[(q['offset'],q['quote'])].add(root)
         for (_,visible), ids in anchored.items():
-            if len(ids) == 1:
+            if len(ids) == 1 and visible.casefold() not in ambiguous and visible.casefold() not in positions:
                 root = next(iter(ids))
                 if not matches[root]:
                     matches[root].append(visible)
@@ -536,10 +554,9 @@ class Scenes:
                     row[field]=next(iter(values[field]))
                 elif values[field]:
                     skipped(root,'conflict',field)
-        rows, evidence = [], []
+        evidence = []
         for root, forms, _, sources, row in candidates:
             if row:
-                rows.append(dump(row))
                 recorded = [forms[0]]
                 evidence.append({'character':root, 'forms':recorded,
                                  'facts':[source for k in row for source in sources.get(k,[])]})
@@ -562,11 +579,13 @@ class Scenes:
                 seen.add(key)
                 if re.search(r'(?<!\w)'+re.escape(key)+r'(?!\w)',forms[0].casefold()):
                     continue
-                line = dump({'mention':form, **grammar})
-                rows.append(line)
                 evidence.append({'character':root,'forms':[form],
                                  'facts':[source for k in grammar for source in sources[k]]})
-        block=SHORT_HEADER+'\n'.join(rows) if rows else ''
+        for ref in evidence:
+            key=ref['forms'][0].casefold()
+            if key in positions:
+                ref['occurrence']=positions[key]
+        block=render_block(self.cards,evidence)
         if trace is not None:
             trace['used']=len(block.encode())
         return block, evidence

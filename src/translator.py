@@ -393,7 +393,7 @@ def with_error_handling(f: Callable):
             return f(*args, **kwargs)
         except character_store.CharacterError as e:
             return jsonify(error_code=e.code, error={
-                'legacy_snapshot': 'This beta snapshot contains retired descriptions. Keep the existing translation and start a new job from its source, or continue in the previous beta with its pre-migration backup.',
+                'legacy_snapshot': 'This job uses an older character format. Keep the saved translation and start a new job from the source.',
                 'none': 'No character cards are ready. Disable character cards to translate without them.',
                 'stale': 'Character references changed. Review the current selection and start again.',
                 'locked': 'An active translation is using these character references.',
@@ -3058,7 +3058,7 @@ class BookTranslator(QualityTests):
             return translated, None
 
         if not self.character_receipt:
-            logger.api_logger.debug(f"Stage 1 prompt ({self.model_name}):\n{prompt}")
+            logger.api_logger.debug("Stage 1 prompt length: %d characters", len(prompt))
         payload = self._ollama_payload(prompt, temperature=temperature,
             num_ctx=self.translation_window.tokens if self.translation_window else 8192)
         monitor.set_active_model(self.model_name)
@@ -3811,10 +3811,7 @@ class BookTranslator(QualityTests):
                 # guard runs on this one, so it is named for what it is rather
                 # than for a guard that refused it.
                 cls._drop(dropped, 'span not in draft')
-                logger.translation_logger.info(
-                    "Stage 2 dropped a reported error whose span is not in the "
-                    "draft: %r", span[:80],
-                )
+                logger.translation_logger.info("Stage 2 dropped a proposed edit: span not in draft")
                 continue
             if span in seen:
                 # Deliberately not counted. The first report of this span is
@@ -3833,17 +3830,11 @@ class BookTranslator(QualityTests):
 
             if original_text and cls._is_source_copy(replacement, original_text):
                 cls._drop(dropped, 'source copy')
-                logger.translation_logger.info(
-                    "Stage 2 dropped a reported error whose replacement copies "
-                    "the source text: %r", replacement[:80],
-                )
+                logger.translation_logger.info("Stage 2 dropped a proposed edit: source copy")
                 continue
             if source_lang and cls._is_in_source_language(replacement, source_lang):
                 cls._drop(dropped, 'source language')
-                logger.translation_logger.info(
-                    "Stage 2 dropped a reported error whose replacement is "
-                    "written in %s: %r", source_lang, replacement[:80],
-                )
+                logger.translation_logger.info("Stage 2 dropped a proposed edit: source language")
                 continue
             if (
                 original_text
@@ -3856,25 +3847,15 @@ class BookTranslator(QualityTests):
                 # of these in a row ("ELLE" => "New York"), each of them a
                 # single word and so invisible to the run check above.
                 cls._drop(dropped, 'source word')
-                logger.translation_logger.info(
-                    "Stage 2 dropped a %s error whose replacement is a source "
-                    "word rather than a rendering: %r", error_type, replacement[:80],
-                )
+                logger.translation_logger.info("Stage 2 dropped a proposed edit: source word")
                 continue
             if cls._shrinks_to_nothing(span, replacement):
                 cls._drop(dropped, 'deletes text')
-                logger.translation_logger.info(
-                    "Stage 2 dropped a reported error that would delete text: "
-                    "%r => %r", span[:60], replacement[:60],
-                )
+                logger.translation_logger.info("Stage 2 dropped a proposed edit: deletes text")
                 continue
             if cls._repeats_the_draft(replacement, draft_translation, span):
                 cls._drop(dropped, 'repeats the draft')
-                logger.translation_logger.info(
-                    "Stage 2 dropped a reported error whose replacement repeats "
-                    "the text after its span, which would print it twice: %r",
-                    replacement[:80],
-                )
+                logger.translation_logger.info("Stage 2 dropped a proposed edit: repeats the draft")
                 continue
 
             seen.add(span)
@@ -5993,7 +5974,7 @@ def read_uploaded_book(file, source_lang: Optional[str] = None, *, upload_folder
             except Exception as e:
                 # pypdf's own errors name internal objects, so the message the
                 # user gets is the one thing worth adding to it.
-                logger.app_logger.error('Failed to read PDF %s: %s', filename, e)
+                logger.app_logger.error('Failed to read PDF: %s', type(e).__name__)
                 raise UploadError(f'Could not read this PDF: {e}')
             if not text.strip():
                 raise UploadError(
@@ -6011,7 +5992,7 @@ def read_uploaded_book(file, source_lang: Optional[str] = None, *, upload_folder
             try:
                 text, chapters, book_title, book_author = extract_docx_book(filepath)
             except Exception as e:
-                logger.app_logger.error('Failed to read DOCX %s: %s', filename, e)
+                logger.app_logger.error('Failed to read DOCX: %s', type(e).__name__)
                 raise UploadError(f'Could not read this DOCX: {e}')
             if not text.strip():
                 raise UploadError('No text could be extracted from this DOCX.')
@@ -7234,10 +7215,7 @@ def rotate_logs():
     document = re.sub(r'\s+', ' ', str(payload.get('document') or '')).strip()[:120]
 
     rotated = logger.rotate()
-    logger.app_logger.info(
-        "New document loaded%s — previous log kept as *.log.1",
-        f": {document}" if document else '',
-    )
+    logger.app_logger.info("New document loaded — previous log kept as *.log.1")
     return jsonify({'rotated': rotated, 'document': document})
 
 

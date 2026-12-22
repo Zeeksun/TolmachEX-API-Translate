@@ -1,5 +1,4 @@
 """Exercise manual character snapshots through the existing Stage 1 transports."""
-from contextlib import closing
 import hashlib
 import io
 import json

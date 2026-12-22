@@ -2,6 +2,22 @@
 
 Notable changes to TolmachEX are listed below. The original Tolmach release notes are preserved in a separate section for historical reference.
 
+## [2.0.0] — 2026-12-22
+
+### New since 1.2.1
+
+- Optional character cards for books and series. Prepare names and grammatical evidence, verify automatically, recheck disputed cases and decide exceptions by hand.
+- Review which hints were selected for each draft fragment, including their origin, omissions and dispatch status. Character checks in the review editor can flag possible Russian agreement errors.
+- Review proposed glossary changes individually and compare additions with shared terms before saving. Confirmed series details can be inherited across volumes.
+- Configure reasoning effort per API profile, translation context size and card verification timeout. Resume saved preparation and distinguish unsent requests from uncertain responses.
+- Six-language guide with four walkthroughs. Improved list navigation, progress labels, dark theme contrast and small-window layout.
+
+### Fixes and migration
+
+- A single confirmed use of a transferred callsign can receive a position-specific hint. Conflicting owners remain unresolved. Model adherence still requires proofreading.
+- Improved handling of EPUB drop caps, language metadata, UTC timestamps and exact terminology. Removed text excerpts from refinement logs and full draft prompts from debug output.
+- Upgrade from 1.2.1 after backing up the whole folder. Existing book data and settings are retained. Experimental character databases require separate storage. Historical release names remain supported.
+
 ## [1.3.0-beta.17] — контекст перевода, проверка персонажей и EPUB
 
 - Контекст чернового перевода учитывает модель и подключение, предыдущий перевод, глоссарий и место для ответа. Доступны ручная настройка окна и диагностика расчёта. При нехватке места фрагмент можно разделить с сохранением границ глав и прогресса.
@@ -237,3 +253,5 @@ These entries describe upstream Tolmach releases by KazKozDev.
 [3.0.0]: https://github.com/KazKozDev/book-translator/releases/tag/v3.0.0
 [2.1.0]: https://github.com/KazKozDev/book-translator/releases/tag/v2.1.0
 [2.0.0]: https://github.com/KazKozDev/book-translator/releases/tag/v2.0.0
+
+[2.0.0]: https://github.com/Zeeksun/TolmachEX-API-Translate/releases/tag/v2.0.0

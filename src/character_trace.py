@@ -114,7 +114,8 @@ def inspect(conn, job):
                 facts.append(dict(field=k,value=f['value'],origin=origin,start=f.get('from'),end=f.get('to'),
                                   passage=bool(f.get('spans')),scope=f.get('scope'),author=f.get('author'),
                                   seriesId=f.get('seriesId',cid if card.get('inherited') else None)))
-            item['included'].append(dict(id=ref['character'],form=ref['forms'][0],facts=facts))
+            item['included'].append(dict(id=ref['character'],form=ref['forms'][0],facts=facts,
+                                         occurrence=ref.get('occurrence')))
     return dict(rules=snap['rules'],stamp=stamp[:12],chunks=items,
                 names={k:c['name'] for k,c in cards.items() if not c.get('parent')},
                 summary=summary(conn,job))

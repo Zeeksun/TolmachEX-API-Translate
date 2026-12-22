@@ -370,6 +370,7 @@ function bookCardsPanel({request, scope, edit, refresh}) {
             button.append(el('small',[...status.map(tr),...grammar,...forms.slice(0,3)].filter(Boolean).join(' · ')));
             button.onclick=()=>show(g,c,pending);list.append(button);
         }
+        by('bookCardCount').textContent=all.length?i18n.t('cards.showCount',{visible:list.children.length,total:all.length}):'';
         if(!list.children.length)list.append(el('p',tr(all.length?'noMatch':'empty')));
         by('acceptBookCards').hidden=!groups.some(g=>!g.issues.length);
         by('acceptBookCards').disabled=overview?.locked || by('acceptBookCards').hidden;

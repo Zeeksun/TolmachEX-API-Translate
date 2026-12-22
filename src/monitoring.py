@@ -32,6 +32,17 @@ import psutil
 LOG_FOLDER = os.environ.get('TOLMACH_LOG_DIR', 'logs')
 
 
+class DiagnosticFormatter(logging.Formatter):
+    """Also redact credentials if a network library echoes a URL or headers."""
+    _credential = re.compile(
+        r"""(?ix)(\b(?:authorization|x-api-key|api[-_]?key|access_token|token|key)\b["']?\s*[:=]\s*"""
+        r"""["']?(?:bearer\s+)?|\bbearer\s+)[^&\s,;'"\]}]+"""
+    )
+
+    def format(self, record):
+        return self._credential.sub(r'\1[redacted]', super().format(record))
+
+
 class AppLogger:
     def __init__(self, log_dir):
         self.log_dir = log_dir
@@ -54,9 +65,7 @@ class AppLogger:
 
     def _setup_logger(self, name, log_file):
         logger = logging.getLogger(name)
-        # LOG_LEVEL=DEBUG turns on the verbose records that are too noisy for a
-        # normal run — notably the full prompt sent to the model for every
-        # chunk, which is how you check what a model actually received.
+        # Record diagnostics without persisting book passages or prompts.
         logger.setLevel(os.environ.get('LOG_LEVEL', 'INFO').upper())
         if logger.handlers:
             return logger
@@ -68,7 +77,7 @@ class AppLogger:
             encoding='utf-8'
         )
         
-        formatter = logging.Formatter(
+        formatter = DiagnosticFormatter(
             '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
         )
         handler.setFormatter(formatter)

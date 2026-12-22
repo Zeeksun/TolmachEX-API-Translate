@@ -49,6 +49,12 @@ def test_stable_release_selection_uses_numeric_versions_and_exact_assets():
     assert updates.version_tuple('v1.2.10') > updates.version_tuple('1.2.9')
     assert updates.version_tuple('v1.2') == updates.version_tuple('1.2.0')
     assert updates.version_tuple('v1.1') < updates.version_tuple('v1.1.1')
+    first = release('v1.0')
+    original = 'TolmachEX-v1.0-Windows-x64-Portable.zip'
+    first['assets'][0].update(name=original, browser_download_url=f'{updates.DOWNLOADS}v1.0/{original}')
+    assert updates.select_release([first], '0.9.0').name == original
+    assert updates.select_release([release('v1.1')], '1.0.1').name == 'TolmachEX-v1.1.0-Windows-x64-Portable.zip'
+    assert updates.select_release([release('v2.0.0')], '1.2.1').tag == 'v2.0.0'
 
 
 def test_private_beta_isolated_from_stable_updates(tmp_path, monkeypatch):
@@ -77,11 +83,11 @@ def test_release_api_is_public_and_paginates_without_following_external_urls():
             response = io.BytesIO(json.dumps([release('v3.0.0', prerelease=True)]).encode())
             response.headers = {'Link': '<https://ignored.invalid>; rel="next"'}
         else:
-            response = io.BytesIO(json.dumps([release()]).encode())
+            response = io.BytesIO(json.dumps([release('v2.10.0')]).encode())
             response.headers = {}
         return response
 
-    assert updates.check_release(fake_open).tag == 'v1.10.0'
+    assert updates.check_release(fake_open).tag == 'v2.10.0'
     assert calls == [f'{updates.RELEASES}?per_page=100&page={page}' for page in [1, 2]]
 
 
@@ -131,7 +137,7 @@ def test_extract_complete_archive_and_enforce_package_version(tmp_path):
             content = ("const TOLMACHEX_VERSION = '1.9.0';"
                        if name == updates.PACKAGE_VERSION else name)
             package.writestr(prefix + name, content)
-    info = updates.select_release([release('v1.10.0', body=path.read_bytes())])
+    info = updates.select_release([release('v1.10.0', body=path.read_bytes())], '1.0.1')
     with pytest.raises(updates.UpdateError, match='^archive$'):
         updates.unpack(path, tmp_path / 'mismatch', info, lambda: None)
 
@@ -167,7 +173,7 @@ def test_archive_rejects_links_and_invalid_zip(tmp_path):
 
 def test_download_checks_hash_size_cancellation_and_space(tmp_path, monkeypatch):
     payload = b'fixture archive bytes'
-    candidate = updates.select_release([release(body=payload)])
+    candidate = updates.select_release([release(body=payload)], '1.0.1')
     received = []
     path = tmp_path / 'archive.zip'
     updates.download(candidate, path, lambda: None, received.append, lambda _: io.BytesIO(payload))

@@ -5,7 +5,6 @@ import pytest
 
 import character_prepare as prep
 import character_prepare_api as extract
-import character_review_packet as packet
 import character_semantics as semantics
 import character_verify_api as api
 from test_character_database import character_project, enroll, view  # noqa:F401

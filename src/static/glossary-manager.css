@@ -58,7 +58,9 @@ button:disabled { opacity: .48; cursor: default; }
 .section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .filters { margin: 12px 0; }
 #search { flex: 1 1 245px; min-width: 0; }
-.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
+.table-wrap { max-height: 62vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; scrollbar-gutter: stable; }
+.table-wrap th { position: sticky; top: 0; z-index: 1; overflow-wrap: anywhere; }
+.table-wrap tbody tr:focus-within { background: var(--soft); }
 table { width: 100%; min-width: 640px; border-collapse: collapse; table-layout: fixed; }
 th, td { padding: 6px 7px; text-align: start; vertical-align: top; }
 th { background: var(--soft); }

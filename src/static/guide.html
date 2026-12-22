@@ -65,7 +65,7 @@
         .section-title { color: var(--faint); font-size: .74rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 
         .steps { margin-top: 16px; list-style: none; counter-reset: step; }
-        .steps li { position: relative; padding: 14px 0 14px 40px; border-bottom: 1px solid var(--line-soft); }
+        .steps li { position: relative; padding: 14px 0; padding-inline-start: 40px; border-bottom: 1px solid var(--line-soft); }
         .steps li:last-child { border-bottom: none; padding-bottom: 0; }
         .steps li::before {
             position: absolute; top: 12px; inset-inline-start: 0;
@@ -131,6 +131,22 @@
             .reference-kind { display: block; margin-top: 4px; }
             .mode-row { grid-template-columns: 1fr; gap: 6px; }
         }
+        .contents { display:flex; flex-wrap:wrap; gap:8px; padding-block:14px 2px; }
+        .contents a { background:var(--paper); color:var(--accent-dark); border:1px solid var(--line); border-radius:6px; padding:7px 12px; font-size:.86rem; }
+        .contents a:hover { border-color:currentColor; }
+        .back { display:inline-block; margin-block-start:18px; color:var(--accent-dark); font-size:.82rem; }
+        .card, #contents { scroll-margin-block-start:16px; overflow-wrap:anywhere; }
+        .card:target { border-color:var(--accent); }
+        .card :is(p, .note) { font-size:.93rem; line-height:1.65; color:var(--ink); }
+        .card .steps p { margin-top:0; }
+        .reference-head { flex-wrap:wrap; gap:5px 12px; }
+        .reference-kind { max-width:100%; color:var(--muted); }
+        .guide-columns+.guide-columns { border-top:1px solid var(--line); margin-top:24px; }
+        @media(max-width:650px) {
+            .container { padding-inline:14px; }
+            .card { padding:18px; }
+            .mode-row { grid-template-columns:1fr; gap:6px; }
+        }
     </style>
     <script>
         (function () {
@@ -160,65 +176,98 @@
             <div class="page-head">
                 <div class="eyebrow" data-i18n="nav.guide">Guide</div>
                 <h1 data-i18n="guide.translate_a_book_from_upload_to">Translate a book from upload to export</h1>
-                <p data-i18n="guide.follow_the_workflow_on_the_left">Follow the workflow on the left. Use the reference on the right when a glossary, review, or Quality Check result needs a decision.</p>
+                <p data-i18n="guide.follow_the_workflow_on_the_left">Choose a walkthrough or jump to a topic. Start with a short chapter and check the result before processing a full book.</p>
+            </div>
+
+            <nav id="contents" class="contents" data-i18n-aria-label="nav.guide">
+                <a href="#install" data-i18n="guide.install">Installation and first launch</a>
+                <a href="#book_walk" data-i18n="guide.book_walk">Your first book</a>
+                <a href="#series_walk" data-i18n="guide.series_walk">Translate a series</a>
+                <a href="#local_walk" data-i18n="guide.local_walk">Work locally with Ollama</a>
+                <a href="#api_walk" data-i18n="guide.api_walk">Translate through an external API</a>
+                <a href="#limits" data-i18n="guide.limits">Reasoning, context and timeouts</a>
+                <a href="#terminology" data-i18n="home.glossary_2">Glossary</a>
+                <a href="#cast" data-i18n="guide.cast">Prepare and verify character cards</a>
+                <a href="#recovery" data-i18n="guide.recovery">Pause, stop and recover</a>
+                <a href="#refinement" data-i18n="guide.refinement">Refine the draft</a>
+                <a href="#review" data-i18n="guide.review_and_export">Review and export</a>
+                <a href="#quality" data-i18n="guide.quality_checks">Quality checks</a>
+                <a href="#exchange" data-i18n="guide.exchange">Files, backups and privacy</a>
+                <a href="#portable-updates" data-i18n="update.guide_title">Portable updates</a>
+                <a href="#about-legal-information" data-i18n="home.about_legal_information">About &amp; Legal Information</a>
+            </nav>
+            <section class="card" id="install">
+                        <h2 data-i18n="guide.install">Installation and first launch</h2>
+                        <p data-i18n="guide.install_body">On Windows 11 x64 download the Portable ZIP and matching .sha256 file from the official release. Compare the SHA-256 hash, extract everything to a writable folder, then run TolmachEX.exe. Python is included. Install Microsoft Edge WebView2 Runtime if prompted. Select your language beside the version number.</p>
+                        <p data-i18n="guide.install_source">To run from source, install Python 3.10 or later. Run python launch.py in the project folder. For API use without Ollama, run python launch.py --external-api. The first launch needs internet access for dependencies. Allow extra disk space and memory for the local models you choose.</p>
+                        <p class="resources"><a href="https://github.com/Zeeksun/TolmachEX-API-Translate/releases/latest" target="_blank" rel="noopener">GitHub Releases</a> · <a href="https://developer.microsoft.com/microsoft-edge/webview2/" target="_blank" rel="noopener">WebView2</a> · <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a> · <a href="/settings.html" data-i18n="nav.settings">Settings</a></p>
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
+                    </section>
+            <div class="guide-columns">
+                <div class="guide-stack">
+                    <section class="card" id="book_walk">
+                        <h2 data-i18n="guide.book_walk">Your first book</h2>
+                        <ol class="steps">
+                        <li><p data-i18n="guide.book_setup">Save a model configuration using the local or API walkthrough. On Home choose languages and genre. Use Upload for TXT, EPUB, DOCX or a PDF with selectable text. Run OCR on scans first. PDF layout and images are lost. Heading 1 in DOCX marks chapters. Check the preview for missing text.</p></li>
+                        <li><p data-i18n="guide.book_prepare">Open Glossary and prepare terminology. Check names, remove false matches and add missing terms. The glossary belongs to this book and language pair. Optionally enable Character cards, prepare them and review the evidence before starting the draft.</p></li>
+                        <li><p data-i18n="guide.book_finish">Start translates the book in chunks using the approved context. Continue runs the selected refinement mode. Compare the source, draft and final text in Review, save edits, run quality checks and export TXT, PDF or EPUB. Reopen the exported book to check chapter breaks.</p></li>
+                        </ol>
+
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
+                    </section>
+
+                    <section class="card" id="series_walk">
+                        <h2 data-i18n="guide.series_walk">Translate a series</h2>
+                        <ol class="steps">
+                        <li><p data-i18n="guide.series_setup">In Glossary Manager create a shared glossary for the series and language pair. Select it on Home before preparing book one. Sync after preparation. Shared spellings take priority for matching terms. Correct the shared entry if the series spelling itself is wrong.</p></li>
+                        <li><p data-i18n="guide.series_write">Update Shared Glossary lists new entries and conflicts separately. New terms start selected. Deselect book-specific ones and decide each conflict. Preview card additions separately and confirm the transfer. The current filter does not limit the whole-book preview. Starting translation never publishes changes to the series.</p></li>
+                        <li><p data-i18n="guide.series_next">For each later book select the same glossary and enable cards. Sync terms and cards, compare identities, then review inherited grammar. A shared value takes priority unless you explicitly override it for this book. Check chapter limits and keep uncertain links separate.</p></li>
+                        </ol>
+
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
+                    </section>
+                </div>
+                <div class="guide-stack">
+                    <section class="card" id="local_walk">
+                        <h2 data-i18n="guide.local_walk">Work locally with Ollama</h2>
+                        <ol class="steps">
+                        <li><p data-i18n="guide.local_start">Install and launch Ollama. Download an instruction model with ollama pull followed by the model name. Check ollama list, then reopen Settings. For offline work avoid cloud models. A blank list usually means the local service on port 11434 is stopped or no model is installed.</p></li>
+                        <li><p data-i18n="guide.local_roles">Select local preparation and translation independently. Use an instruction model for terms and card analysis. Reserve TranslateGemma for translation. For refinement choose an editor and a different verifier. Judge scores quality and should differ from the translator. Save settings.</p></li>
+                        <li><p data-i18n="guide.local_components">In Portable install the components requested for local terminology extraction or neural checks. Downloads need internet and disk space. On Home select Ollama for both card roles, then follow the first-book steps. Skip online verification to keep passages local.</p></li>
+                        </ol>
+
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
+                    </section>
+
+                    <section class="card" id="api_walk">
+                        <h2 data-i18n="guide.api_walk">Translate through an external API</h2>
+                        <ol class="steps">
+                        <li><p data-i18n="guide.api_setup">In Settings choose Custom API separately for preparation and translation. Enter the provider’s base URL (often ending in /v1), exact model ID and key for each role. Select Responses or Chat Completions. The program adds /responses or /chat/completions. Do not include these suffixes or keys in the URL.</p></li>
+                        <li><p data-i18n="guide.api_verify">For optional checks choose a listed provider or a compatible custom service in the verification section. Set its model and key. Custom glossary verification requires Responses with web search. Choose API in the card panel to use the preparation and verification profiles. Providers may receive passages and charge per request.</p></li>
+                        <li><p data-i18n="guide.api_run">Without Ollama select Skip refinement and avoid local model checks. Save settings and test a short file using the first-book steps. For 401 or 403 check the key and access rights. For 404 verify the base URL, format and model. For 429 check quota or wait before retrying.</p></li>
+                        </ol>
+
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
+                    </section>
+                </div>
             </div>
 
             <div class="guide-columns">
                 <div class="guide-stack">
-                    <section class="card">
-                        <div class="section-title" data-i18n="guide.step_by_step_workflow">Step by step Workflow</div>
-                        <ol class="steps">
-                            <li>
-                                <div class="step-title" data-i18n-rich="guide.configure_models_in_settings">Configure models in <a href="/settings.html" data-i18n-slot="1">Settings</a></div>
-                                <p data-i18n-rich="guide.choose_local_ollama_or_custom_api">Choose Local Ollama or Custom API independently for Glossary Preparation and Translation. Custom API glossary preparation and translation work without Ollama. Refinement, Verifier, and Judge use local Ollama models. Use Skip refinement to finish a Custom API draft without a local model. Use TranslateGemma only for Translation. Verifier should differ from Refinement; Judge should differ from Translation. Example model configuration: Glossary preparation <code data-i18n-slot="1">gemma4:31b-cloud</code> (32.7B), Translation <code data-i18n-slot="2">translategemma:27b</code> (27.4B), Refinement <code data-i18n-slot="3">gemma4:31b-cloud</code> (32.7B), Verifier and Judge <code data-i18n-slot="4">mistral-large-4:cloud</code>.</p>
-                            </li>
-                            <li>
-                                <div class="step-title" data-i18n-rich="guide.upload_the_source">Upload the source — <code data-i18n-slot="1">→ 1 UPLOAD</code></div>
-                                <p data-i18n-rich="guide.select_or_drop_a_or_file">Select or drop a <code data-i18n-slot="1">.txt</code>, <code data-i18n-slot="2">.epub</code>, <code data-i18n-slot="3">.pdf</code>, or <code data-i18n-slot="4">.docx</code> file. A PDF is read as text — lines are rejoined into paragraphs, and chapter bookmarks or clear chapter headings become chapter breaks when they can be trusted. A scanned PDF with no text layer is refused. A DOCX keeps Heading&nbsp;1 sections as chapters when present. Choose source language, target language, and genre. The Original text panel shows a preview; Tolmach processes the full uploaded file.</p>
-                            </li>
-                            <li>
-                                <div class="step-title" data-i18n="guide.prepare_sync_and_review_the_glossary">Prepare, sync, and review the glossary</div>
-                                <p data-i18n-rich="guide.open_glossary_and_press_prepare_tolmach">Open <strong data-i18n-slot="1">Glossary</strong> and press <strong data-i18n-slot="2">→ PREPARE</strong>. Tolmach scans the whole source, groups recurring names and terms, and proposes target renderings. Existing glossary text is not overwritten.</p>
-                                <p data-i18n="guide.glossary_checkpoints">Custom API preparation saves each checked source excerpt, decision batch and translation batch locally. If preparation stops, select the same book and settings, press Prepare, then choose Resume preparation to reuse saved results. Start preparation again removes the selected saved progress after confirmation. Other settings keep their own progress.</p>
-                                <p data-i18n="guide.glossary_rendering_review">Conflicting translations of the same form and translations of confirmed variants may require review. Check the alternatives below the preparation status and edit the book glossary to approve a wording. Saved preparation from before terminology reconciliation requires a new run. Its previous progress remains stored.</p>
-                                <p data-i18n="guide.workspace_background">You can open Logs or Settings during glossary preparation. Home restores progress and displays the saved proposal and conflicts when you return.</p>
-                                <p data-i18n="guide.a_full_novel_takes_a_while">A full novel takes a while, so the Progress rail reports the stage: extracting names, resolving which source forms name one entity, proposing renderings, then checking for conflicts. The Pause button beside the bar works here as it does on Start and Continue.</p>
-                                <p data-i18n="guide.review_every_line_before_start_delete">Review every line before Start. Delete noise, correct wrong renderings, and add missing terms. The editable draft is saved for this document and language pair, so it does not leak into another book.</p>
-                                <p data-i18n-rich="guide.for_a_series_choose_a_shared">For a series, choose a <strong data-i18n-slot="1">Shared Glossary</strong> before Prepare. After Prepare finishes, press <strong data-i18n-slot="2">Sync with Shared Glossary</strong> to apply canonical terms and review new entries. Use <strong data-i18n-slot="3">Update Shared Glossary</strong> to explicitly approve book entries for the shared list. <strong data-i18n-slot="4">Start</strong> does not update it automatically.</p>
-                            </li>
-                            <li>
-                                <div class="step-title" data-i18n="guide.verify_glossary_renderings_optional">Verify glossary renderings — optional</div>
-                                <p data-i18n-rich="guide.configure_glossary_api_in_settings_then">Configure Glossary API in Settings, then press <strong data-i18n-slot="1">Verify automatically</strong>. The selected provider checks the glossary with web search. Review the proposed changes and choose <strong data-i18n-slot="2">Apply selected changes</strong> or <strong data-i18n-slot="3">Keep original</strong>. Nothing is applied silently.</p>
-                            </li>
-                            <li>
-                                <div class="step-title" data-i18n-rich="guide.create_the_draft">Create the draft — <code data-i18n-slot="1">→ 2 START</code></div>
-                                <p data-i18n="guide.start_translates_the_book_in_chunks">Start translates the book in chunks and streams completed batches into the Translation panel. Glossary terms submitted with Start become the terminology contract for this job.</p>
-                            </li>
-                            <li>
-                                <div class="step-title" data-i18n="guide.pause_or_resume_at_any_time">Pause or resume at any time</div>
-                                <p data-i18n-rich="guide.a_pause_button_sits_beside_the">A <strong data-i18n-slot="1">Pause</strong> button sits beside the progress bar while Prepare, Start, or Continue is running. It suspends the job at the next chunk or batch boundary rather than stopping it, which frees the GPU while you decide, and pressing it again carries on from that boundary. Nothing is written to disk while a job is paused, so quitting the app at that point loses only the chunk that had not been saved yet. The button works even with Ollama stopped, because it is controlling a worker that is already running.</p>
-                                <div class="note" data-i18n-rich="guide.pausing_is_not_a_save_point">Pausing is not a save point. Use <strong data-i18n-slot="1">Resume</strong> in the Archive to continue a job after an interrupt, a server restart, or a machine that went to sleep.</div>
-                            </li>
-                            <li>
-                                <div class="step-title" data-i18n-rich="guide.optionally_refine_the_draft">Optionally refine the draft — <code data-i18n-slot="1">→ 3 CONTINUE</code></div>
-                                <p data-i18n-rich="guide.refinement_proposes_located_edits_instead_of">Refinement proposes located edits instead of rewriting whole chunks. Verifier compares each patch with the draft against the source; only accepted edits enter the final text. Current job shows found, applied, vetoed, and failed review counts. <a href="/logs.html" target="tolmach-log" data-i18n-slot="1">Log</a> shows the same process per chunk.</p>
-                                <div class="note" data-i18n-rich="guide.refinement_mode_in_settings_changes_what"><strong data-i18n-slot="1">Refinement mode</strong> in Settings changes what Continue does. <em data-i18n-slot="2">Suggest only</em> runs Refinement but writes nothing into the text: every proposed fix waits in Review for you to apply, and Verifier is not used. <em data-i18n-slot="3">Skip refinement</em> calls no model and keeps the draft as the final text. In Review, <strong data-i18n-slot="4">Restore draft</strong> puts a chunk's draft back into Final.</div>
-                                <div class="note" data-i18n-rich="guide.a_chunk_left_in_the_source">A chunk left in the source language is the one fault this pass is built to catch: it is reported as <code data-i18n-slot="1">untranslated</code> and patched at any severity, because whether a passage is translated is not a matter of degree. Edits are also refused when they would carry the source text back into the page, write in the source language, put a source word back as a glossary rendering, delete most of the span they replace, or print the passage that follows them a second time — in which case the draft is kept exactly as it was, and the count of edits that were not applied is shown under Refinement. That count also includes an error reported about text that is not in the draft at all, which is the commonest way a review produces nothing usable; the log names the reason for each. A name the glossary agreed to keep in the source language — <code data-i18n-slot="2">Rom =&gt; Rom</code>, or any English name left as it is in a French page — is a rendering and is never refused as the source word put back.</div>
-                            </li>
-                            <li>
-                                <div class="step-title" data-i18n="guide.review_the_final_text">Review the final text</div>
-                                <p data-i18n-rich="guide.in_review_desk_start_with_needs">In Review desk, start with <strong data-i18n-slot="1">Needs review</strong>. Compare Source, Draft, and editable Final. Apply fixes manually, or press <strong data-i18n-slot="2">Review chunk automatically</strong> to let the configured cloud provider choose apply or keep and save that chunk. <strong data-i18n-slot="3">Review all automatically</strong> makes one provider pass over every open chunk with applicable fixes. You can also generate two or three alternatives and explicitly choose one.</p>
-                            </li>
-                            <li>
-                                <div class="step-title" data-i18n="guide.run_checks_then_export">Run checks, then export</div>
-                                <p data-i18n="guide.quality_check_tests_run_only_when">Quality Check tests run only when you press their arrow. Resolve blocking findings, save any manual edits, then use Copy, TXT, PDF, or EPUB. Recent translations remain in the local Archive and can be opened, continued, retried, downloaded, or deleted.</p>
-                            </li>
-                        </ol>
+                    <section class="card" id="limits">
+                        <h2 data-i18n="guide.limits">Reasoning, context and timeouts</h2>
+                        <p data-i18n="guide.effort">Start with Provider default for each API profile. Higher reasoning effort can increase latency and cost. A sent level does not prove the model used it. If rejected, select a supported value or the default. The verification profile also serves card checks and Review.</p>
+                        <p data-i18n="guide.window">Leave the translation context window blank for automatic selection. For an unknown API the estimate is 8192 tokens. If the server rejects a long request, enter the actual lower limit in tokens and resume. The planner reserves space for an answer, trims preceding context and can split a passage, increasing request count.</p>
+                        <p data-i18n="guide.timeout">The card verification API read timeout applies only to that check. Auto allows 300 seconds, or 600 at max effort. Select 300, 600 or 900 seconds manually for a slow service. A timeout can still be billed.</p>
+
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
                     </section>
 
-                    <section class="card">
+                    <section class="card" id="terminology">
                         <div class="section-title" data-i18n="home.glossary_2">Glossary</div>
                         <h2 data-i18n="guide.format_and_enforcement">Format and enforcement</h2>
+                        <p data-i18n="guide.prepare_terms">Preparation groups repeated names and suggests translations. Open the saved proposal if the book already has a glossary. Review alternatives, remove false matches and correct names before Start. Checkpoints for API preparation are tied to the source and settings.</p>
+                        <p data-i18n-rich="guide.configure_glossary_api_in_settings_then">Configure Glossary API in Settings, then press <strong data-i18n-slot="1">Verify automatically</strong>. The selected provider checks the glossary with web search. Review the proposed changes and choose <strong data-i18n-slot="2">Apply selected changes</strong> or <strong data-i18n-slot="3">Keep original</strong>. Nothing is applied silently.</p>
                         <p data-i18n-rich="guide.use_one_entry_per_line_tab">Use one entry per line: <code data-i18n-slot="1">source =&gt; target | mode</code>. Tab-separated <code data-i18n-slot="2">source[TAB]target[TAB]mode</code> rows are also accepted. The default mode is <code data-i18n-slot="3">inflectable</code>. An entry may end with an optional <code data-i18n-slot="4">{note}</code>: <code data-i18n-slot="5">Rom =&gt; Rom | inflectable {c'est un garçon de huit ans}</code>.</p>
                         <div class="note" data-i18n-rich="guide.a_note_is_free_text_in">A note is free text in braces at the end of the line, for what you know that the book does not state outright — a name's gender, an ambiguity in the original. The Translation and Refinement models are told to follow it. Nothing can check it: only <code data-i18n-slot="1">exact</code> is enforced by a test. Write it in the target language, because that is the text it has to shape. <strong data-i18n-slot="2">Copy frontier prompt</strong> adds a second task that asks a frontier model to identify the book from its title and author, research the lore, and propose a note only where it is certain. The automatic <strong data-i18n-slot="3">Verify automatically</strong> path does not: it is given the glossary without your notes and can never write one.</div>
                         <div class="mode-list">
@@ -236,10 +285,46 @@
                             </div>
                         </div>
                         <div class="note" data-i18n-rich="guide.automatic_frontier_verification_sends_the_glossary">Automatic verification sends the glossary and language pair to the selected API provider. Requests may incur charges under its pricing. You can also use a server environment key. See <a href="#about-legal-information" data-i18n-slot="1">About &amp; Legal Information</a>.</div>
-                        <p data-i18n-rich="guide.saving_settings_and_keys">Use <strong data-i18n-slot="1">Save settings</strong> to apply changes to all sections. Keys last for the current session by default. In TolmachEX Portable for Windows, you can select <strong data-i18n-slot="2">Remember API key</strong> separately for each key. Windows encrypts remembered keys for your account. Exported settings contain preferences only.</p>
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
                     </section>
 
-                    <section class="card">
+                    <section class="card" id="cast">
+                        <h2 data-i18n="guide.cast">Prepare and verify character cards</h2>
+                        <p data-i18n="guide.cast_scan">Load the original and open Glossary. Enable Character cards. Select a preparation model and a verification model. Prepare characters, wait for the scan to finish and check source coverage. A draft card groups possible names, pronouns and quotations. Search by name or filter for pending cases.</p>
+                        <p data-i18n="guide.cast_verify">Choose automatic verification and review the proposed number of requests before confirming. Accepted decisions can update this book immediately. Read the report. Recheck disputed cases or a single case from its card. Use the extended check only when additional quotations could settle a question.</p>
+                        <p data-i18n="guide.cast_decide">Open the card and read each quote in context. Check who speaks, who acts and who is addressed. Approve or reject evidence, edit agreement, number and pronouns, then save. Limit exceptions to the relevant chapters or passage. If unsure, defer the decision. A missing fact is safer than a rule applied to the wrong person.</p>
+                        <p data-i18n="guide.cast_limits">Aliases, inherited titles and changes of callsign can confuse automated analysis. The program selects approved details for visible mentions. Ambiguous matches may be omitted. A glossary note takes priority. A model can ignore a correct hint or misattribute dialogue. Proofread the translation, especially when a speaker changes.</p>
+                        <p data-i18n="guide.cast_trace">Open Character context from the book or Review. Select a fragment and character. Compare included facts, their source, omissions and the actual draft block. A pre-send check confirms the request content only. A cached result makes no new request. To use changed cards in the draft, start a new translation.</p>
+
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
+                    </section>
+
+                    <section class="card" id="recovery">
+                        <h2 data-i18n="guide.recovery">Pause, stop and recover</h2>
+                        <p data-i18n="guide.recovery_stop">Pause waits for a processing boundary. Resume in the same window to continue. To stop preparation, request a stop and wait for confirmation and any active reply to be saved. A stationary percentage can mean the model is still responding. Closing early risks losing the last response.</p>
+                        <p data-i18n="guide.recovery_api">After a connection failure check the provider’s history before resending. Apply saved card decisions first and continue unsent batches separately. Retry uncertain requests only after checking for charges. For interrupted translation, open Archive and resume the saved job. Restore the same API access first.</p>
+                        <p data-i18n="guide.glossary_checkpoints">Custom API preparation saves each checked source excerpt, decision batch and translation batch locally. If preparation stops, select the same book and settings, press Prepare, then choose Resume preparation to reuse saved results. Start preparation again removes the selected saved progress after confirmation. Other settings keep their own progress.</p>
+                        <p data-i18n="guide.workspace_background">You can open Logs or Settings during glossary preparation. Home restores progress and displays the saved proposal and conflicts when you return.</p>
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
+                    </section>
+
+                    <section class="card" id="refinement">
+                        <h2 data-i18n="guide.refinement">Refine the draft</h2>
+                        <p data-i18n-rich="guide.refinement_proposes_located_edits_instead_of">Refinement proposes located edits instead of rewriting whole chunks. Verifier compares each patch with the draft against the source; only accepted edits enter the final text. Current job shows found, applied, vetoed, and failed review counts. <a href="/logs.html" target="tolmach-log" data-i18n-slot="1">Log</a> shows the same process per chunk.</p>
+                        <div class="note" data-i18n-rich="guide.refinement_mode_in_settings_changes_what"><strong data-i18n-slot="1">Refinement mode</strong> in Settings changes what Continue does. <em data-i18n-slot="2">Suggest only</em> runs Refinement but writes nothing into the text: every proposed fix waits in Review for you to apply, and Verifier is not used. <em data-i18n-slot="3">Skip refinement</em> calls no model and keeps the draft as the final text. In Review, <strong data-i18n-slot="4">Restore draft</strong> puts a chunk's draft back into Final.</div>
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
+                    </section>
+
+                    <section class="card" id="exchange">
+                        <h2 data-i18n="guide.exchange">Files, backups and privacy</h2>
+                        <p data-i18n="guide.exchange_files">Use Glossary Manager to export saved terms or preview a TXT, TSV or CSV import. Exchange cards separately as JSON for the matching book or series and language pair. Review the selected records before importing. Card files may contain quotations. Import settings separately, save them and re-enter keys.</p>
+                        <p data-i18n="guide.exchange_storage">Close Portable before backing up its entire folder. Books and translations are in data, preferences in config and diagnostics in logs. Keep backups private. Remembered keys are tied to the Windows account and may need re-entry on another computer. For an update from 1.2.1 use the update button after saving a backup. See PORTABLE.md for manual steps.</p>
+                        <p data-i18n-rich="guide.saving_settings_and_keys">Use <strong data-i18n-slot="1">Save settings</strong> to apply changes to all sections. Keys last for the current session by default. In TolmachEX Portable for Windows, you can select <strong data-i18n-slot="2">Remember API key</strong> separately for each key. Windows encrypts remembered keys for your account. Exported settings contain preferences only.</p>
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
+                    </section>
+                </div>
+                <div class="guide-stack">
+                    <section class="card" id="review">
                         <div class="section-title" data-i18n="guide.review_and_export">Review and export</div>
                         <div class="reference-row">
                             <div class="reference-head"><h3 data-i18n="home.needs_review">Needs review</h3><span class="reference-kind" data-i18n="guide.default_filter">Default filter</span></div>
@@ -251,7 +336,7 @@
                         </div>
                         <div class="reference-row">
                             <div class="reference-head"><h3 data-i18n="home.translation_options">Translation options</h3><span class="reference-kind" data-i18n="guide.model_call">Model call</span></div>
-                            <p data-i18n="guide.generates_two_or_three_alternatives_with">Generates two or three alternatives with the Translation model and ranks them with Judge. Tolmach never replaces the final text automatically; choose an option explicitly.</p>
+                            <p data-i18n="guide.generates_two_or_three_alternatives_with">Generates two or three alternatives with the Translation model and ranks them with Judge. TolmachEX never replaces the final text automatically; choose an option explicitly.</p>
                         </div>
                         <div class="reference-row">
                             <div class="reference-head"><h3 data-i18n="guide.saved_edits">Saved edits</h3><span class="reference-kind" data-i18n="guide.canonical_final">Canonical final</span></div>
@@ -261,11 +346,13 @@
                             <div class="reference-head"><h3 data-i18n="home.archive">Archive</h3><span class="reference-kind" data-i18n="guide.local_sqlite">Local SQLite</span></div>
                             <p data-i18n-rich="guide.open_restores_panels_review_state_and"><strong data-i18n-slot="1">Open</strong> restores panels, review state, and saved checks. <strong data-i18n-slot="2">Continue</strong> resumes refinement on a finished draft. <strong data-i18n-slot="3">Resume</strong> continues an interrupted Stage 1 from the last finished chunk (closing the browser no longer kills a running job). <strong data-i18n-slot="4">Delete</strong> permanently removes the saved job and its chunks.</p>
                         </div>
+                        <p data-i18n-rich="guide.in_review_desk_start_with_needs">In Review desk, start with <strong data-i18n-slot="1">Needs review</strong>. Compare Source, Draft, and editable Final. Apply fixes manually, or press <strong data-i18n-slot="2">Review chunk automatically</strong> to let the configured cloud provider choose apply or keep and save that chunk. <strong data-i18n-slot="3">Review all automatically</strong> makes one provider pass over every open chunk with applicable fixes. You can also generate two or three alternatives and explicitly choose one.</p>
+                        <p data-i18n="guide.quality_check_tests_run_only_when">Quality Check tests run only when you press their arrow. Resolve blocking findings, save any manual edits, then use Copy, TXT, PDF, or EPUB. Recent translations remain in the local Archive and can be opened, continued, retried, downloaded, or deleted.</p>
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
                     </section>
-                </div>
 
-                <div class="guide-stack">
-                    <section class="card" aria-label="Quality checks" data-i18n-aria-label="guide.quality_checks">
+                    <section class="card" id="quality" aria-label="Quality checks" data-i18n-aria-label="guide.quality_checks">
+                        <h2 data-i18n="guide.quality_checks">Quality checks</h2>
                         <div class="reference-group">
                             <div class="section-title" data-i18n="guide.translation_after_start">Translation — after Start</div>
                             <div class="reference-row">
@@ -341,6 +428,7 @@
                                 <p data-i18n-rich="guide.runs_the_same_reference_free_estimate">Runs the same reference-free estimate on the shipped final. <span class="bad" data-i18n-slot="1">Below 60 is flagged.</span> It works per chunk and cannot detect consistency failures across the book.</p>
                             </div>
                         </div>
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
                     </section>
 
                     <section class="card">
@@ -355,9 +443,11 @@
                             <div class="reference-head"><h3 data-i18n="guide.warnings">Warnings</h3><span class="reference-kind" data-i18n="guide.inspect">Inspect</span></div>
                             <p data-i18n="guide.source_script_leakage_semantic_outliers_unusual">Source-script leakage, semantic outliers, unusual length, high repetition, or an inconclusive model score. Read the affected chunks in Review desk.</p>
                         </div>
+                        <a class="back" href="#contents" data-i18n="guide.back">Back to contents</a>
                     </section>
                 </div>
             </div>
+
             <section class="card legal-card" id="portable-updates" aria-labelledby="portable-updates-title">
                 <h2 id="portable-updates-title" data-i18n="update.guide_title">Portable updates</h2>
                 <p data-i18n="update.guide_body">TolmachEX checks GitHub Releases once when you open the Portable app. If a compatible stable update is available, a button appears beside the language selector. Review the release notes and confirm the download. TolmachEX keeps your data and restarts to install the update. If the new version fails to start, the previous version is restored.</p>
@@ -400,8 +490,9 @@
         }
         function applyThemeButton() {
             const button = document.getElementById('themeToggle');
-            button.title = isDarkThemeActive() ? 'Switch to light mode' : 'Switch to dark mode';
-            button.setAttribute('aria-label', button.title);
+            const label = i18n.message(isDarkThemeActive() ? 'home.switch_to_light_mode' : 'home.switch_to_dark_mode');
+            i18n.write(button, label, 'title');
+            i18n.write(button, label, 'aria-label');
         }
         document.getElementById('themeToggle').addEventListener('click', () => {
             const next = isDarkThemeActive() ? 'light' : 'dark';

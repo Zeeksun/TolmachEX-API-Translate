@@ -124,8 +124,10 @@ def runtime_exclusions(folder, names):
     path = Path(folder)
     if 'site-packages' not in path.parts:
         return []
-    # The installer records absolute local wheel paths in direct_url.json.
+    # pip writes absolute build-machine paths into its CLI wrappers and
+    # direct_url.json. Portable runs the modules via its embedded interpreter.
     return [name for name in names if name in ('tests', '__pycache__')
+            or path.name == 'site-packages' and (name in ('bin', 'Scripts') or name.endswith('.whl'))
             or name == 'direct_url.json' and path.name.endswith('.dist-info')
             or path.name in ('_pyinstaller', '__pyinstaller') and name.startswith('test_')]
 
@@ -157,8 +159,12 @@ def source_release(stage):
              'Launch Book-Translator.command', 'Launch Book-Translator.sh', 'Build-portable.bat',
              'install.sh')
     paths = [REPO / name for name in names]
+    paths.extend(REPO.glob('README.*.md'))
+    paths.extend([REPO / 'SECURITY.md', REPO / 'CONTRIBUTING.md', REPO / 'CHANGELOG.md'])
+    paths.extend((REPO / 'assets' / 'screenshots').glob('*.jpg'))
     paths.extend(path for path in PORTABLE.iterdir()
-                 if path.is_file() and path.suffix in {'.py', '.cs', '.md', '.txt', '.manifest', '.config'})
+                 if path.is_file() and (path.name != 'BETA_RU.md' or '-beta.' in APP_VERSION)
+                 and path.suffix in {'.py', '.cs', '.md', '.txt', '.manifest', '.config'})
     paths.extend(REPO / 'src' / path.relative_to(stage / 'runtime' / 'app' / 'src')
                  for path in (stage / 'runtime' / 'app' / 'src').rglob('*') if path.is_file())
     archive(REPO, stage / 'SOURCE.zip', paths)
@@ -226,6 +232,10 @@ def build(*, make_zip=False):
             'See SOURCE.zip, DISCLAIMER.md, and LICENSE.\n'
             'Python copyright and license: runtime/LICENSE.txt.\n'
             'Bundled Python packages: runtime/site-packages/*.dist-info, including license files and metadata.\n'
+            'proxy_tools 0.1.0: Jonathan Tushman, https://github.com/jtushman/proxy_tools (MIT metadata).\n'
+            'Proxy extracted from Werkzeug, copyright (c) 2013 Armin Ronacher, adapted by Jonathan Tushman in 2014.\n'
+            'See runtime/site-packages/proxy_tools/__init__.py and the Werkzeug BSD license in its dist-info directory.\n'
+            'pywebview includes the Microsoft WebView2 SDK and managed dependencies in webview/lib.\n'
             'Microsoft WebView2 Runtime is provided by Microsoft and maintained independently.\n',
             encoding='utf-8',
         )

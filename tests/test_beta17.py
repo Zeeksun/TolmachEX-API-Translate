@@ -23,7 +23,11 @@ from terminology import normalize_dialogue, TerminologyManager
 from test_character_catalog import card, person, fact, submit
 from test_character_database import character_project, create, enroll, manager, publish  # noqa: F401
 from test_character_verification import fixture, finish, start, answer, CONFIG
-from test_shared_glossary_pipeline import pipeline, response, upload, events, backend_fields  # noqa: F401
+import test_shared_glossary_pipeline as shared_pipeline
+from test_shared_glossary_pipeline import response, upload, events, backend_fields
+
+
+pipeline = shared_pipeline.pipeline
 
 
 def test_ollama_status_does_not_block_draft_dispatch(monkeypatch):

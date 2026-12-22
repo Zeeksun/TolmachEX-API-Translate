@@ -10,7 +10,7 @@ import uuid
 import zipfile
 import html as html_escape
 import re
-from datetime import datetime as dt
+from datetime import datetime as dt, timezone
 from typing import List
 
 import ebooklib
@@ -127,7 +127,7 @@ def build_epub_from_chapters(chapters: List[str], title: str, author: str, targe
         <dc:creator>{safe_author}</dc:creator>
         <dc:language>{lang}</dc:language>
         <dc:identifier id="BookID">{book_uid}</dc:identifier>
-        <meta property="dcterms:modified">{dt.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')}</meta>
+        <meta property="dcterms:modified">{dt.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}</meta>
     </metadata>
     <manifest>
         {''.join(manifest_items)}

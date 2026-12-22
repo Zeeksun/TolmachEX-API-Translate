@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import re
@@ -442,6 +443,16 @@ def test_catalog_keys_and_parameters(code):
             runtime_args = RUNTIME_UI_ARGS.get(key, set()) if code != 'en' else set()
             assert translated_tokens - source_tokens == runtime_args, key
             assert all(name in text for name in PROTECTED.findall(source)), key
+
+
+def test_static_labels_match_the_initial_translation_guard():
+    """i18n.paint leaves changed labels alone to avoid overwriting live data."""
+    english = catalog('en')
+    for page in STATIC.glob('*.html'):
+        source = page.read_text(encoding='utf-8')
+        for key, initial in re.findall(r'data-i18n="([\w.]+)"[^>]*>([^<]+)</', source):
+            if initial.strip() and '{' not in english[key]:
+                assert ' '.join(html.unescape(initial).split()) == english[key], (page.name, key)
 
 
 def test_all_pages_and_native_launchers_use_bundled_catalogs():

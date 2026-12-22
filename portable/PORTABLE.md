@@ -1,14 +1,24 @@
-# TolmachEX · Book Translator — Windows 11 x64
+# TolmachEX 2.0.0 · Book Translator — Windows 11 x64
 
 TolmachEX is an independently maintained fork of Tolmach Book Translator by Artem Kazakov Kozlov (KazKozDev). TolmachEX modifications and development are maintained by Zeeksun.
 
-For the private 1.3.0-beta.17 preview, see [the testing guide](BETA_RU.md). Extract into a new directory. Older beta character databases are not migrated. The preview has no automatic update channel.
+## Upgrade from 1.2.1
 
-### Translation context in this preview
+Finish active tasks, close Portable and back up the **entire installation** before updating. Reopen the old copy and use its update button when the stable release is available. For a manual upgrade follow the steps below. Keep the original installation available until you have checked saved translations, terms and settings. The first use of character storage in an existing database creates a local backup next to the database. Keep that file private.
+
+For experimental character databases keep the original folder separate. Start this release with clean storage. Do not mix files from different application versions. **Import Legacy Data.exe** is for moving from a source installation.
+
+## Character cards
+
+In **Glossary**, switch on **Character cards**. Choose local or API preparation and verification independently. After preparation review the quotes, identities, number, pronouns and agreement. Check the proposed workload before automatic verification. Confirmed results may be applied to the book immediately. Recheck unresolved cases or decide them manually. A shared glossary holds the series cards. Preview additions before transferring them, and review conflicts separately.
+
+Use **Character context** to inspect the draft hints for a fragment. A verified block confirms what the client included. The model can still misinterpret it. Reopen the built-in **Guide** for walkthroughs in all six interface languages.
+
+### Translation context
 
 Leave **Translation context window** empty for automatic selection. A manual value is in tokens and applies to draft translation on Start and Resume. Clear it when changing endpoints unless the same limit applies. Ollama reports a running model through [the running models endpoint](https://docs.ollama.com/api/ps). If the model is unloaded, the program looks for an explicit num_ctx through [model details](https://docs.ollama.com/api/show). A trained maximum alone cannot establish the actual allocation. In the absence of a configured value the local request asks for 4096, subject to a lower reported ceiling.
 
-The public API registry uses exact OpenAI model identifiers and the official base URL. For example, see [GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1), [GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4), [GPT-5.6 Sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol) and [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna). A proxy or an unfamiliar identifier starts with an assumed 8192-token window. Actual limits may be smaller. No inference request is made to discover a limit.
+For a recognized API model and endpoint the application can use its local table of context limits. An unfamiliar endpoint or model starts with an estimated 8192 tokens. No inference request is made to discover a limit.
 
 The diagnostic token estimate is approximate. The planner measures the rendered prompt in UTF-8 bytes and uses a conservative allowance of one token per byte, 96 additional tokens for framing and at least 256 for the answer. These allowances cannot model every tokenizer, provider template or reasoning budget. Relevant rules remain part of the prompt when it is shortened. The planner can split at a paragraph or sentence boundary, which can increase the number of requests. If the server reports a smaller limit, set that limit before resuming.
 
@@ -81,10 +91,10 @@ To build Portable, install Python 3.12 or newer and pip 25.3 or newer on Windows
 
 After the build, a window shows the full path to `TolmachEX.exe`. Each build has its own folder under `dist/portable-…/TolmachEX`. Run the EXE there or move the entire folder. To create an additional ZIP distribution, run `Build-portable.bat --zip` from a terminal in the project root. Each Portable distribution includes `SOURCE.zip` with the corresponding source code, along with `LICENSE`, `DISCLAIMER.md`, and `THIRD-PARTY-NOTICES.txt`.
 
-## Publish a stable GitHub Release
+## Release archive and checksums
 
-1. Use a three-component `MAJOR.MINOR.PATCH` version, including a `.0` patch component. Set that exact version in `src/static/version.js` before building. Build the tested stable source with `Build-portable.bat --zip`. For application version `1.2.0`, the build creates `TolmachEX-v1.2.0-Windows-x64-Portable.zip`, whose root folder has the same name without `.zip`, and its `.zip.sha256` file. The launcher and updater executables carry the same product and file version metadata.
-2. In [the official GitHub repository](https://github.com/Zeeksun/TolmachEX-API-Translate/releases), create a release titled `TolmachEX v1.2.0` with the matching `v1.2.0` tag on the stable commit. Attach the generated ZIP and checksum with their original filenames and add the release notes. Keep the three-component form even when the patch is zero. Previously published tags and assets remain unchanged. The updater continues to recognize older two-component tags and the corresponding historical archive names.
+1. Use a three-component `MAJOR.MINOR.PATCH` version, including a `.0` patch component. Set that exact version in `src/static/version.js` before building. Build the tested stable source with `Build-portable.bat --zip`. For application version `2.0.0`, the build creates `TolmachEX-v2.0.0-Windows-x64-Portable.zip`, whose root folder has the same name without `.zip`, and its `.zip.sha256` file. The launcher and updater executables carry the same product and file version metadata.
+2. After local review and publication approval, in [the official GitHub repository](https://github.com/Zeeksun/TolmachEX-API-Translate/releases), create a release titled `TolmachEX v2.0.0` with the matching `v2.0.0` tag on the stable commit. Attach the generated ZIP and checksum with their original filenames and add the release notes. Keep the three-component form even when the patch is zero. Previously published tags and assets remain unchanged. The updater continues to recognize older two-component tags and the corresponding historical archive names.
 3. Before publishing, verify that GitHub lists the ZIP asset with a `sha256:` digest matching the generated checksum, then publish it as a stable release. The updater reads the digest from the public GitHub API. The checksum file is available for manual downloads. Drafts and prereleases are excluded from the in-app check.
 4. Test with a disposable copy of a previous updater-enabled build and a separate set of test data. That copy must retain the root launcher and the current archive layout. Startup migrations must be transactional and limited to the backed-up `translations.db`, `cache.db` and Portable settings files. Changes that migrate additional storage need a compatible backup and recovery path before distribution through this updater.
 

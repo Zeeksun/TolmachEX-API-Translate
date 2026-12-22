@@ -113,7 +113,7 @@
         by('pauseBookCards').hidden=!running || terms;
         if(show) {
             const meter=by('operationMeter'),parts=[];
-            by('operationName').textContent=terms?i18n.t('prepare.stage.'+watchedPreparation.stage):i18n.t(verification?.mode==='unresolved'?'cards.repeat':verification?'cards.verify':'cards.title');
+            by('operationName').textContent=terms?i18n.t('prepare.stage.'+watchedPreparation.stage):i18n.t(verification && !running?'cards.lastCheck':verification?.mode==='unresolved'?'cards.repeat':verification?'cards.verify':'cards.title');
             if(terms && Number.isFinite(watchedPreparation.progress)) meter.value=watchedPreparation.progress;
             else if(!terms && p.total) meter.value=100*p.done/p.total;
             else meter.removeAttribute('value');
@@ -127,7 +127,7 @@
                 if(p.uncertain)parts.push(i18n.t('characters.retry_decision'));
                 if(disconnected)parts.push(i18n.t('log.reconnecting'));
                 if(p.elapsed!=null)parts.push(Math.floor(p.elapsed/60)+':'+String(p.elapsed%60).padStart(2,'0'));
-                if(p.input!=null || p.output!=null)parts.push(i18n.t('home.glossary_api_usage',{input:p.input??'—',output:p.output??'—'}));
+                if(p.input!=null || p.output!=null)parts.push(i18n.t('cards.tokens',{input:p.input??'—',output:p.output??'—'}));
                 by('operationDetail').textContent=parts.join(' · ');
             }
         }

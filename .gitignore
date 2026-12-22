@@ -78,6 +78,11 @@ workflow-settings.sqlite3*
 !/requirements-dev.txt
 !/requirements-core.txt
 *.db
+*.db.before-characters-*
+*.bundle
+*.bundle.sha256
+TolmachEX-characters-*.json
+tolmachex-settings*.json
 *.sqlite
 *.sqlite3
 *.db-journal

@@ -45,9 +45,10 @@ window.characterTraceView=(()=>{
         }
         for(const hit of hits){
             const box=node('section');box.className='trace-result';
-            box.append(node('strong',hit.form));
+            box.append(node('strong',hit.form+(hit.occurrence?
+                ' · '+i18n.t('trace.occurrence',{position:hit.occurrence}):'')));
             for(const f of hit.facts){
-                const range=f.passage?ch('passage'):f.start && f.scope!=='book'?'§ '+f.start+'–'+f.end:ch('book');
+                const range=f.passage?ch('passage'):f.start && f.scope!=='book'?'§ '+f.start+'–'+f.end:t('wholeBook');
                 box.append(node('p',[ch(f.field),cardFields.displayFact(f.field,f.value),t(f.origin),range].join(' · ')));
             }
             detail.append(box);
@@ -62,8 +63,12 @@ window.characterTraceView=(()=>{
             detail.append(why);
         }
         if(item.free!=null)detail.append(node('p',t('space')+' · '+(item.used||0)+' / '+Math.max(0,item.free)));
-        if(item.window)detail.append(node('p',t('budgetInfo')+' · '+item.window+' ('+item.windowSource+') · ≈'+item.estimatedInput+
-            ' / '+item.inputBytes+' B · '+item.outputReserve+' · '+item.previousRemoved));
+        if(item.window){
+            const sources={'ollama.ps':t('running'),'ollama.model':t('configured'),'ollama.default':t('localDefault'),
+                manual:t('manual'),openai:'OpenAI'};
+            detail.append(node('p',i18n.t('trace.budgetInfo',{window:item.window,source:sources[item.windowSource]||t('estimated'),
+                tokens:item.estimatedInput,bytes:item.inputBytes,reserve:item.outputReserve,removed:item.previousRemoved})));
+        }
         if(item.block){
             const raw=node('details');
             raw.append(node('summary',item.verified?t('block'):t('reconstructed')),node('pre',item.block));
@@ -101,6 +106,9 @@ window.characterTraceView=(()=>{
     by('tracePrev').onclick=()=>step(-1);
     by('traceNext').onclick=()=>step(1);
     index.oninput=person.onchange=render;
+    document.addEventListener('tolmach:language',()=>{
+        if(dialog.open && data){person.options[0].text=i18n.t('cards.all');render();}
+    });
     by('openCharacterTrace').onclick=()=>open(0);
     by('reviewCharacterTrace').onclick=()=>open(selectedReviewChunkIndex);
     dialog.onclose=()=>{detail.replaceChildren();person.replaceChildren();data=null;};
