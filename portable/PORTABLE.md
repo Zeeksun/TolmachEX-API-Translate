@@ -4,6 +4,8 @@ TolmachEX is an independently maintained fork of Tolmach Book Translator by Arte
 
 ## Upgrade from 1.2.1
 
+Use a short writable path such as `D:\Books\TX`. In a deeply nested folder the 1.2.1 updater can finish installing the new version but leave a backup in `temp` because of the Windows path limit. To avoid this, close the program, copy the entire installation to a short path and update that copy. Keep the original folder as your backup. The old updater's leftover files may contain private data.
+
 Finish active tasks, close Portable and back up the **entire installation** before updating. Reopen the old copy and use its update button when the stable release is available. For a manual upgrade follow the steps below. Keep the original installation available until you have checked saved translations, terms and settings. The first use of character storage in an existing database creates a local backup next to the database. Keep that file private.
 
 For experimental character databases keep the original folder separate. Start this release with clean storage. Do not mix files from different application versions. **Import Legacy Data.exe** is for moving from a source installation.

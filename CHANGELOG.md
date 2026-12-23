@@ -14,6 +14,7 @@ Notable changes to TolmachEX are listed below. The original Tolmach release note
 
 ### Fixes and migration
 
+- The Windows updater uses a short temporary directory name when cleaning up a completed update. This avoids exceeding the Windows path limit when removing long dependency filenames. When updating from 1.2.1, use a short installation path because the first update runs the older updater.
 - A single confirmed use of a transferred callsign can receive a position-specific hint. Conflicting owners remain unresolved. Model adherence still requires proofreading.
 - Improved handling of EPUB drop caps, language metadata, UTC timestamps and exact terminology. Removed text excerpts from refinement logs and full draft prompts from debug output.
 - Upgrade from 1.2.1 after backing up the whole folder. Existing book data and settings are retained. Experimental character databases require separate storage. Historical release names remain supported.

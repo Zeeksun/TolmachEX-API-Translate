@@ -372,6 +372,12 @@ def test_native_replacement_and_recovery_with_user_data(tmp_path, executables, o
             (folder / name).write_text(version)
     # An absent old file must be removed after rollback.
     (stage / 'THIRD-PARTY-NOTICES.txt').write_text('new')
+    if outcome == 'success':
+        # A long dependency filename fits in the transaction, but not if
+        # cleanup adds a GUID to the path before walking the old runtime.
+        backup_runtime = transaction / 'backup' / 'runtime'
+        dependency = 'x' * max(1, 225 - len(str(backup_runtime))) + '.dll'
+        (root / 'runtime' / dependency).write_bytes(b'old dependency')
     (root / 'fixture-mode').write_text(outcome)
     persistent = [
         'config/preferences.json', 'config/window.json',
@@ -427,6 +433,7 @@ def test_native_replacement_and_recovery_with_user_data(tmp_path, executables, o
         assert (root / 'temp' / 'update-rolled-back').is_file()
         assert not (root / 'THIRD-PARTY-NOTICES.txt').exists()
     assert not transaction.exists()
+    assert not any(entry.is_dir() for entry in worker.parent.iterdir())
     for relative in persistent:
         assert (root / relative).read_bytes() == relative.encode()
     assert vault.path.read_bytes() == encrypted_settings
