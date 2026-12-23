@@ -84,13 +84,19 @@ def _status_url():
 
 
 def _await_result(client, kind='prepare'):
-    deadline = time.monotonic() + 8
-    while time.monotonic() < deadline:
+    # Preparation commits several SQLite checkpoints. Avoid opening the
+    # status database 50 times a second while a Windows runner is writing it.
+    deadline = time.monotonic() + 30
+    delay = 0.02
+    while True:
         job = client.get(_status_url()).get_json()[kind]
         if job and job['state'] != 'running':
             return job
-        time.sleep(0.02)
-    raise AssertionError('The workspace job never finished')
+        if time.monotonic() >= deadline:
+            stage = job.get('stage') if job else 'missing'
+            raise AssertionError(f'{kind} did not finish in 30 seconds (last stage: {stage})')
+        time.sleep(delay)
+        delay = min(delay * 2, 0.25)
 
 
 def test_stop_is_job_scoped_and_resume_reuses_the_paid_response(workspace, monkeypatch):
