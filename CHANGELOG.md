@@ -2,7 +2,7 @@
 
 Notable changes to TolmachEX are listed below. The original Tolmach release notes are preserved in a separate section for historical reference.
 
-## [2.0.0] — 2026-12-22
+## [2.0.0] — 2026-12-23
 
 ### New since 1.2.1
 
@@ -11,6 +11,10 @@ Notable changes to TolmachEX are listed below. The original Tolmach release note
 - Review proposed glossary changes individually and compare additions with shared terms before saving. Confirmed series details can be inherited across volumes.
 - Configure reasoning effort per API profile, translation context size and card verification timeout. Resume saved preparation and distinguish unsent requests from uncertain responses.
 - Six-language guide with four walkthroughs. Improved list navigation, progress labels, dark theme contrast and small-window layout.
+
+### 1.2.1 and 2.0.0 in a blind review
+
+**Up to 87.5% fewer grammatical agreement errors.** On 48 scenes from 12 mini-books (2,707 English words), two reviewers counted 8 → 1 and 11 → 2 agreement errors (down 87.5% and 81.8%). Major or critical issues fell from 18 to 7 and from 27 to 17 (down 61.1% and 37%). Both preferred 2.0.0 in 31 scenes and 1.2.1 in 11, with 6 disagreements. The 2.0.0 results come from prerelease beta.17 with curated reference character cards and GPT-6 Luna High. Results are specific to this corpus and do not measure automatic card preparation.
 
 ### Fixes and migration
 

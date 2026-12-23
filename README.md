@@ -30,6 +30,21 @@ TolmachEX is an open source workspace for literary translation. Translate with l
 
 **New in 2.0.0** · Character cards collect names, evidence and grammatical details. Confirm a fact once, restrict it to part of the book or share it with the series. The character context view shows which hints were included for a passage, where they came from and why others were withheld.
 
+## Up to 87.5% fewer grammatical agreement errors
+
+Two reviewers independently compared English-to-Russian translations by **GPT-6 Luna High** in a blind review of 48 scenes from 12 mini-books (2,707 English words).
+
+| Findings | Reviewer | 1.2.1 | 2.0.0¹ | Reduction |
+| --- | :---: | ---: | ---: | ---: |
+| Grammatical agreement | 1 | 8 | **1** | 87.5% |
+| Grammatical agreement | 2 | 11 | **2** | 81.8% |
+| Major or critical issues | 1 | 18 | **7** | 61.1% |
+| Major or critical issues | 2 | 27 | **17** | 37% |
+
+Both reviewers preferred the **2.0.0** translation in **31 scenes** and **1.2.1** in **11**. They disagreed on 6 scenes.
+
+> ¹ The 2.0.0 results come from prerelease beta.17 with curated reference character cards. Both versions used the same glossary. These figures apply to this corpus only. Automatically generated cards may yield different results.
+
 ![Character cards alongside the terminology of a sample book](assets/screenshots/05-characters.jpg)
 
 | | |
@@ -53,6 +68,8 @@ Portable keeps its settings, translation databases, logs and optional components
 
 **From 1.2.1** · Finish active work, close the program and back up the complete installation folder. Keep a copy of your original books. The first launch adds character storage to the existing database. Keep experimental character databases in their own installations.
 
+To avoid long paths during cleanup by the 1.2.1 updater, run the update in a copy at a short path such as `D:\Books\TX`.
+
 At launch, Portable checks GitHub for a compatible stable release. When one is available, choose **Update to v…** beside the language selector, review the release notes and confirm the download. The updater verifies the complete archive against the SHA-256 digest published by GitHub. It preserves user data and can restore the previous program if the updated version fails its startup check. For copies without an update button, follow the [manual update instructions](portable/PORTABLE.md#manual-update-for-copies-without-the-update-button).
 
 ## Translate a book
@@ -75,8 +92,6 @@ During glossary preparation the window reconnects automatically if the local tas
 - Choose `exact` for a fixed label, `inflectable` for names that take endings and `preferred` for a suggested translation. Shared terms take precedence during synchronization. Review new terms and conflicts before updating the series.
 - For a returning character, compare the inherited grammar with evidence in this book. Set a local exception if needed. Keep uncertain identities separate. A name can refer to different people in different scenes.
 - In **Character context** select a fragment or a character. Check whether a request was sent, served from cache or interrupted. The snapshot used for the draft stays with that job. Start another translation to use newly edited cards.
-
-Comparisons on selected scenes found that carefully reviewed cards can help with grammatical agreement. The tests distinguished translation without cards, automatic preparation and separately curated reference cards. Reference results do not measure automatic preparation. Either a mistaken link or a model ignoring a correct hint can introduce an error. Proofread speaker changes, aliases and forms of address.
 
 ## Screenshots
 

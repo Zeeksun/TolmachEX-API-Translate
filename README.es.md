@@ -8,6 +8,21 @@ Traduce libros completos, conserva el vocabulario de una serie y contrasta cada 
 
 [Descargar Portable para Windows 11 x64](https://github.com/Zeeksun/TolmachEX-API-Translate/releases/latest) · [Ollama](https://ollama.com/download) · [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
 
+## Hasta un 87,5 % menos de errores de concordancia gramatical
+
+Dos revisores compararon de forma independiente y a ciegas las traducciones del inglés al ruso de **GPT-6 Luna High**. La muestra incluyó 48 escenas de 12 minilibros con un total de 2.707 palabras en inglés.
+
+| Observaciones | Revisor | 1.2.1 | 2.0.0¹ | Reducción |
+| --- | :---: | ---: | ---: | ---: |
+| Concordancia gramatical | 1 | 8 | **1** | 87,5 % |
+| Concordancia gramatical | 2 | 11 | **2** | 81,8 % |
+| Problemas graves y críticos | 1 | 18 | **7** | 61,1 % |
+| Problemas graves y críticos | 2 | 27 | **17** | 37 % |
+
+Ambos revisores prefirieron la traducción de **2.0.0** en **31 escenas** y la de **1.2.1** en **11**. Discreparon en 6 escenas.
+
+> ¹ Los resultados de 2.0.0 proceden de la versión preliminar beta.17 con fichas de referencia de los personajes. Ambas versiones usaron el mismo glosario. Las cifras se refieren solo a este corpus. Los resultados con fichas automáticas pueden variar.
+
 ![Preparar y verificar fichas de personajes](assets/screenshots/05-characters.jpg)
 
 Las capturas muestran un libro ficticio y respuestas simuladas.
@@ -23,6 +38,8 @@ Get-FileHash .\TolmachEX-v2.0.0-Windows-x64-Portable.zip -Algorithm SHA256
 ```
 
 Cierra Portable y copia toda su carpeta. Los libros y traducciones están en data, los ajustes en config y los registros en logs. Protege las copias. Las claves guardadas dependen de la cuenta de Windows y pueden requerir una nueva entrada en otro equipo. Para actualizar desde 1.2.1 usa el botón de actualización tras crear una copia. Consulta `PORTABLE.md` para hacerlo manualmente.
+
+Para actualizar desde 1.2.1, utilice una copia en una ruta corta como `D:\Books\TX`. Así el actualizador anterior podrá limpiar los archivos temporales sin superar el límite de longitud de Windows.
 
 ## Tu primer libro
 
@@ -89,8 +106,6 @@ Abre la ficha y lee cada cita en contexto. Distingue a quien habla, actúa y rec
 Abre el contexto de personajes desde el libro o el editor. Elige fragmento y personaje. Compara datos incluidos, origen, omisiones y bloque usado para el borrador. El control previo solo confirma el contenido de la solicitud. Un resultado en caché no genera otra solicitud. Para usar las fichas modificadas, inicia una traducción nueva.
 
 ![Personajes en la traducción](assets/screenshots/06-context.jpg)
-
-En escenas seleccionadas, las fichas revisadas con cuidado ayudaron a mantener la concordancia. Las fichas de referencia se prepararon por separado. Sus resultados no miden el rendimiento automático ni garantizan mejoras con todos los modelos.
 
 Los alias, títulos heredados y cambios de indicativo pueden confundir el análisis. El programa selecciona datos aprobados para menciones visibles y puede omitir coincidencias ambiguas. Una nota del glosario tiene prioridad. El modelo puede ignorar una pista correcta o atribuir mal una frase. Revisa sobre todo los cambios de interlocutor.
 

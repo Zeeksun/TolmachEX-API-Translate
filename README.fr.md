@@ -8,6 +8,21 @@ Traduisez des livres entiers, harmonisez les noms dans une série et vérifiez c
 
 [Télécharger Portable pour Windows 11 x64](https://github.com/Zeeksun/TolmachEX-API-Translate/releases/latest) · [Ollama](https://ollama.com/download) · [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
 
+## Jusqu’à 87,5 % d’erreurs d’accord en moins
+
+Deux relecteurs ont comparé à l’aveugle et indépendamment les traductions de l’anglais vers le russe réalisées par **GPT-6 Luna High**. Le corpus comprend 48 scènes tirées de 12 mini-livres, soit 2 707 mots anglais.
+
+| Observations | Relecteur | 1.2.1 | 2.0.0¹ | Baisse |
+| --- | :---: | ---: | ---: | ---: |
+| Erreurs d’accord | 1 | 8 | **1** | 87,5 % |
+| Erreurs d’accord | 2 | 11 | **2** | 81,8 % |
+| Problèmes majeurs et critiques | 1 | 18 | **7** | 61,1 % |
+| Problèmes majeurs et critiques | 2 | 27 | **17** | 37 % |
+
+Les deux relecteurs ont préféré la traduction de **2.0.0** pour **31 scènes** et celle de **1.2.1** pour **11 scènes**. Leurs avis ont divergé sur 6 scènes.
+
+> ¹ Les résultats de 2.0.0 proviennent de la préversion beta.17 avec des fiches de référence pour les personnages. Les deux versions utilisaient le même glossaire. Ces chiffres concernent uniquement ce corpus. Les fiches générées automatiquement peuvent donner d’autres résultats.
+
 ![Préparer et vérifier les fiches](assets/screenshots/05-characters.jpg)
 
 Les captures utilisent un livre fictif et des réponses simulées.
@@ -23,6 +38,8 @@ Get-FileHash .\TolmachEX-v2.0.0-Windows-x64-Portable.zip -Algorithm SHA256
 ```
 
 Fermez Portable et copiez tout son dossier. Les livres et traductions sont dans data, les réglages dans config et les journaux dans logs. Gardez les copies privées. Les clés enregistrées dépendent du compte Windows et peuvent devoir être ressaisies ailleurs. Pour passer de 1.2.1 à la nouvelle version, utilisez le bouton de mise à jour après sauvegarde. Voir `PORTABLE.md` pour la méthode manuelle.
+
+Pour la mise à jour depuis la version 1.2.1, utilisez une copie dans un dossier au chemin court, par exemple `D:\Books\TX`. L’ancien programme de mise à jour pourra ainsi nettoyer les fichiers temporaires sans dépasser la limite de Windows.
 
 ## Votre premier livre
 
@@ -89,8 +106,6 @@ Ouvrez la fiche et relisez les citations en contexte. Distinguez la personne qui
 Ouvrez le contexte des personnages depuis le livre ou l’éditeur. Sélectionnez le fragment et le personnage. Comparez les données incluses, leurs sources, les omissions et le bloc du brouillon. Le contrôle avant envoi confirme uniquement le contenu de la requête. Un résultat en cache ne génère aucun envoi. Relancez une nouvelle traduction pour utiliser les fiches modifiées.
 
 ![Personnages de la traduction](assets/screenshots/06-context.jpg)
-
-Sur certaines scènes, les fiches soigneusement vérifiées ont aidé à préserver les accords. Les fiches de référence ont été préparées séparément. Leurs résultats ne mesurent pas la préparation automatique et ne garantissent aucun gain pour tous les modèles.
 
 Pseudonymes, titres transmis et changements d’indicatif peuvent tromper l’analyse. Le programme sélectionne les données approuvées pour les mentions visibles et peut écarter les cas ambigus. Une note du glossaire est prioritaire. Le modèle peut ignorer une indication juste ou attribuer une réplique à tort. Relisez surtout les changements de locuteur.
 
