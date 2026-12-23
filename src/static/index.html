@@ -1633,6 +1633,16 @@
             translationId = null, documentFingerprint = null,
             sourceLanguage = '', targetLanguage = '', maxReconnects = 4,
         } = {}) {
+            // A file pick can precede the previous job's last progress event.
+            // Keep draining that job without letting it replace the new book.
+            const loadToken = workspaceLoadToken;
+            const detached = () => pageIsLeaving || loadToken !== workspaceLoadToken;
+            const finishSnapshot = async snapshot => {
+                if (!detached()) {
+                    await loadTranslationIntoWorkspace(currentTranslationId, {scroll: false, silent: true});
+                }
+                return {lastData, snapshot, detached: detached()};
+            };
             let nextUrl = url;
             let nextInit = fetchInit;
             let lastData = null;
@@ -1640,7 +1650,7 @@
             let eventBuffer = '';
 
             while (true) {
-                if (pageIsLeaving) return {lastData, detached: true};
+                if (detached()) return {lastData, detached: true};
                 try {
                     const response = await fetch(nextUrl, nextInit);
                     if (!response.ok) {
@@ -1672,9 +1682,10 @@
                             }
                             lastData = data;
                             if (data.translation_id) translationId = data.translation_id;
-                            onEvent(data);
+                            if (!detached()) onEvent(data);
                         }
                     }
+                    if (detached()) return {lastData, detached: true};
                     if (endedCleanly) {
                         if (lastData?.error) return {lastData};
                         if (!translationId) return {lastData};
@@ -1684,10 +1695,11 @@
                             throw new Error(errorData.error || i18n.t('home.translation_not_found'));
                         }
                         const snapshot = await statusResponse.json();
+                        if (detached()) return {lastData, detached: true};
                         if (snapshot.status === 'error' || snapshot.status === 'interrupted') {
                             throw new Error(snapshot.error_message || i18n.t('home.translation_failed'));
                         }
-                        if (!snapshot.running) return {lastData, snapshot};
+                        if (!snapshot.running) return finishSnapshot(snapshot);
                         if (reconnects >= maxReconnects) {
                             throw new Error(i18n.t('home.local_server_connection_lost'));
                         }
@@ -1699,7 +1711,7 @@
                         eventBuffer = '';
                     }
                 } catch (error) {
-                    if (pageIsLeaving) return {lastData, detached: true};
+                    if (detached()) return {lastData, detached: true};
                     if (!isBrowserTransportFailure(error)) throw error;
                     translationId = translationId || currentTranslationId;
                     if (!translationId && documentFingerprint) {
@@ -1716,10 +1728,11 @@
                                 if (match) translationId = Number(match.id);
                             }
                         } catch (lookupError) {
-                            if (pageIsLeaving) return {lastData, detached: true};
+                            if (detached()) return {lastData, detached: true};
                             if (!isBrowserTransportFailure(lookupError)) throw lookupError;
                         }
                     }
+                    if (detached()) return {lastData, detached: true};
                     if (!translationId || reconnects >= maxReconnects) {
                         throw new Error(i18n.t('home.local_server_connection_lost'));
                     }
@@ -1736,18 +1749,19 @@
                             if (statusResponse.ok) snapshot = await statusResponse.json();
                             else if (statusResponse.status === 404) throw new Error(i18n.t('home.translation_not_found'));
                         } catch (statusError) {
-                            if (pageIsLeaving) return {lastData, detached: true};
+                            if (detached()) return {lastData, detached: true};
                             if (!isBrowserTransportFailure(statusError)) throw statusError;
                             if (probe === 2) throw new Error(i18n.t('home.local_server_connection_lost'));
                         }
                         if (!snapshot) await waitForStreamRetry(probe);
                     }
+                    if (detached()) return {lastData, detached: true};
                     if (!snapshot) throw new Error(i18n.t('home.local_server_connection_lost'));
 
                     if (snapshot.status === 'error' || snapshot.status === 'interrupted') {
                         throw new Error(snapshot.error_message || i18n.t('home.translation_failed'));
                     }
-                    if (!snapshot.running) return {lastData, snapshot};
+                    if (!snapshot.running) return finishSnapshot(snapshot);
 
                     reconnects += 1;
                     console.warn('Local progress stream disconnected; reconnecting to the saved translation job.');
@@ -5621,7 +5635,6 @@
 
                 if (streamResult.detached) return;
                 const lastData = streamResult.lastData;
-                if (streamResult.snapshot) await loadTranslationIntoWorkspace(currentTranslationId, {scroll: false, silent: true});
 
                 if (lastData && lastData.error) throw new Error(lastData.error);
                 if (!currentTranslationId) throw new Error(i18n.t("home.server_did_not_return_a_translation"));
@@ -5752,7 +5765,6 @@
 
                 if (streamResult.detached) return;
                 const lastData = streamResult.lastData;
-                if (streamResult.snapshot) await loadTranslationIntoWorkspace(currentTranslationId, {scroll: false, silent: true});
 
                 if (lastData && lastData.error) throw new Error(lastData.error);
 
@@ -5783,7 +5795,7 @@
                 loadTranslations();
             } finally {
                 translateBtn.disabled = false;
-                refineHeaderBtn.disabled = false;
+                refineHeaderBtn.disabled = !currentTranslationId;
                 clearActiveJob();
                 if (ownsLiveStream) releaseLiveStream();
             }
@@ -6064,7 +6076,6 @@
 
                 if (streamResult.detached) return;
                 const lastData = streamResult.lastData;
-                if (streamResult.snapshot) await loadTranslationIntoWorkspace(currentTranslationId, {scroll: false, silent: true});
 
                 if (lastData && lastData.error) throw new Error(lastData.error);
                 if (!currentTranslationId) throw new Error(i18n.t("home.server_did_not_return_a_translation"));

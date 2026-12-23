@@ -459,6 +459,7 @@ def test_translation_stream_navigation_pause_resume_and_drop_are_not_translation
     _, database = workspace
     generator_calls = []
     release = threading.Event()
+    next_book_selected = threading.Event()
 
     def fake_stage1(self, text, source_lang, target_lang, translation_id, **kwargs):
         generator_calls.append(translation_id)
@@ -492,6 +493,10 @@ def test_translation_stream_navigation_pause_resume_and_drop_are_not_translation
                     "UPDATE translations SET status='stage1_completed', progress=100 WHERE id=?",
                     (translation_id,),
                 )
+            # The database may be committed before Edge sees the final SSE.
+            # Force the next file selection into that gap without a timing guess.
+            if len(generator_calls) == 1:
+                assert next_book_selected.wait(15), 'Second book was not selected'
             yield {
                 'translation_id': translation_id, 'progress': 100, 'stage': 'translation',
                 'current_chunk': 1, 'total_chunks': 1, 'status': 'stage1_completed',
@@ -551,11 +556,14 @@ async function main(){try{
   if(Number(localStorage.getItem('test.alertCount')||0)!==0)throw Error('A navigation or reconnect raised a false translation alert');
   const failed=new DataTransfer();failed.items.add(new File(['Fail this synthetic provider call.'],'provider-failure.txt'));
   id('fileInput').files=failed.files;id('fileInput').dispatchEvent(new Event('change',{bubbles:true}));
+  await fetch('/test/next-book',{method:'POST'});
   await until(()=>!id('translateBtn').disabled,'Start did not become available for the API-error case');
+  await until(()=>id('originalText').textContent.includes('Fail this synthetic provider call.'),
+              'The previous stream replaced the newly selected book');
   id('translateBtn').click();
   await until(()=>Number(localStorage.getItem('test.alertCount')||0)===1,'A real provider error was hidden');
   if(!(localStorage.getItem('test.lastAlert')||'').includes('Synthetic external API failure'))
-    throw Error('Provider error was not shown as the real failure');
+    throw Error('Unexpected provider alert: '+localStorage.getItem('test.lastAlert'));
   await fetch('/test/hold',{method:'POST'});
   const held=new DataTransfer();held.items.add(new File(['Darcy waits.'],'held-book.txt'));
   id('fileInput').files=held.files;id('fileInput').dispatchEvent(new Event('change',{bubbles:true}));
@@ -643,6 +651,10 @@ window.fetch=(input,init)=>{
             alerts.append(environ['wsgi.input'].read(int(environ['CONTENT_LENGTH'])).decode('utf-8'))
             start_response('204 No Content', [])
             return []
+        if route == '/test/next-book':
+            next_book_selected.set()
+            start_response('204 No Content', [])
+            return []
         if route == '/test/release':
             release.set()
             start_response('204 No Content', [])
@@ -695,6 +707,7 @@ window.fetch=(input,init)=>{
         assert 'Synthetic external API failure' in alerts[0]
         assert 'connection to the local server' in alerts[1]
     finally:
+        next_book_selected.set()
         release.set()
         browser.terminate()
         browser.wait(timeout=10)
