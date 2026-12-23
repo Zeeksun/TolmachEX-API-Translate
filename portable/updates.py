@@ -71,7 +71,7 @@ def version_tuple(text):
 
 def select_release(releases, current=APP_VERSION):
     best = None
-    newest = version_tuple(current)
+    newest = version_tuple(current.split('-beta.', 1)[0])
     for item in releases:
         if (not isinstance(item, dict) or item.get('draft') is not False
                 or item.get('prerelease') is not False or not item.get('published_at')):
@@ -80,7 +80,9 @@ def select_release(releases, current=APP_VERSION):
         version = version_tuple(tag)
         if version is None or version <= newest:
             continue
-        name = archive_name(tag) + '.zip'
+        # v1.0 shipped before the archive gained a patch component. The
+        # next two-part tag, v1.1, already used v1.1.0 in its filename.
+        name = 'TolmachEX-v1.0-Windows-x64-Portable.zip' if tag == 'v1.0' else archive_name(tag) + '.zip'
         url = f'{DOWNLOADS}{tag}/{name}'
         assets = item.get('assets')
         for asset in assets if isinstance(assets, list) else ():
@@ -256,6 +258,9 @@ class Updates:
 
     @classmethod
     def for_installation(cls, root, entrypoint, **kwargs):
+        # A private preview is updated by extracting a separate archive.
+        if '-beta.' in APP_VERSION:
+            return None
         runtime = root / 'runtime'
         if (os.name == 'nt' and entrypoint == runtime / 'app' / 'desktop.py'
                 and (runtime / 'TolmachEX.Update.exe').is_file() and (root / 'TolmachEX.exe').is_file()):

@@ -231,8 +231,13 @@ internal sealed class UpdateWorker
     private void Finish()
     {
         // Detach the complete transaction before deleting any of its markers.
-        string finished = Path.Combine(paths.Temp, "finished-update-" + Guid.NewGuid().ToString("N"));
-        UpdatePaths.Retry(() => Directory.Move(paths.Transaction, finished));
+        // A longer name can put nested backup files over the .NET path limit.
+        // Move refuses to overwrite a collision. Retry with a fresh name.
+        string finished = null;
+        UpdatePaths.Retry(() => {
+            finished = Path.Combine(paths.Temp, Path.GetRandomFileName().Substring(0, "update".Length));
+            Directory.Move(paths.Transaction, finished);
+        });
         try { DeleteTree(finished); }
         catch (Exception error) { Log(error); }
     }

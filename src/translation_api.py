@@ -160,8 +160,8 @@ def _read_message_content(data: Dict[str, Any]) -> str:
     return ''
 
 
-def read_responses_text(data: Dict[str, Any]) -> str:
-    if data.get('status') not in (None, 'completed'):
+def read_responses_text(data: Dict[str, Any], *, include_incomplete: bool = False) -> str:
+    if not include_incomplete and data.get('status') not in (None, 'completed'):
         return ''
     output = data.get('output')
     if not isinstance(output, list):
@@ -285,11 +285,11 @@ def _remember_mode(key, mode):
         _MODE_CACHE[key] = mode
 
 
-def _request_payload(config, prompt, token_field, budget, mode, schema, correction):
+def _request_payload(config, prompt, token_field, budget, mode, schema, correction, schema_name="glossary_entries"):
     effort = config.get('reasoning_effort', 'auto')
     responses = config['protocol'] == 'responses'
     payload = {'model': config['model'], token_field: budget}
-    if schema is not None:
+    if schema is not None and schema_name == 'glossary_entries':
         shape = '{"entries":[...]}' if mode != 'text' else 'a JSON array'
         if mode != 'text':
             prompt = prompt.replace('ONLY a JSON array', 'ONLY a JSON object with an entries array')
@@ -300,18 +300,18 @@ def _request_payload(config, prompt, token_field, budget, mode, schema, correcti
             prompt += (' Return one complete JSON document with no Markdown or commentary.'
                        ' Double-quote strings and keys, escape quotes inside strings, and close every bracket.'
                        ' Use an empty entries array only when there are no qualifying entries.')
-        if mode != 'text':
-            format_body = {'type': mode}
-            if mode == 'json_schema':
-                specification = {'name': 'glossary_entries', 'schema': schema, 'strict': True}
-                if responses:
-                    format_body.update(specification)
-                else:
-                    format_body['json_schema'] = specification
+    if schema is not None and mode != 'text':
+        format_body = {'type': mode}
+        if mode == 'json_schema':
+            specification = {'name': schema_name, 'schema': schema, 'strict': True}
             if responses:
-                payload['text'] = {'format': format_body}
+                format_body.update(specification)
             else:
-                payload['response_format'] = format_body
+                format_body['json_schema'] = specification
+        if responses:
+            payload['text'] = {'format': format_body}
+        else:
+            payload['response_format'] = format_body
     if responses:
         payload['input'] = prompt
         if effort != 'auto':
@@ -367,14 +367,21 @@ def call_model_api(
     schema=None,
     validate=None,
     diagnostic=None,
+    before_send=None,
     check_active=None,
+    preparation_retry_wait=None,
+    single_attempt=False,
+    reported_usage_only=False,
+    schema_name="glossary_entries",
+    capture_incomplete=False,
+    read_timeout=None,
 ) -> Tuple[Any, Dict[str, int]]:
     """Use one attempt budget for transport, compatibility and output recovery."""
     responses = config['protocol'] == 'responses'
-    key = (config['endpoint'], config['protocol'], config['model'])
+    key = (config['endpoint'], config['protocol'], config['model'], schema_name)
     mode = _MODE_CACHE.get(key, STRUCTURED_MODES[0]) if schema is not None else 'text'
     token_field = 'max_output_tokens' if responses else 'max_completion_tokens'
-    budget = MAX_COMPLETION_TOKENS
+    budget = min(MAX_COMPLETION_TOKENS,config.get('completion_limit',MAX_COMPLETION_TOKENS))
     correction = False
     headers = {
         'Authorization': f"Bearer {config['api_key']}",
@@ -382,10 +389,16 @@ def call_model_api(
         'Accept': 'application/json',
     }
     remaining_delays = iter(RETRY_DELAYS)
+    # Only paid terminology preparation opts into conservative transport
+    # retries. Character jobs and translation keep their existing budgets.
+    preparing = preparation_retry_wait is not None
+    wait_retry = preparation_retry_wait if preparing else time.sleep
     totals = {'input_tokens': 0, 'output_tokens': 0, 'cached_input_tokens': 0}
 
     def report(event, **details):
         if diagnostic is not None:
+            if preparing and event != 'dispatch':
+                details['elapsed_ms'] = round((time.monotonic() - started) * 1000)
             diagnostic(event, attempt=attempt, model=config['model'],
                        api_format=config['api_format'], mode=mode,
                        selected_reasoning=config.get('reasoning_effort', 'auto'),
@@ -394,23 +407,37 @@ def call_model_api(
 
     # One initial request, three transport retries, one token-field fallback,
     # two format fallbacks and one corrective retry for structured jobs.
-    max_attempts = 8 if schema is not None else 5
+    max_attempts = 1 if single_attempt else (8 if schema is not None else 5)
     for attempt in range(1, max_attempts + 1):
         if check_active is not None:
             check_active()
-        payload = _request_payload(config, prompt, token_field, budget, mode, schema, correction)
+        payload = _request_payload(config, prompt, token_field, budget, mode, schema, correction, schema_name)
         can_retry = attempt < max_attempts
+        if preparing:
+            started = time.monotonic()
+        if diagnostic is not None and (single_attempt or preparing):
+            report('dispatch')
+        if before_send is not None:
+            before_send(payload['input'] if responses else payload['messages'][0]['content'])
         try:
             response = client.post(
                 config['endpoint'], headers=headers, json=payload,
-                timeout=(15, READ_TIMEOUT_SECONDS), allow_redirects=False,
+                timeout=(15, read_timeout or READ_TIMEOUT_SECONDS), allow_redirects=False,
             )
         except requests.RequestException as exc:
+            if (preparing or config.get('protect_dispatch')) and not isinstance(exc, requests.ConnectTimeout):
+                # A dropped response doesn't establish that the POST failed.
+                report('network_timeout' if isinstance(exc, requests.Timeout) else 'network_error',
+                       category=type(exc).__name__, retry=False, uncertain=True)
+                raise TranslationAPIError(
+                    'The provider may have processed this request. Resuming may incur another charge.',
+                    'uncertain',
+                ) from None
             delay = next(remaining_delays, None) if can_retry else None
             report('network_timeout' if isinstance(exc, requests.Timeout) else 'network_error',
-                   retry=delay is not None)
+                   retry=delay is not None, **({'category': 'ConnectTimeout'} if preparing else {}))
             if delay is not None:
-                time.sleep(delay)
+                wait_retry(delay)
                 continue
             if isinstance(exc, requests.Timeout):
                 raise TranslationAPIError('The API timed out after repeated attempts.', 'timeout') from None
@@ -424,6 +451,11 @@ def call_model_api(
         try:
             if not 200 <= status < 300:
                 details = _error_details(response)
+                if config.get('protect_dispatch') and status in (400,413,422) and any(
+                        k in ' '.join(details) for k in ('context_length_exceeded','context window',
+                            'maximum context length','too many input tokens')):
+                    report('context_limit',http=status,request_id=request_id)
+                    raise TranslationAPIError('The API rejected the context length. Set the actual, smaller server window in Settings and resume to repartition the draft.','context_limit')
                 if status == 402 or any(
                     term in details[0] or term in details[2] for term in
                     ('insufficient_quota', 'insufficient_balance', 'insufficient balance',
@@ -440,6 +472,10 @@ def call_model_api(
                     )
                 fallback = (_fallback_mode(mode, details)
                             if status in {400, 422} and schema is not None and mode != 'text' else None)
+                if fallback and not can_retry and single_attempt:
+                    _remember_mode(key, fallback)
+                    report('format_unsupported', http=status, request_id=request_id, next_mode=fallback)
+                    raise TranslationAPIError('The provider rejected the structured response format.', 'format_unsupported')
                 if fallback and can_retry:
                     report('format_fallback', http=status, request_id=request_id, next_mode=fallback)
                     mode = fallback
@@ -449,14 +485,21 @@ def call_model_api(
                     report('token_field_fallback', http=status, request_id=request_id)
                     token_field = 'max_tokens'
                     continue
+                # Keep the established backoff for explicit unavailability (503)
+                # and rate limiting. A gateway timeout cannot establish rejection.
+                if config.get('protect_dispatch') and (status in (408,500,502,504) or status>=520):
+                    raise TranslationAPIError(f'HTTP {status}. The provider may have processed this request.', 'uncertain')
                 delay = next(remaining_delays, None) if can_retry and status in RETRYABLE_STATUSES else None
                 report('http_error', http=status, request_id=request_id, retry=delay is not None)
                 if delay is not None:
                     delay = retry_delay(response, delay)
                     response.close()
-                    time.sleep(delay)
+                    wait_retry(delay)
                     continue
-                code = 'auth' if status in {401, 403} else 'temporary' if status in RETRYABLE_STATUSES else 'api_error'
+                if preparing and status == 409:
+                    raise TranslationAPIError('The provider reported an HTTP 409 conflict.', 'provider_conflict')
+                transient=status in RETRYABLE_STATUSES or (single_attempt and (status==408 or status>=500))
+                code = 'auth' if status in {401, 403} else 'temporary' if transient else 'api_error'
                 raise TranslationAPIError(_response_error_message(response), code)
             malformed_envelope = False
             try:
@@ -498,6 +541,12 @@ def call_model_api(
         reasoning_tokens = token_details.get('reasoning_tokens') if isinstance(token_details, dict) else None
         metadata = dict(http=status, finish_reason=finish_label, request_id=request_id, **usage,
                         reasoning_tokens=reasoning_tokens if type(reasoning_tokens) is int else None)
+        if reported_usage_only:
+            supplied = raw_usage if isinstance(raw_usage, dict) else {}
+            for name, field in [('input_tokens', 'input_tokens' if responses else 'prompt_tokens'),
+                                ('output_tokens', 'output_tokens' if responses else 'completion_tokens')]:
+                if type(supplied.get(field)) is not int or supplied[field] < 0:
+                    metadata.pop(name, None)
         try:
             result = _response_text(data, responses, finish_reason)
             if validate is not None:
@@ -513,6 +562,9 @@ def call_model_api(
                     budget = MAX_COMPLETION_TOKENS * 2
                 continue
             if isinstance(exc, TranslationAPIError):
+                if capture_incomplete and code in ('truncated','incomplete'):
+                    exc.partial_text = read_responses_text(data, include_incomplete=True) if responses else _read_message_content(data)
+                exc.usage = {k: metadata[k] for k in ('input_tokens', 'output_tokens') if k in metadata}
                 raise
             message = ('The glossary API returned invalid JSON.' if code == 'json_syntax'
                        else 'The glossary API returned JSON that does not match the required glossary structure.')
@@ -521,5 +573,11 @@ def call_model_api(
         if schema is not None:
             _remember_mode(key, mode)
         report('accepted', **metadata)
+        if reported_usage_only and single_attempt:
+            supplied=data.get('usage')
+            supplied=supplied if isinstance(supplied,dict) else {}
+            fields={'input_tokens':'input_tokens' if responses else 'prompt_tokens',
+                    'output_tokens':'output_tokens' if responses else 'completion_tokens'}
+            return result,{k:supplied[v] for k,v in fields.items() if type(supplied.get(v))==int and supplied[v]>=0}
         return result, totals
     raise TranslationAPIError('The API request exhausted its attempt limit.', 'temporary')

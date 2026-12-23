@@ -32,6 +32,17 @@ import psutil
 LOG_FOLDER = os.environ.get('TOLMACH_LOG_DIR', 'logs')
 
 
+class DiagnosticFormatter(logging.Formatter):
+    """Also redact credentials if a network library echoes a URL or headers."""
+    _credential = re.compile(
+        r"""(?ix)(\b(?:authorization|x-api-key|api[-_]?key|access_token|token|key)\b["']?\s*[:=]\s*"""
+        r"""["']?(?:bearer\s+)?|\bbearer\s+)[^&\s,;'"\]}]+"""
+    )
+
+    def format(self, record):
+        return self._credential.sub(r'\1[redacted]', super().format(record))
+
+
 class AppLogger:
     def __init__(self, log_dir):
         self.log_dir = log_dir
@@ -54,9 +65,7 @@ class AppLogger:
 
     def _setup_logger(self, name, log_file):
         logger = logging.getLogger(name)
-        # LOG_LEVEL=DEBUG turns on the verbose records that are too noisy for a
-        # normal run — notably the full prompt sent to the model for every
-        # chunk, which is how you check what a model actually received.
+        # Record diagnostics without persisting book passages or prompts.
         logger.setLevel(os.environ.get('LOG_LEVEL', 'INFO').upper())
         if logger.handlers:
             return logger
@@ -68,7 +77,7 @@ class AppLogger:
             encoding='utf-8'
         )
         
-        formatter = logging.Formatter(
+        formatter = DiagnosticFormatter(
             '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
         )
         handler.setFormatter(formatter)
@@ -231,9 +240,6 @@ class AppMonitor:
                 },
                 'system_metrics': self.get_system_metrics()
             }
-            if include_ollama:
-                metrics_data['ollama_gpu'] = self.get_ollama_gpu_metrics()
-            
             if self.metrics.total_requests > 0:
                 metrics_data['translation_metrics']['success_rate'] = (
                     self.metrics.successful_translations / self.metrics.total_requests * 100
@@ -241,7 +247,10 @@ class AppMonitor:
             else:
                 metrics_data['translation_metrics']['success_rate'] = 0
                 
-            return metrics_data
+        # An unresponsive CLI must not hold up model dispatch or checkpointing.
+        if include_ollama:
+            metrics_data['ollama_gpu'] = self.get_ollama_gpu_metrics()
+        return metrics_data
 
 
 # The one logger and the one monitor for the process. Built here rather than in

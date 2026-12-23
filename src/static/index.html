@@ -5,6 +5,13 @@
     <script src="/portable.js"></script>
     <script src="/i18n.js"></script>
     <script src="/update.js" defer></script>
+    <script src="/character-preparation.js" defer></script>
+    <link rel="stylesheet" href="/card-fields.css">
+    <script src="/card-fields.js" defer></script>
+    <script src="/book-cards.js" defer></script>
+    <script src="/character-home.js" defer></script>
+    <script src="/character-recheck.js" defer></script>
+    <script src="/character-trace.js" defer></script>
     <link rel="stylesheet" href="/i18n.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -388,7 +395,13 @@
         .glossary-shared { display: flex; flex: none; align-items: baseline; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .74rem; }
         .glossary-shared label { flex: none; margin: 0; }
         .glossary-shared input { flex: 1; min-width: 0; padding: 0; border: none; background: transparent; color: var(--ink); font: inherit; }
-        .glossary-shared input:focus { outline: none; }
+        .glossary-shared { flex-wrap: wrap; }
+        .glossary-shared input { flex: 1 1 11rem; min-width: min(11rem,100%); padding: 3px 6px; border: 1px solid var(--line); border-radius: 3px; }
+        .glossary-shared input:focus-visible { outline: 2px solid currentColor; }
+        .character-tools { display: grid; gap: 6px; padding: 10px 18px; border-bottom: 1px solid var(--line); font-size: .79rem; }
+        .character-tools .actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+        .character-tools label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+        .character-tools a { color: inherit; }
         .glossary-shared input::placeholder { color: var(--faint); opacity: .7; }
         .shared-entries { flex: none; margin: 0; padding: 0 18px 18px; color: var(--muted); font-size: .74rem; line-height: 1.6; }
         .shared-entries[hidden] { display: none; }
@@ -403,13 +416,20 @@
         .glossary-prompt-action:hover { border-bottom-color: currentColor; color: var(--accent-dark); }
         .glossary-prompt-action:disabled { color: var(--faint); cursor: wait; }
         .frontier-review { flex:none; margin:0 18px 18px; padding:14px 0 0; border-top:1px solid var(--line); }
-        .frontier-review[hidden] { display:none; }
+        .frontier-review[hidden], #frontierSelection[hidden] { display:none; }
         .frontier-review-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
         .frontier-review-head strong { color:var(--ink); font-size:.74rem; letter-spacing:.08em; text-transform:uppercase; }
         .frontier-review-meta { color:var(--faint); font-size:.68rem; text-align:end; }
         .frontier-review-summary { margin:8px 0 10px; color:var(--muted); font-size:.74rem; line-height:1.5; }
         .frontier-change-list { max-height:190px; overflow-y:auto; border-top:1px solid var(--line-soft); scrollbar-width:thin; }
         .frontier-change { padding:10px 0; border-bottom:1px solid var(--line-soft); }
+        label.frontier-change { display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 8px; cursor:pointer; }
+        label.frontier-change input { margin:2px 0 0; accent-color:var(--accent-dark); }
+        label.frontier-change > :not(input) { grid-column:2; overflow-wrap:anywhere; }
+        .frontier-change mark { background:color-mix(in srgb,var(--accent-dark) 19%,transparent); color:var(--ink); font-weight:700; border-radius:3px; }
+        .frontier-change-list:empty { display:none; }
+        #sharedGlossaryChangeList { max-height:none; overflow:visible; border:0; }
+        #sharedGlossaryChangeList summary { cursor:pointer; padding:8px 0; color:var(--accent-dark); font-size:.75rem; }
         .frontier-change-source { color:var(--ink); font-size:.74rem; font-weight:700; }
         .frontier-change-value { margin-top:4px; color:var(--muted); font-family:ui-monospace,"SFMono-Regular","SF Mono",Menlo,Monaco,Consolas,"Liberation Mono",monospace; font-size:.68rem; line-height:1.45; overflow-wrap:anywhere; }
         .frontier-change-value.is-after { color:var(--accent-dark); }
@@ -647,7 +667,10 @@
         .history-search:focus { outline: none; border-color: var(--accent); }
         .history-search::-webkit-search-cancel-button { cursor: pointer; }
         .history-item { padding: 12px 0; margin: 0; border: none; border-bottom: 1px solid var(--line-soft); border-radius: 0; background: transparent; }
-        .history-item-title { font-size: .86rem; font-weight: 500; }
+        .history-item-title { font-size: .86rem; font-weight: 500; color:var(--ink); overflow-wrap:anywhere; }
+        .history-item-info { min-width:0; }
+        #refinementStatus { white-space:normal; overflow-wrap:anywhere; }
+        .review-actions { column-gap:15px; row-gap:12px; }
         .history-item-meta { color: var(--faint); font-size: .74rem; }
         .status-badge { padding: 2px 8px; border-radius: 999px; background: #f3f4f6; color: var(--muted); font-size: .65rem; font-weight: 600; letter-spacing: .05em; }
         .status-completed { background: #eef2f5; color: var(--accent); }
@@ -765,6 +788,7 @@
         .theme-dark .review-signal.is-warning strong { color: #f87171; }
         .theme-dark .review-action.is-primary:not(:disabled) { color: var(--accent); }
     </style>
+    <link rel="stylesheet" href="/book-cards.css">
     <script>
         // Applied before the body paints, so there's no flash of the wrong theme.
         (function () {
@@ -861,25 +885,27 @@
 
             <div class="glossary-row" id="glossaryPanel" hidden>
                 <div class="more-panel">
-                    <section class="glossary-editor" aria-label="Glossary editor" data-i18n-aria-label="home.glossary_editor">
-                    <h3 class="glossary-editor-header">
-                        <span class="panel-title" data-i18n="home.glossary_2">Glossary</span>
-                        <button type="button" class="header-action" id="prepareBtn" disabled title="Upload a file first" data-i18n-title="home.upload_a_file_first" data-i18n="home.prepare">→ PREPARE</button>
-                    </h3>
                     <div class="glossary-shared">
                         <label for="sharedGlossaryName" data-i18n="home.shared_glossary">Shared glossary</label>
                         <input type="text" id="sharedGlossaryName" list="sharedGlossaryNames" maxlength="80" autocomplete="off" spellcheck="false" placeholder="none — type a name" data-i18n-placeholder="home.none_type_a_name">
+                        <span id="seriesCounts"></span>
                         <datalist id="sharedGlossaryNames"></datalist>
                     </div>
+                    <section class="glossary-editor" aria-label="Glossary editor" data-i18n-aria-label="home.glossary_editor">
+                    <h3 class="glossary-editor-header">
+                        <span class="panel-title" data-i18n="characters.terms">Terminology</span>
+                        <button type="button" class="header-action" id="prepareBtn" disabled title="Upload a file first" data-i18n-title="home.upload_a_file_first" data-i18n="home.prepare">Prepare terminology</button>
+                    </h3>
                     <div class="form-group glossary-group">
                         <textarea id="glossary" aria-label="Glossary" spellcheck="false" placeholder="Use: source =&gt; target | mode" data-i18n-aria-label="home.glossary_2" data-i18n-placeholder="home.use_source_target_mode" dir="auto"></textarea>
                         <div class="glossary-status" id="glossaryStatus">
                             <span id="glossaryStatusText" aria-live="polite"></span>
-                            <button type="button" class="glossary-prompt-action" id="copyGlossaryPromptBtn" hidden data-i18n="home.copy_frontier_prompt">Copy frontier prompt</button>
-                            <button type="button" class="glossary-prompt-action" id="verifyGlossaryFrontierBtn" hidden data-i18n="home.verify_automatically">Verify automatically ($)</button>
+                            <button type="button" class="glossary-prompt-action" id="copyGlossaryPromptBtn" hidden data-i18n="home.copy_frontier_prompt">Copy verification prompt</button>
+                            <button type="button" class="glossary-prompt-action" id="verifyGlossaryFrontierBtn" hidden data-i18n="home.verify_automatically">Verify automatically (API)</button>
                             <button type="button" class="glossary-prompt-action" id="updateSharedGlossaryBtn" hidden data-i18n="home.update_shared_glossary">Update Shared Glossary</button>
                             <button type="button" class="glossary-prompt-action" id="syncSharedGlossaryBtn" hidden data-i18n="home.sync_with_shared_glossary">Sync with Shared Glossary</button>
                         </div>
+                        <details class="shared-entries" id="relatedTerms" hidden><summary data-i18n="cards.related">Check related terms</summary><div></div></details>
                         <details class="shared-entries" id="sharedEntries" hidden>
                             <summary id="sharedEntriesSummary"></summary>
                             <div class="shared-entries-list" id="sharedEntriesList"></div>
@@ -890,9 +916,14 @@
                                 <span class="frontier-review-meta" id="frontierReviewMeta"></span>
                             </div>
                             <p class="frontier-review-summary" id="frontierReviewSummary"></p>
+                            <div class="frontier-review-actions" id="frontierSelection">
+                                <button type="button" class="glossary-prompt-action" id="selectFrontier" data-i18n="home.select_changes">Select all</button>
+                                <button type="button" class="glossary-prompt-action" id="clearFrontier" data-i18n="home.clear_changes">Deselect all</button>
+                                <span class="frontier-review-meta" id="frontierCount" aria-live="polite"></span>
+                            </div>
                             <div class="frontier-change-list" id="frontierChangeList"></div>
                             <div class="frontier-review-actions">
-                                <button type="button" class="glossary-prompt-action" id="applyFrontierGlossary" data-i18n="home.apply_verified_glossary">Apply verified glossary</button>
+                                <button type="button" class="glossary-prompt-action" id="applyFrontierGlossary" data-i18n="home.apply_verified_glossary">Apply selected changes</button>
                                 <button type="button" class="glossary-prompt-action" id="keepOriginalGlossary" data-i18n="home.keep_original">Keep original</button>
                             </div>
                         </section>
@@ -911,10 +942,65 @@
                     </div>
                 </section>
 
+                <section class="glossary-editor card-column" aria-labelledby="bookCardsTitle">
+                    <h3 class="glossary-editor-header">
+                        <label class="cards-switch"><input id="useCharacterCards" type="checkbox" role="switch" aria-labelledby="bookCardsTitle"><span id="bookCardsTitle" data-i18n="cards.title">Character cards</span></label>
+                        <button type="button" class="header-action" id="prepareCharacters" disabled data-i18n="characters.home_prepare">Prepare characters</button>
+                    </h3>
+                    <div class="character-tools">
+                        <span id="characterCollection"></span>
+                        <div class="actions">
+                            <button type="button" id="openCharacterCards" data-i18n="characters.home_review"></button>
+                            <button type="button" id="sourceCoverage" data-i18n="characters.prep_coverage" hidden></button>
+                            <div id="characterLocks" hidden></div>
+                        </div>
+                        <span id="characterCounts" class="form-hint" role="status"></span>
+                        <div id="characterModels" class="cast-models">
+                            <label><span data-i18n="cards.extractModel">Preparation</span>
+                                <select id="characterExtractor" data-i18n-tech></select></label>
+                            <div class="cast-source">
+                                <select id="characterExtractorLocal" data-i18n-aria-label="cards.extractModel" data-i18n-tech hidden></select>
+                                <a id="characterExtractorInfo" href="/settings.html#glossaryApiModel" data-i18n-title="nav.settings" hidden></a>
+                            </div>
+                            <label><span data-i18n="cards.reviewModel">Verification</span>
+                                <select id="characterReviewer" data-i18n-tech></select></label>
+                            <div class="cast-source">
+                                <select id="characterReviewerLocal" data-i18n-aria-label="cards.reviewModel" data-i18n-tech hidden></select>
+                                <a id="characterReviewerInfo" href="/settings.html#frontierProvider" data-i18n-title="nav.settings" hidden></a>
+                            </div>
+                        </div>
+                        <span id="characterModel" class="form-hint" hidden></span>
+                        <span id="characterRevisionNotice" class="form-hint" role="status" hidden></span>
+                        <button type="button" class="trace-open" id="openCharacterTrace" data-i18n="trace.title" hidden>Character context</button>
+                    </div>
+                    <div id="characterWorkspace" class="character-workspace" inert>
+                    <div class="card-filters">
+                        <input id="cardQuery" type="search" data-i18n-placeholder="characters.find" data-i18n-aria-label="characters.find">
+                        <select id="cardFilter" data-i18n-aria-label="cards.filter"></select>
+                    </div>
+                    <div id="bookCardCount" role="status" class="form-hint"></div>
+                    <div id="bookCardList" class="book-card-list" role="region" aria-labelledby="bookCardsTitle"></div>
+                    <div class="card-footer">
+                        <button type="button" id="acceptBookCards" data-i18n="cards.acceptAll"></button>
+                        <button type="button" id="verificationReports" data-i18n="cards.reports" hidden></button>
+                        <button type="button" id="compareBookCards" data-i18n="cards.compare"></button>
+                        <button type="button" id="bookExchange" data-i18n="characters.exchange"></button>
+                        <button type="button" id="publishBookCards" data-i18n="cards.publish"></button>
+                        <button type="button" id="addBookCard" data-i18n="characters.add"></button>
+                        <button type="button" id="verifyBookCards" data-i18n="cards.verify"></button>
+                        <button type="button" id="repeatBookCards" hidden></button>
+                        <button type="button" id="expandedBookCards" hidden data-i18n="cards.expanded">Recheck including extra evidence</button>
+                        <small id="cardIssueCounts"></small>
+                    </div>
+                    </div>
+                </section>
                 <aside class="glossary-guide" aria-label="Glossary guidance" data-i18n-aria-label="home.glossary_guidance">
-                    <div class="eyebrow">HELP</div>
+                    <div id="bookOperation" role="status" hidden><strong id="operationName"></strong>
+                        <progress id="operationMeter" max="100"></progress><p id="operationDetail"></p>
+                        <button type="button" id="pauseBookCards" data-i18n="characters.prep_pause" hidden></button></div>
+                    <p class="form-hint" data-i18n="cards.instructions"></p>
                     <h2 data-i18n="home.format_and_modes">Format and modes</h2>
-                    <p class="form-hint" id="prepareStatus" role="status" data-default="Upload the source text with → 1 UPLOAD below, then click → PREPARE. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book." data-i18n-data-default="home.upload_the_source_text_with_1" data-i18n-args='{"upload":{"key":"home.1_upload","args":{}},"prepare":{"key":"home.prepare","args":{}}}' data-i18n="home.upload_the_source_text_with_1">Upload the source text with → 1 UPLOAD below, then click → PREPARE. The app scans the text, collects names and repeated terms, and fills the list on the left. This step is optional, but it improves translation quality and keeps names consistent across the whole book.</p>
+                    <p class="form-hint" id="prepareStatus" role="status" data-default="Choose a book with → 1 UPLOAD, then select Prepare terminology to suggest names and recurring terms." data-i18n-data-default="home.upload_the_source_text_with_1" data-i18n-args='{"upload":{"key":"home.1_upload","args":{}},"prepare":{"key":"home.prepare","args":{}}}' data-i18n="home.upload_the_source_text_with_1">Choose a book with → 1 UPLOAD, then select Prepare terminology to suggest names and recurring terms.</p>
                     <div id="prepareCheckpointActions" hidden>
                         <button type="button" class="glossary-prompt-action" id="resumePrepare" data-i18n="prepare.resume">Resume preparation</button>
                         <button type="button" class="glossary-prompt-action" id="restartPrepare" data-i18n="prepare.restart">Start preparation again</button>
@@ -923,11 +1009,11 @@
                     <button type="button" class="glossary-prompt-action" id="copyPreparedGlossary" hidden data-i18n="prepare.copy_result">Copy prepared glossary</button>
                     <details id="glossaryRenderingReview" hidden>
                         <summary data-i18n="prepare.review_title">Review term translations</summary>
-                        <p class="form-hint" data-i18n="prepare.review_hint">Use the glossary editor to approve a wording. Keep the approved shared glossary entries and edit the book draft where needed.</p>
+                        <p class="form-hint" data-i18n="prepare.review_hint">Review the alternatives below and edit the book glossary to approve a wording. Approved shared entries take priority.</p>
                         <ul id="glossaryRenderingChoices"></ul>
                     </details>
                     <p class="form-hint" data-i18n-args='{"start":{"key":"home.2_start","args":{}}}' data-i18n="home.review_the_list_before_you_start">Review the list before you start: delete what you don't need, correct a wrong translation, add what the scan missed. Entries can be edited until you click → 2 START.</p>
-                    <p class="form-hint" data-i18n-rich="home.for_series_terminology_select_a_shared">For series terminology, select a <strong data-i18n-slot="1">Shared Glossary</strong>, run <strong data-i18n-slot="2">Prepare</strong>, then <strong data-i18n-slot="3">Sync with Shared Glossary</strong>. Review the merged book glossary and edit new terms. Use <strong data-i18n-slot="4">Update Shared Glossary</strong> when you explicitly approve changes to canonical terms. <strong data-i18n-slot="5">Start</strong> does not update the Shared Glossary automatically.</p>
+                    <p class="form-hint" data-i18n-rich="home.for_series_terminology_select_a_shared">For series terminology, select a <strong data-i18n-slot="1">Shared Glossary</strong>, run <strong data-i18n-slot="2">Prepare glossary</strong>, then <strong data-i18n-slot="3">Sync with Shared Glossary</strong>. Review the merged book glossary and edit new terms. Use <strong data-i18n-slot="4">Update Shared Glossary</strong> when you explicitly approve changes to canonical terms. <strong data-i18n-slot="5">Start</strong> does not update the Shared Glossary automatically.</p>
                     <p class="form-hint" data-i18n-rich="home.format_one_entry_per_line_the">Format: <code data-i18n-slot="1">source term =&gt; translation [| mode] {note}</code><br data-i18n-slot="2">One entry per line. The <code data-i18n-slot="3">=&gt;</code> is required. If you omit the mode, inflectable is used.</p>
                     <p class="form-hint" data-i18n-rich="home.a_is_optional_free_text_in">A <code data-i18n-slot="1">{note}</code> is optional free text in braces at the end of the line — anything you know that the source does not say outright: <code data-i18n-slot="2">Rom =&gt; Rom | inflectable {c'est un garçon de huit ans}</code>. The model is told to follow it; no test can check it. Write it in the language you are translating into, since that is the text the note has to shape. <strong data-i18n-slot="3">Copy frontier prompt</strong> can propose notes for you: the model identifies the book from its title and author, researches the lore, and adds a note only where it is certain. Read them before you paste the answer back — a wrong note is one the translator will obey.</p>
 
@@ -939,13 +1025,30 @@
                     </section>
                     </aside>
                 </div>
-                <div class="glossary-mark" aria-hidden="true">
-                    <img class="glossary-mark-plate" src="/static/assets/tolmach.png" alt="">
-                    <canvas class="glossary-mark-drift"></canvas>
-                </div>
             </div>
         </form>
 
+        <dialog id="bookCardDialog" aria-labelledby="bookCardHeading"><header><h2 id="bookCardHeading"></h2>
+            <button type="button" id="closeBookCard" data-i18n="update.close"></button></header>
+                            <details id="char-exchange" hidden><summary data-i18n="characters.exchange"></summary>
+                    <button id="char-exchange-export" type="button" data-i18n="characters.preview_export"></button>
+                    <label><span data-i18n="characters.preview_import"></span> <input type="file" id="char-exchange-file" accept=".json,application/json"></label>
+                    <div id="char-exchange-view"></div>
+                    <label id="char-exchange-cross" hidden><input type="checkbox" id="char-copy-ok"> <span data-i18n="characters.cross_copy"></span></label>
+                    <button type="button" id="char-exchange-action" hidden></button>
+                </details>
+            <section id="bookCardDetail"></section><footer id="bookCardActions"></footer></dialog>
+        <dialog id="characterTrace" aria-labelledby="traceHeading">
+            <header><h2 id="traceHeading" data-i18n="trace.title">Character context</h2>
+                <form method="dialog"><button data-i18n="update.close">Close</button></form></header>
+            <p id="traceSummary"></p>
+            <div class="trace-controls">
+                <label><span data-i18n="trace.fragment">Fragment</span> <input type="number" id="traceIndex" min="1"></label>
+                <select id="tracePerson" data-i18n-aria-label="characters.find"></select>
+                <button type="button" id="tracePrev">←</button><button type="button" id="traceNext">→</button>
+            </div>
+            <div id="traceDetails" aria-live="polite"></div>
+        </dialog>
         <dialog id="sharedStartReview" aria-labelledby="sharedStartReviewTitle">
             <form method="dialog">
                 <h2 id="sharedStartReviewTitle" data-i18n="home.review_terminology_before_start">Review terminology before Start</h2>
@@ -1006,10 +1109,11 @@
         <aside class="job-card">
             <div class="eyebrow" data-i18n="home.current_job">Current job</div>
             <h2 data-i18n="home.your_translation_desk">Your translation desk</h2>
-            <p data-i18n-rich="home.press_and_choose_a_language_pair" data-i18n-args='{"upload":{"key":"home.1_upload","args":{}},"settings":{"key":"nav.settings","args":{}},"glossary":{"key":"home.shared_glossary","args":{}},"prepare":{"key":"home.prepare","args":{}},"sync":{"key":"home.sync_with_shared_glossary","args":{}},"start":{"key":"home.2_start","args":{}},"continue":{"key":"home.3_continue","args":{}}}'>Press <span style="letter-spacing: .08em;" data-i18n-slot="1">UPLOAD</span> and choose a language pair and genre. Set up providers in <span style="letter-spacing: .08em;" data-i18n-slot="2">SETTINGS</span>.<br data-i18n-slot="3">For series terms, select a <span style="letter-spacing: .08em;" data-i18n-slot="4">SHARED GLOSSARY</span>. Press <span style="letter-spacing: .08em;" data-i18n-slot="5">PREPARE</span>, then <span style="letter-spacing: .08em;" data-i18n-slot="6">SYNC WITH SHARED GLOSSARY</span> and review the merged terms. Update the shared glossary only when you want to approve canonical changes.<br data-i18n-slot="7">Press <span style="letter-spacing: .08em;" data-i18n-slot="8">START</span> to translate. Start does not update the shared glossary.<br data-i18n-slot="9">When the draft is ready, optionally press <span style="letter-spacing: .08em;" data-i18n-slot="10">CONTINUE</span> to refine; Refinement can be skipped in Settings.</p>
+            <p data-i18n-rich="home.press_and_choose_a_language_pair" data-i18n-args='{"upload":{"key":"home.1_upload","args":{}},"settings":{"key":"nav.settings","args":{}},"glossary":{"key":"home.shared_glossary","args":{}},"prepare":{"key":"home.prepare","args":{}},"sync":{"key":"home.sync_with_shared_glossary","args":{}},"start":{"key":"home.2_start","args":{}},"continue":{"key":"home.3_continue","args":{}}}'>Press <span style="letter-spacing: .08em;" data-i18n-slot="1">UPLOAD</span> and choose a language pair and genre. Set up providers in <span style="letter-spacing: .08em;" data-i18n-slot="2">SETTINGS</span>.<br data-i18n-slot="3">For series terms, select a <span style="letter-spacing: .08em;" data-i18n-slot="4">SHARED GLOSSARY</span>. Press <span style="letter-spacing: .08em;" data-i18n-slot="5">Prepare glossary</span>, then <span style="letter-spacing: .08em;" data-i18n-slot="6">SYNC WITH SHARED GLOSSARY</span> and review the merged terms. Update the shared glossary only when you want to approve canonical changes.<br data-i18n-slot="7">Press <span style="letter-spacing: .08em;" data-i18n-slot="8">START</span> to translate. Start does not update the shared glossary.<br data-i18n-slot="9">When the draft is ready, optionally press <span style="letter-spacing: .08em;" data-i18n-slot="10">CONTINUE</span> to refine; Refinement can be skipped in Settings.</p>
 
             <div class="rail-section">
                 <div class="section-title" data-i18n="home.progress">Progress</div>
+                <div id="characterRail" role="status" hidden><strong data-i18n="cards.title">Character cards</strong><progress max="100"></progress><p class="rail-note"></p></div>
                 <div class="progress-section" id="progressSection">
                 <div class="progress-bar-container"><div class="progress-bar" id="progressBar"></div></div>
                 <p class="rail-note" id="progressInfo" data-i18n="home.waiting_for_a_translation">Waiting for a translation</p>
@@ -1247,7 +1351,7 @@
                 <div class="review-header-actions">
                     <div class="review-header-controls">
                         <p class="review-summary" id="reviewSummary" data-i18n="home.loading_review_chunks">Loading review chunks…</p>
-                        <button type="button" class="header-action review-cloud-all" id="reviewCloudAllBtn" data-i18n="home.review_all_automatically">Review all automatically ($)</button>
+                        <button type="button" class="header-action review-cloud-all" id="reviewCloudAllBtn" data-i18n="home.review_all_automatically">Review all automatically (API)</button>
                         <fieldset class="review-filter" aria-label="Filter review chunks" data-i18n-aria-label="home.filter_review_chunks">
                             <button type="button" id="reviewNeedsFilter" aria-pressed="true" data-i18n="home.needs_review">Needs review</button>
                             <button type="button" id="reviewAllFilter" aria-pressed="false" data-i18n="home.all_chunks">All chunks</button>
@@ -1258,6 +1362,12 @@
                 </div>
             </header>
 
+            <section id="cc-panel" class="review-editor-content" hidden>
+                <button type="button" class="header-action" id="cc-prepare" data-i18n="characters.check">Check affected chunks</button>
+                <p id="cc-feedback" role="status"></p><div id="cc-scope"></div>
+                <button type="button" class="header-action" id="cc-run" hidden data-i18n="characters.check_selected">Check selected chunks locally</button>
+                <div id="cc-results"></div>
+            </section>
             <div class="review-desk-body" id="reviewDeskBody">
                 <div class="review-workbench">
                     <nav class="review-nav" aria-label="Translation chunks" data-i18n-aria-label="home.translation_chunks">
@@ -1271,6 +1381,7 @@
                     <article class="review-editor" aria-labelledby="reviewSelectedChunk">
                         <header class="review-editor-head">
                             <div class="eyebrow" id="reviewSelectedChunk" data-i18n="home.select_a_chunk">Select a chunk</div>
+                            <button type="button" class="trace-open" id="reviewCharacterTrace" data-i18n="trace.title" hidden>Character context</button>
                             <div class="review-status" id="reviewEditorStatus" role="status" aria-live="polite"></div>
                         </header>
                         <div class="review-editor-content" id="reviewEditorContent" hidden>
@@ -1366,6 +1477,7 @@
         // Set once Start (Stage 1) finishes, so Continue knows which draft to refine.
         let currentTranslationId = null;
         let currentTranslationBackend = 'ollama';
+        let uncertainTranslation = null;
         let currentTranslationApiBaseUrl = '';
         // The in-process run that the Pause button currently controls: a
         // translation id (Start/Continue) or a "prepare-…" id (PREPARE).
@@ -1408,6 +1520,8 @@
         let selectedDocumentFingerprint = null;
         let workspaceGlossaryLoadToken = 0;
         let workspaceGlossarySaveTimer = null;
+        let pendingGlossarySave = null;
+        let lastGlossaryWrite = Promise.resolve(null);
         let glossaryInputRevision = 0;
 
         function rememberActiveTranslation(id) {
@@ -1443,6 +1557,7 @@
                 currentJobPaused = false;
             }
             syncPauseButton();
+            window.characterHome?.render();
         }
 
         async function toggleJobPause() {
@@ -1469,6 +1584,9 @@
             workspaceLoadToken += 1;
             draftReadyForRefine = false;
             currentTranslationId = null;
+            document.getElementById('characterRevisionNotice').hidden = true;
+            window.characterTraceView?.bind(null);
+            window.characterRecheck?.show(null);
             currentTranslationBackend = 'ollama';
             currentTranslationApiBaseUrl = '';
             updateApiUsageInfo(null, 'ollama');
@@ -1484,11 +1602,13 @@
         function claimLiveStream() {
             if (liveStreamAttached) return false;
             liveStreamAttached = true;
+            window.characterHome?.render();
             return true;
         }
 
         function releaseLiveStream() {
             liveStreamAttached = false;
+            window.characterHome?.changed();
         }
 
         function isBrowserTransportFailure(error) {
@@ -1723,12 +1843,10 @@
             workspaceGlossaryLoadToken += 1;
             workspaceGlossaryContext = null;
             selectedDocumentFingerprint = null;
+            window.characterHome?.changed();
             prepareLookupPending = false;
             resetPreparationObserver();
-            if (workspaceGlossarySaveTimer) {
-                clearTimeout(workspaceGlossarySaveTimer);
-                workspaceGlossarySaveTimer = null;
-            }
+            flushWorkspaceGlossarySave();
         }
 
         async function documentFingerprint(file) {
@@ -1747,26 +1865,35 @@
 
         function queueWorkspaceGlossarySave() {
             if (!workspaceGlossaryContext) return;
-            if (workspaceGlossarySaveTimer) clearTimeout(workspaceGlossarySaveTimer);
-            const context = workspaceGlossaryContext;
-            const glossary = document.getElementById('glossary').value;
-            workspaceGlossarySaveTimer = setTimeout(async () => {
-                workspaceGlossarySaveTimer = null;
+            clearTimeout(workspaceGlossarySaveTimer);
+            pendingGlossarySave = {context:workspaceGlossaryContext, glossary:document.getElementById('glossary').value};
+            workspaceGlossarySaveTimer = setTimeout(flushWorkspaceGlossarySave, 350);
+        }
+
+        function flushWorkspaceGlossarySave() {
+            clearTimeout(workspaceGlossarySaveTimer);
+            workspaceGlossarySaveTimer = null;
+            if (!pendingGlossarySave) return lastGlossaryWrite;
+            const edit = pendingGlossarySave;
+            pendingGlossarySave = null;
+            // Keep writes in typing order, even when the previous request is still in flight.
+            lastGlossaryWrite = lastGlossaryWrite.then(async () => {
+                const {context, glossary} = edit;
                 try {
                     const response = await fetch(workspaceGlossaryUrl(context), {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            sourceLanguage: context.sourceLanguage,
-                            targetLanguage: context.targetLanguage,
-                            glossary,
-                        }),
+                        method:'PUT', headers:{'Content-Type':'application/json'},
+                        body:JSON.stringify({sourceLanguage:context.sourceLanguage, targetLanguage:context.targetLanguage, glossary}),
                     });
-                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    if (!response.ok) throw new Error('HTTP ' + response.status);
+                    return null;
                 } catch (error) {
-                    console.warn('Could not save this book\'s glossary:', error);
+                    console.warn('Could not save the book glossary:', error);
+                    if (workspaceGlossaryContext === context && !pendingGlossarySave
+                            && document.getElementById('glossary').value === glossary) pendingGlossarySave = edit;
+                    return context;
                 }
-            }, 350);
+            });
+            return lastGlossaryWrite;
         }
 
         // A translation reopened from history — or restored after a reload,
@@ -1802,6 +1929,7 @@
             }
             selectedDocumentFingerprint = fingerprint;
             workspaceGlossaryContext = context;
+            restoreSharedGlossaryChoice();
             loadSharedMarks();
             let draft = null;
             try {
@@ -1837,12 +1965,10 @@
             const glossaryField = document.getElementById('glossary');
             const loadToken = ++workspaceGlossaryLoadToken;
             workspaceGlossaryContext = null;
+            window.characterHome?.changed();
             resetPreparationObserver();
             prepareLookupPending = Boolean(file);
-            if (workspaceGlossarySaveTimer) {
-                clearTimeout(workspaceGlossarySaveTimer);
-                workspaceGlossarySaveTimer = null;
-            }
+            flushWorkspaceGlossarySave();
             // Inherited term markers belong to the previous document.
             sharedAppliedSources = new Set();
             preparedSharedRevision = null;
@@ -1862,10 +1988,9 @@
                     targetLanguage: document.getElementById('targetLanguage').value,
                 };
                 workspaceGlossaryContext = context;
+                restoreSharedGlossaryChoice();
                 loadSharedMarks();
-                const response = await fetch(workspaceGlossaryUrl(context));
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+                const data = await localJson(workspaceGlossaryUrl(context));
                 if (loadToken !== workspaceGlossaryLoadToken || workspaceGlossaryContext !== context) return;
 
                 // Typing must win over a slow lookup for a previously saved
@@ -2037,6 +2162,7 @@
             return document.getElementById('sharedGlossaryName').value.trim();
         }
 
+
         function sharedGlossaryScope() {
             return {name: sharedGlossaryName(), ...sharedGlossaryPair()};
         }
@@ -2088,17 +2214,37 @@
         // The choice is remembered per language pair: the next chapter of the
         // same novel should not need the name typed again, and a glossary for
         // one pair is meaningless for another.
-        function restoreSharedGlossaryChoice() {
+        let bindingEpoch=0;
+        async function restoreSharedGlossaryChoice() {
+            const epoch=++bindingEpoch;
             let saved = '';
-            try { saved = tolmachPrefs.getItem(sharedGlossaryStorageKey()) || ''; } catch (e) {}
-            document.getElementById('sharedGlossaryName').value = saved;
+            try {
+                const pair = sharedGlossaryStorageKey();
+                const specific = selectedDocumentFingerprint && tolmachPrefs.getItem(pair + ':' + selectedDocumentFingerprint);
+                saved = specific ?? tolmachPrefs.getItem(pair) ?? '';
+                if (!selectedDocumentFingerprint) saved = tolmachPrefs.getItem(pair) || '';
+            } catch (e) {}
+            const bindingKey=selectedDocumentFingerprint && sharedGlossaryStorageKey()+':id:'+selectedDocumentFingerprint;
+            const id=bindingKey && tolmachPrefs.getItem(bindingKey);
+            const field=document.getElementById('sharedGlossaryName');
+            if(id) {
+                try {
+                    const response=await fetch('/api/characters/collections/'+encodeURIComponent(id)+'?'+new URLSearchParams(sharedGlossaryPair()));
+                    if(!response.ok)throw Error();
+                    saved=(await response.json()).name;
+                } catch { saved=''; }
+                if(epoch!==bindingEpoch || bindingKey!==sharedGlossaryStorageKey()+':id:'+selectedDocumentFingerprint)return;
+            }
+            field.value = saved;
             sharedAppliedSources = new Set();
             preparedSharedRevision = null;
             renderSharedEntries();
             refreshSharedGlossaryNames();
+            window.characterHome?.changed();
         }
 
         async function refreshSharedGlossaryNames() {
+            const pair = new URLSearchParams(sharedGlossaryPair()).toString();
             const options = document.getElementById('sharedGlossaryNames');
             try {
                 const response = await fetch(
@@ -2106,6 +2252,7 @@
                 );
                 if (!response.ok) return;
                 const data = await response.json();
+                if (pair !== new URLSearchParams(sharedGlossaryPair()).toString()) return;
                 options.replaceChildren(...(data.glossaries || []).map(entry => {
                     const option = document.createElement('option');
                     option.value = entry.name;
@@ -2143,6 +2290,10 @@
             return sources;
         }
 
+        function relatedTermLines(pairs) {
+            return (pairs || []).map(pair=>pair.map(t=>
+                t.source+' → '+t.target+' ('+i18n.t(t.shared?'trace.shared':'characters.book')+')').join(' / '));
+        }
         let sharedEntriesTimer;
 
         function renderSharedEntries() {
@@ -2172,7 +2323,9 @@
             const sources = payload.sharedGlossary ? glossarySources(payload.glossary) : [];
             show(sources.filter(source => sharedAppliedSources.has(source.toLowerCase()))
                 .map(source => ({canonical: source})));
-            if (!sources.length) return;
+            const related = document.getElementById('relatedTerms');
+            related.hidden=true;
+            if (!payload.glossary.trim()) return;
             sharedEntriesTimer = setTimeout(async () => {
                 try {
                     const response = await fetch(`${API_URL}/shared-terminology-preview`, {
@@ -2186,6 +2339,11 @@
                         && payload.glossary === document.getElementById('glossary').value
                         && Object.entries(sharedGlossaryPair()).every(([field, value]) => payload[field] === value)) {
                         show(data.inherited);
+                        const lines=relatedTermLines(data.related);
+                        related.querySelector('div').replaceChildren(...lines.map(line=>{
+                            const p=document.createElement('p');p.textContent=line;return p;
+                        }));
+                        related.hidden=!lines.length;
                     }
                 } catch (error) {
                     console.warn('Could not check shared terminology:', error);
@@ -2380,22 +2538,138 @@
             document.getElementById('frontierChangeList').innerHTML = '';
         }
 
+        function reviewRow(checked, title, onChange) {
+            const row = document.createElement('label');
+            row.className = 'frontier-change';
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = checked;
+            checkbox.onchange = () => onChange(checkbox.checked);
+            const heading = document.createElement('span');
+            heading.className = 'frontier-change-source';
+            i18n.write(heading, title);
+            row.append(checkbox, heading);
+            return row;
+        }
+
+        function reviewValue(row, label, fields, other, after) {
+            const line = document.createElement('span');
+            line.className = 'frontier-change-value' + (after ? ' is-after' : '');
+            const prefix = document.createElement('span');
+            i18n.write(prefix, i18n.message(label));
+            line.append(prefix, ' ');
+            const value = document.createElement('bdi');
+            fields.forEach((field, index) => {
+                if (index) value.append(' · ');
+                const part = document.createElement(other && field !== other[index] ? 'mark' : 'span');
+                part.textContent = field || '—';
+                value.append(part);
+            });
+            line.append(value);
+            row.append(line);
+        }
+
+        function verificationFields(line) {
+            const arrow = line.indexOf('=>'), bar = line.lastIndexOf('|');
+            return arrow < 0 || bar < arrow ? [line] :
+                [line.slice(0, arrow).trim(), line.slice(arrow + 2, bar).trim(), line.slice(bar + 1).trim()];
+        }
+
+        // Validation guarantees one output per input entry, in order. Keep physical
+        // line positions separately so partial acceptance preserves the raw draft.
+        function verificationPlan(text, data) {
+            const lines = text.split('\n');
+            const positions = [];
+            lines.forEach((line, i) => {
+                if (line.trim() && !line.trim().startsWith('#')) positions.push(i);
+            });
+            const verified = data.glossary.split('\n');
+            const restored = !positions.length && !text.trim();
+            if (!restored && positions.length !== verified.length) return null;
+            const head = line => line.replace(/\{[^{}]*\}\s*$/, '').trim();
+            const groups = new Map();
+            let next = 0;
+            for (const change of data.changes || []) {
+                // Older saved reviews have no entry number. Match both sides in order.
+                const index = change.entry === undefined ? verified.findIndex((line, i) =>
+                    i >= next && head(line) === change.after &&
+                    (restored || head(lines[positions[i]]) === change.before)) : Number(change.entry);
+                if (!Number.isInteger(index) || index < next || index >= verified.length ||
+                        head(verified[index]) !== change.after ||
+                        (!restored && head(lines[positions[index]]) !== change.before)) return null;
+                next = index + 1;
+                const key = change.group ?? change.source.toLowerCase();
+                if (!groups.has(key)) groups.set(key, {checked: true, items: []});
+                groups.get(key).items.push({...change, index});
+            }
+            // A standalone result can be reopened after the temporary editor was closed.
+            if (restored) {
+                lines.splice(0, lines.length, ...verified);
+                verified.forEach((_, i) => positions.push(i));
+                for (const group of groups.values()) {
+                    for (const item of group.items) {
+                        lines[item.index] = item.before + verified[item.index].slice(item.after.length);
+                    }
+                }
+            }
+            return {lines, positions, verified, groups: [...groups.values()]};
+        }
+
+        function selectedGlossary(plan) {
+            const selected = plan.groups.filter(group => group.checked);
+            if (!selected.length) return null;
+            if (selected.length === plan.groups.length) return plan.verified.join('\n');
+            const lines = plan.lines.slice();
+            for (const group of selected) {
+                for (const {index} of group.items) lines[plan.positions[index]] = plan.verified[index];
+            }
+            return lines.join('\n');
+        }
+
+        function updateVerificationCount() {
+            const groups = pendingFrontierGlossary.groups;
+            const count = groups.filter(group => group.checked).length;
+            i18n.write(document.getElementById('frontierCount'), i18n.message('home.selected_changes', {count, total: groups.length}));
+            document.getElementById('applyFrontierGlossary').disabled = !count;
+        }
+
         function showFrontierReview(data) {
-            pendingFrontierGlossary = data.glossary;
-            i18n.write(document.getElementById('frontierReviewMeta'), i18n.message("home.web_search_used", {provider_label: data.provider_label, model: data.model}));
-            const changes = data.changes || [];
-            i18n.write(document.getElementById('frontierReviewSummary'), changes.length
-                ? i18n.message("home.change_s_proposed_review_them_before", {length: changes.length})
+            pendingFrontierGlossary = verificationPlan(pendingVerificationJob.text, data);
+            if (!pendingFrontierGlossary) {
+                clearFrontierReview();
+                showCopyToast(i18n.message('prepare.verification_stale'));
+                return;
+            }
+            const {groups} = pendingFrontierGlossary;
+            i18n.write(document.getElementById('frontierReviewMeta'), i18n.message("home.web_search_used", {provider_label: data.provider_label, model: data.model + verificationLevel(data)}));
+            i18n.write(document.getElementById('frontierReviewSummary'), groups.length
+                ? i18n.message("home.change_s_proposed_review_them_before", {length: groups.length})
                 : i18n.message("home.no_changes_recommended_the_current_glossary"));
-            document.getElementById('frontierChangeList').innerHTML = changes.length
-                ? changes.map(change => `
-                    <div class="frontier-change">
-                        <div class="frontier-change-source">${escapeHtml(change.source)}</div>
-                        <div class="frontier-change-value">Before: ${escapeHtml(change.before)}</div>
-                        <div class="frontier-change-value is-after">After: ${escapeHtml(change.after)}</div>
-                    </div>
-                `).join('')
-                : "<div class=\"frontier-change\"><div class=\"frontier-change-value is-after\" data-i18n=\"home.current_entries_already_match_the_verified\">Current entries already match the verified result.</div></div>";
+            document.getElementById('frontierSelection').hidden = !groups.length;
+            document.getElementById('frontierChangeList').replaceChildren(...groups.map(group => {
+                const row = reviewRow(true, group.items[0].source, checked => {
+                    group.checked = checked;
+                    updateVerificationCount();
+                });
+                for (const change of group.items) {
+                    let before = verificationFields(change.before), after = verificationFields(change.after);
+                    if (before.every((field, i) => field === after[i]) && before.length === after.length) {
+                        before = [change.before];
+                        after = [change.after];
+                    }
+                    reviewValue(row, 'home.before_change', before, after, false);
+                    reviewValue(row, 'home.after_change', after, before, true);
+                }
+                return row;
+            }));
+            for (const [id, checked] of [['selectFrontier', true], ['clearFrontier', false]]) {
+                document.getElementById(id).onclick = () => {
+                    groups.forEach(group => group.checked = checked);
+                    document.querySelectorAll('#frontierChangeList input').forEach(box => box.checked = checked);
+                    updateVerificationCount();
+                };
+            }
+            updateVerificationCount();
             document.getElementById('frontierReview').hidden = false;
             document.getElementById('frontierReview').scrollIntoView({
                 behavior: 'smooth',
@@ -2436,7 +2710,7 @@
             const text = editor.value;
             const hash = await documentFingerprint(new Blob([text]));
             if (context !== verificationContext() || editor.value !== text) return;
-            if (hash !== job.draft_hash && (text.trim() || context !== anonymousVerificationContext)) {
+            if (hash !== job.draft_hash && (text.trim() || glossaryInputRevision || context !== anonymousVerificationContext)) {
                 showCopyToast(i18n.message('prepare.verification_stale'));
                 return;
             }
@@ -2513,7 +2787,9 @@
                 showCopyToast(i18n.message('prepare.verification_stale'));
                 return;
             }
-            document.getElementById('glossary').value = pendingFrontierGlossary;
+            const glossary = selectedGlossary(pendingFrontierGlossary);
+            if (!glossary) return;
+            document.getElementById('glossary').value = glossary;
             glossaryInputRevision += 1;
             updateGlossaryStatus();
             queueWorkspaceGlossarySave();
@@ -2610,42 +2886,49 @@
         function renderSharedGlossaryUpdate() {
             const pending = pendingSharedGlossaryUpdate;
             if (!pending) return;
-            const selected = pending.changes.filter(change => change.checked && change.kind !== 'same').length;
-            const conflicts = pending.changes.filter(change => change.kind === 'changed').length;
-            i18n.write(document.getElementById('sharedGlossaryReviewMeta'), i18n.message("home.prepared_terms", {name: pending.scope.name, length: pending.changes.length}));
-            i18n.write(document.getElementById('sharedGlossaryReviewSummary'), i18n.message("home.new_changed_conflicts_unchanged_select_the", {length: pending.changes.filter(change => change.kind === 'new').length, conflicts, value3: pending.changes.filter(change => change.kind === 'same').length}));
-            const list = document.getElementById('sharedGlossaryChangeList');
-            list.replaceChildren(...pending.changes.map(change => {
-                const row = document.createElement('label');
-                row.className = 'frontier-change';
-                const checkbox = document.createElement('input');
-                checkbox.type = 'checkbox';
-                checkbox.checked = change.checked;
-                checkbox.disabled = change.kind === 'same';
-                const title = document.createElement('div');
-                title.className = 'frontier-change-source';
-                const label = change.kind === 'new' ? 'New term'
-                    : change.kind === 'changed' ? 'Conflict · existing term differs' : 'Unchanged';
-                i18n.write(title, i18n.join(i18n.ui(label), ': ', change.term.source));
-                row.append(checkbox, title);
-                if (change.previous) {
-                    const before = document.createElement('div');
-                    before.className = 'frontier-change-value';
-                    i18n.write(before, i18n.message("home.existing", {target: change.previous.target, mode: change.previous.mode, value3: change.previous.note ? ' · ' + change.previous.note : ''}));
-                    row.append(before);
-                }
-                const after = document.createElement('div');
-                after.className = 'frontier-change-value is-after';
-                i18n.write(after, i18n.message("home.prepared", {target: change.term.target, mode: change.term.mode, value3: change.term.note ? ' · ' + change.term.note : ''}));
-                row.append(after);
-                checkbox.onchange = () => {
-                    change.checked = checkbox.checked;
-                    saveButton.disabled = !pending.changes.some(item => item.checked && item.kind !== 'same');
-                };
-                return row;
-            }));
+            const conflicts = pending.changes.filter(change => change.kind === 'changed');
+            const additions = pending.changes.filter(change => change.kind === 'new');
+            const same = pending.changes.length - conflicts.length - additions.length;
             const saveButton = document.getElementById('saveSharedGlossaryChanges');
-            saveButton.disabled = selected === 0;
+            const updateSelection = () => {
+                saveButton.disabled = !pending.changes.some(change => change.checked && change.kind !== 'same');
+                if (additions.length) i18n.write(summary, i18n.message('home.new_selection', {
+                    count: additions.filter(change => change.checked).length, total: additions.length,
+                }));
+            };
+            const list = document.getElementById('sharedGlossaryChangeList');
+            const summary = document.createElement('summary');
+            const rows = changes => {
+                const block = document.createElement('div');
+                block.className = 'frontier-change-list';
+                for (const change of changes) {
+                    const {term, previous} = change;
+                    const row = reviewRow(change.checked, term.source, checked => {
+                        change.checked = checked;
+                        updateSelection();
+                    });
+                    const fields = entry => entry && (previous?.note || term.note
+                        ? [entry.target, entry.mode, entry.note] : [entry.target, entry.mode]);
+                    const before = fields(previous), after = fields(term);
+                    if (previous) reviewValue(row, 'home.current_term', before, after, false);
+                    reviewValue(row, 'home.proposed_term', after, before, true);
+                    block.append(row);
+                }
+                return block;
+            };
+            i18n.write(document.getElementById('sharedGlossaryReviewMeta'), i18n.message("home.prepared_terms", {name: pending.scope.name, length: pending.changes.length}));
+            i18n.write(document.getElementById('sharedGlossaryReviewSummary'), conflicts.length || additions.length
+                ? i18n.message("home.new_changed_conflicts_unchanged_select_the", {length: additions.length, conflicts: conflicts.length, value3: same})
+                : i18n.message('home.shared_no_changes', {count: same}));
+            list.replaceChildren();
+            if (conflicts.length) list.append(rows(conflicts));
+            if (additions.length) {
+                const details = document.createElement('details');
+                details.open = !conflicts.length;
+                details.append(summary, rows(additions));
+                list.append(details);
+            }
+            updateSelection();
             document.getElementById('sharedGlossaryReview').hidden = false;
             document.getElementById('sharedGlossaryReview').scrollIntoView({behavior: 'smooth', block: 'nearest'});
         }
@@ -2921,7 +3204,7 @@
                 const state = document.createElement('span');
                 const resolved = chunk.review_status === 'resolved';
                 state.className = `review-chunk-state${resolved ? ' is-resolved' : ''}`;
-                i18n.write(state, resolved ? i18n.message("home.resolved") : i18n.message("home.open"));
+                i18n.write(state, resolved ? i18n.message("home.resolved") : i18n.message("home.review_open"));
 
                 row.append(name, reason, state);
                 list.appendChild(row);
@@ -3004,6 +3287,11 @@
             });
 
             (chunk.signals || []).forEach(signal => {
+                if(signal.test==='agreement') {
+                    appendReviewSignal(container,i18n.t('cards.agreementCheck'),
+                        [signal.label,i18n.t('cards.expect_'+signal.expected)]);
+                    return;
+                }
                 const testName = signal.test ? String(signal.test).replaceAll('_', ' ') : 'quality signal';
                 appendReviewSignal(
                     container,
@@ -3387,6 +3675,11 @@
             }
         }
 
+        function verificationLevel(data) {
+            return data.reasoningEffort && data.reasoningEffort !== 'auto'
+                ? ' · ' + i18n.t('cards.effortSent', {level:data.reasoningEffort}) : '';
+        }
+
         function frontierReviewSettings(role = 'review') {
             const provider = getFrontierProvider();
             const baseUrl = tolmachPrefs.getItem('frontierBaseUrl') || customFrontierBase;
@@ -3394,7 +3687,8 @@
             return {
                 provider,
                 apiKey: browserApiKey(`${role}:${provider}`, baseUrl, apiFormat),
-                model: tolmachPrefs.getItem(`frontierModel:${provider}`) || '',
+                model: tolmachPrefs.getItem('frontierModel:'+provider) || '',
+                reasoningEffort: tolmachPrefs.getItem('frontierApiReasoningEffort') || 'auto',
                 baseUrl,
                 apiFormat,
             };
@@ -3511,7 +3805,7 @@
                 shownCloudReview = job.job_id;
                 if (id !== Number(currentTranslationId)) return;
                 await loadTranslationIntoWorkspace(id, {scroll: false, silent: true, reviewSelection: selectedIndex});
-                const provider = `${data.provider_label || data.provider} · ${data.model}`;
+                const provider = `${data.provider_label || data.provider} · ${data.model}` + verificationLevel(data);
                 status(i18n.join(
                     i18n.message('home.review_cloud_summary', {provider, applied, kept, saved}),
                     needsReview ? i18n.join(' · ', i18n.message('home.review_cloud_conflicts', {needsReview})) : '',
@@ -3768,7 +4062,7 @@
             const button = document.getElementById('prepareBtn');
             if (!button) return;
             button.disabled = !enabled || prepareRequestPending || prepareLookupPending
-                || watchedPreparation?.state === 'running';
+                || watchedPreparation?.state === 'running' || Boolean(window.characterHome?.busy());
             i18n.write(button, enabled ? '' : i18n.message("home.upload_a_file_first"), "title");
         }
 
@@ -3789,6 +4083,47 @@
         let shownPreparation = null;
         let preparedGlossaryToCopy = '';
         let uncertainWorkspaceRequest = false;
+        let preparationDisconnected = false;
+        let stopRequest = null;
+
+        // The deadline covers the response body too. Never replay a model request.
+        async function localJson(url, options = {}) {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 10000);
+            try {
+                const response = await fetch(url, {...options, signal: controller.signal});
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return await response.json();
+            } finally {
+                clearTimeout(timeout);
+            }
+        }
+
+        function setPreparationDisconnected(disconnected) {
+            if (preparationDisconnected === disconnected) return;
+            preparationDisconnected = disconnected;
+            if (portableMode) window.chrome.webview.postMessage(
+                disconnected ? 'preparation-disconnected' : 'preparation-reconnected');
+        }
+
+        function renderPreparationStatus() {
+            const job = watchedPreparation;
+            if (job?.state !== 'running') return;
+            const stop = document.getElementById('stopPrepare');
+            const stopping = job.stopping || stopRequest?.state === 'accepted';
+            const pending = stopRequest?.state === 'pending';
+            stop.disabled = stopping || pending;
+            document.getElementById('pauseJobBtn').disabled = stopping || pending;
+            let message;
+            if (stopping) message = i18n.message('prepare.stopping');
+            else if (pending) message = i18n.message('prepare.requesting_stop');
+            else if (stopRequest?.state === 'failed') message = i18n.message('prepare.stop_unconfirmed');
+            else message = i18n.message('prepare.running', {
+                stage: i18n.message(`prepare.stage.${job.stage}`), progress: Math.round(job.progress || 0),
+            });
+            if (preparationDisconnected) message = i18n.join(message, ' ', i18n.message('prepare.reconnecting'));
+            i18n.write(document.getElementById('prepareStatus'), message);
+        }
 
         function workspaceJobsUrl(context) {
             return workspaceGlossaryUrl(context).replace('/workspace-glossary/', '/workspace-jobs/');
@@ -3796,6 +4131,9 @@
 
         function resetPreparationObserver() {
             clearTimeout(workspaceJobsTimer);
+            workspaceJobsRequest = stopRequest = null;
+            uncertainWorkspaceRequest = preparationDisconnected = false;
+            document.getElementById('pauseJobBtn').disabled = false;
             if (currentJobId === stoppablePrepareId && stoppablePrepareId) {
                 clearActiveJob();
                 document.getElementById('progressSection').style.display = 'none';
@@ -3816,31 +4154,41 @@
         }
 
         async function refreshWorkspaceJobs(context = verificationContext()) {
-            if (!context || context !== verificationContext() || workspaceJobsRequest === context) return;
-            workspaceJobsRequest = context;
+            if (!context || context !== verificationContext() || workspaceJobsRequest?.context === context) return;
+            const request = workspaceJobsRequest = {context};
             let snapshot = null;
             try {
-                const response = await fetch(workspaceJobsUrl(context), {cache: 'no-store'});
-                if (!response.ok) throw new Error();
-                snapshot = await response.json();
-                if (context !== verificationContext()) return;
+                snapshot = await localJson(workspaceJobsUrl(context), {cache: 'no-store'});
+                if (context !== verificationContext() || workspaceJobsRequest !== request) return;
+                if (preparationDisconnected && !snapshot.prepare && context === workspaceGlossaryContext) {
+                    const status = document.getElementById('prepareStatus');
+                    i18n.bind(status, status.dataset.i18nDataDefault, JSON.parse(status.dataset.i18nArgs || '{}'));
+                }
+                setPreparationDisconnected(false);
                 if (context === workspaceGlossaryContext) await displayPreparation(snapshot.prepare, context);
                 await displayVerification(snapshot.verification, context);
-                if (snapshot.prepare?.state === 'running' || snapshot.verification?.state === 'running') {
+                if (workspaceJobsRequest === request &&
+                        (snapshot.prepare?.state === 'running' || snapshot.verification?.state === 'running')) {
                     watchWorkspaceJobs(context);
                 }
                 return snapshot;
             } catch {
-                if (context === verificationContext() &&
-                        (watchedPreparation?.state === 'running' || verificationRunning
-                         || uncertainWorkspaceRequest)) watchWorkspaceJobs(context);
+                if (context !== verificationContext() || workspaceJobsRequest !== request) return;
+                if (watchedPreparation?.state === 'running' || uncertainWorkspaceRequest || prepareLookupPending) {
+                    setPreparationDisconnected(true);
+                    if (watchedPreparation?.state === 'running') renderPreparationStatus();
+                    else i18n.write(document.getElementById('prepareStatus'), i18n.message('prepare.reconnecting'));
+                }
+                if (preparationDisconnected || verificationRunning) watchWorkspaceJobs(context);
                 return null;
             } finally {
-                if (workspaceJobsRequest === context) workspaceJobsRequest = null;
-                if (snapshot) uncertainWorkspaceRequest = false;
-                if (context === workspaceGlossaryContext) {
-                    if (!uncertainWorkspaceRequest) prepareLookupPending = false;
-                    setPrepareEnabled(Boolean(selectedFile || fileFromPastedText()));
+                if (workspaceJobsRequest === request) {
+                    workspaceJobsRequest = null;
+                    if (snapshot) uncertainWorkspaceRequest = false;
+                    if (context === workspaceGlossaryContext) {
+                        if (!uncertainWorkspaceRequest && !preparationDisconnected) prepareLookupPending = false;
+                        setPrepareEnabled(Boolean(selectedFile || fileFromPastedText()));
+                    }
                 }
             }
         }
@@ -3851,15 +4199,16 @@
             const glossary = document.getElementById('glossary');
             const stop = document.getElementById('stopPrepare');
             watchedPreparation = job;
+            window.characterHome?.render();
             if (job.state === 'running') {
                 document.getElementById('prepareCheckpointActions').hidden = true;
                 status.classList.remove('has-errors');
                 const phase = i18n.message(`prepare.stage.${job.stage}`);
-                i18n.write(status, i18n.message('prepare.running', {stage: phase, progress: Math.round(job.progress || 0)}));
                 glossary.setAttribute('aria-busy', 'true');
-                if (stoppablePrepareId !== job.job_id) stop.disabled = false;
+                if (stoppablePrepareId !== job.job_id) stopRequest = null;
                 stoppablePrepareId = job.job_id;
                 stop.hidden = false;
+                renderPreparationStatus();
                 if (!liveStreamAttached && (!currentJobId || currentJobId === job.job_id)) {
                     registerActiveJob(job.job_id);
                     setJobPaused(Boolean(job.paused));
@@ -3875,11 +4224,13 @@
                 document.getElementById('progressSection').style.display = 'none';
             }
             stoppablePrepareId = null;
+            stopRequest = null;
+            document.getElementById('pauseJobBtn').disabled = false;
             stop.hidden = true;
             glossary.removeAttribute('aria-busy');
             if (shownPreparation === job.job_id) return;
-            shownPreparation = job.job_id;
             if (job.state === 'interrupted') {
+                shownPreparation = job.job_id;
                 status.classList.add('has-errors');
                 const reason = prepareReason(job.error_code, job.error);
                 if (job.checkpoint) showPrepareCheckpoint(status, job.checkpoint, reason);
@@ -3889,13 +4240,24 @@
             if (job.state !== 'completed') return;
             const revision = glossaryInputRevision;
             if (job.draft_applied && !glossary.value.trim()) {
-                const response = await fetch(workspaceGlossaryUrl(context)).catch(() => null);
-                const draft = response?.ok ? await response.json().catch(() => null) : null;
+                const failedDraft = await flushWorkspaceGlossarySave();
                 if (context !== workspaceGlossaryContext) return;
-                if (revision === glossaryInputRevision && !glossary.value.trim() && draft?.found) {
+                if (failedDraft === context) {
+                    showPreparedGlossary(job);
+                    return;
+                }
+                const draft = await localJson(workspaceGlossaryUrl(context)).catch(() => null);
+                if (context !== workspaceGlossaryContext) return;
+                if (!draft?.found) {
+                    // Retry the local draft read without resubmitting preparation.
+                    watchWorkspaceJobs(context);
+                    return;
+                }
+                if (revision === glossaryInputRevision && !glossary.value.trim()) {
                     glossary.value = draft.glossary;
                 }
             }
+            shownPreparation = job.job_id;
             showPreparedGlossary(job);
         }
 
@@ -3924,7 +4286,7 @@
 
         function prepareReason(code, fallback) {
             const reasons = ['process_interrupted', 'auth', 'billing', 'temporary', 'timeout', 'network', 'http_json',
-                'api_error', 'reasoning_unsupported', 'filtered', 'refusal', 'truncated', 'incomplete',
+                'api_error', 'provider_conflict', 'uncertain', 'reasoning_unsupported', 'filtered', 'refusal', 'truncated', 'incomplete',
                 'empty', 'json_syntax', 'json_structure', 'busy', 'invalid_action', 'incompatible',
                 'confirm_restart', 'damaged', 'cancelled', 'storage', 'not_active'];
             return reasons.includes(code) ? i18n.message(`prepare.reason.${code}`) : i18n.ui(fallback);
@@ -3947,17 +4309,18 @@
 
         async function stopGlossaryPreparation() {
             const id = stoppablePrepareId;
-            if (!id) return;
-            const button = document.getElementById('stopPrepare');
-            button.disabled = true;
+            if (!id || document.getElementById('stopPrepare').disabled) return;
+            const request = stopRequest = {state: 'pending'};
+            renderPreparationStatus();
             try {
-                const response = await fetch(`${API_URL}/prepare/cancel/${encodeURIComponent(id)}`, {method: 'POST'});
-                if (!response.ok) throw new Error();
-                if (stoppablePrepareId === id) {
-                    i18n.write(document.getElementById('prepareStatus'), i18n.message('prepare.stopping'));
-                }
+                const data = await localJson(`${API_URL}/prepare/cancel/${encodeURIComponent(id)}`, {method: 'POST'});
+                request.state = data.stopping ? 'accepted' : 'failed';
             } catch {
-                if (stoppablePrepareId === id) button.disabled = false;
+                request.state = 'failed';
+            }
+            if (stoppablePrepareId === id && stopRequest === request) {
+                renderPreparationStatus();
+                if (request.state === 'failed') refreshWorkspaceJobs();
             }
         }
 
@@ -4031,12 +4394,17 @@
                     selectedFile = file;
                     selectedDocumentFingerprint = fingerprint;
                 }
+                const failedDraft = await flushWorkspaceGlossarySave();
+                if (context !== workspaceGlossaryContext) return;
+                if (failedDraft === context) throw Object.assign(new Error(), {code:'storage'});
                 i18n.write(status, i18n.message('home.preparing'));
                 prepareSubmitted = true;
                 const response = await fetch(`${API_URL}/prepare`, {method: 'POST', body: formData});
                 const data = await response.json().catch(() => ({}));
                 if (context !== workspaceGlossaryContext) return;
                 if (data.job) {
+                    // A status read started before this submission may describe the previous job.
+                    workspaceJobsRequest = null;
                     await displayPreparation(data.job, context);
                     watchWorkspaceJobs(context);
                     return;
@@ -4344,7 +4712,13 @@
             document.getElementById('glossary').addEventListener('input', refreshSharedUpdateButton);
             refreshSharedUpdateButton();
             sharedGlossaryField.addEventListener('input', () => {
-                try { tolmachPrefs.setItem(sharedGlossaryStorageKey(), sharedGlossaryName()); } catch (e) {}
+                try {
+                    ++bindingEpoch;
+                    const pair = sharedGlossaryStorageKey();
+                    if(selectedDocumentFingerprint)tolmachPrefs.removeItem(pair+':id:'+selectedDocumentFingerprint);
+                    tolmachPrefs.setItem(pair,sharedGlossaryName());
+                    if (selectedDocumentFingerprint) tolmachPrefs.setItem(pair + ':' + selectedDocumentFingerprint,sharedGlossaryName());
+                } catch (e) {}
                 // What Prepare supplied came from the glossary named then.
                 sharedAppliedSources = new Set();
                 preparedSharedRevision = null;
@@ -4739,18 +5113,6 @@
             };
         }
 
-        function getGlossaryApiSettings() {
-            const baseUrl = tolmachPrefs.getItem('glossaryApiBaseUrl') || defaultApiBase;
-            const apiFormat = tolmachPrefs.getItem('glossaryApiFormat') || 'chat_completions';
-            return {
-                baseUrl,
-                apiFormat,
-                model: tolmachPrefs.getItem('glossaryApiModel') || 'gpt-6-luna',
-                reasoningEffort: tolmachPrefs.getItem('glossaryApiReasoningEffort') || 'auto',
-                apiKey: browserApiKey('glossary', baseUrl, apiFormat),
-            };
-        }
-
         function updateApiUsageInfo(usage, backend = currentTranslationBackend) {
             const element = document.getElementById('apiUsageInfo');
             if (!element) return;
@@ -4849,6 +5211,7 @@
                     };
                     refinementSelect.value = valueFor('refinementModel');
                     generalInstructSelect.value = valueFor('generalInstructModel');
+                    window.characterHome?.render();
                     judgeSelect.value = valueFor('judgeModel');
                     // The Stage 2 verifier must not be the model that wrote the
                     // edit, so an unset preference falls back to the judge
@@ -4885,10 +5248,12 @@
             value.classList.toggle('has-violations', !connected);
         }
 
+        let statsPending = false;
         async function loadStats() {
+            if (statsPending) return;
+            statsPending = true;
             try {
-                const metricsResponse = await fetch(`${API_URL}/metrics?ollama=${ollamaMetricsEnabled ? '1' : '0'}`);
-                const data = await metricsResponse.json();
+                const data = await localJson(`${API_URL}/metrics?ollama=${ollamaMetricsEnabled ? '1' : '0'}`);
                 
                 const tm = data.translation_metrics;
                 const sm = data.system_metrics;
@@ -4920,13 +5285,20 @@
             } catch (error) {
                 console.error('Error loading stats:', error);
                 setOllamaStatus(false);
+            } finally {
+                statsPending = false;
             }
         }
 
-        async function loadTranslations() {
+        let historyRequest = null;
+        function loadTranslations() {
+            if (!historyRequest) historyRequest = refreshTranslations().finally(() => { historyRequest = null; });
+            return historyRequest;
+        }
+
+        async function refreshTranslations() {
             try {
-                const response = await fetch(`${API_URL}/translations`);
-                const data = await response.json();
+                const data = await localJson(`${API_URL}/translations`);
                 allTranslations = data.translations || [];
                 renderHistoryList();
                 reconcileWorkspaceFromHistory();
@@ -4995,7 +5367,7 @@
             }
 
             const rows = filtered.slice(0, 10);
-            const states = new Set(['pending', 'in_progress', 'stage1_completed', 'interrupted', 'error', 'paused', 'completed']);
+            const states = new Set(['pending', 'in_progress', 'stage1_completed', 'interrupted', 'error', 'paused', 'completed', 'cancelled']);
             historyList.innerHTML = rows.map(t => `
                 <div class="history-item">
                     <div class="history-item-info">
@@ -5054,7 +5426,9 @@
             const conflicts = data.inherited.filter(entry => entry.book).length;
             const added = data.inherited.filter(entry => entry.added).length;
             i18n.write(document.getElementById('sharedStartReviewSummary'), i18n.message("home.shared_terms_conflicts_added_from_the", {length: data.inherited.length, conflicts, added}));
-            document.getElementById('sharedStartConflicts').textContent = data.inherited.map(entry => entry.book
+            const warnings=relatedTermLines(data.related);
+            document.getElementById('sharedStartConflicts').textContent = (warnings.length?
+                i18n.t('cards.related')+'\n'+warnings.join('\n')+'\n\n':'')+data.inherited.map(entry => entry.book
                 ? `Book: ${entry.book}\nShared: ${entry.canonical}`
                 : `Shared: ${entry.canonical}`).join('\n\n');
             document.getElementById('sharedStartGlossary').textContent = data.glossary;
@@ -5109,6 +5483,7 @@
             // Persist that fact with the job rather than leaving every term
             // marked "proposed" after the user has launched translation.
             formData.append('glossaryApproved', 'true');
+            formData.append('translationContextWindow',tolmachPrefs.getItem('translationContextWindow') || '');
             appendSharedGlossaryFields(formData);
             if (formData.has('sharedGlossary')) {
                 translateBtn.disabled = true;
@@ -5141,6 +5516,31 @@
             if (fingerprintForJob) {
                 selectedDocumentFingerprint = fingerprintForJob;
                 formData.append('documentFingerprint', fingerprintForJob);
+            }
+            if (document.getElementById('useCharacterCards').checked) {
+                try {
+                    const q = new URLSearchParams({fingerprint: fingerprintForJob || '', ...sharedGlossaryPair(), shared: formData.get('sharedGlossary') || ''});
+                    const inspect=async()=>{
+                        const response=await fetch('/api/characters/selection?'+q);
+                        if (!response.ok)throw Error(i18n.t('characters.stale'));
+                        return response.json();
+                    };
+                    let selection=await inspect();
+                    if(selection.needsBook) {
+                        const book=new FormData();
+                        book.append('file',fileToUpload);
+                        for(const key of ['sourceLanguage','targetLanguage'])book.append(key,q.get(key));
+                        const registered=await fetch('/api/characters/books',{method:'POST',body:book});
+                        if(!registered.ok)throw Error(i18n.t('characters.invalid'));
+                        selection=await inspect();
+                    }
+                    if(fileAtStart!==selectedFile || (!fileAtStart && pastedAtStart!==document.getElementById('textInput')?.value.trim())
+                            || !document.getElementById('useCharacterCards').checked || sharedGlossaryName()!==q.get('shared')
+                            || !Object.entries(sharedGlossaryPair()).every(([k,v])=>v===q.get(k)))throw Error(i18n.t('characters.stale'));
+                    if (!selection.available || selection.needsBook) { alert(i18n.t('characters.none')); return; }
+                    formData.append('useCharacters','true');
+                    formData.append('characterSelection',selection.token);
+                } catch (e) { alert(e.message); return; }
             }
 
             const refineHeaderBtn = document.getElementById('refineHeaderBtn');
@@ -5567,6 +5967,8 @@
             forgetStage1Finished(id);
             try {
                 await loadTranslationIntoWorkspace(id, { scroll: true, silent: false });
+                const retryUnknown=uncertainTranslation===Number(id);
+                if(retryUnknown && await confirmCharacterRequest('',true,false)!=='start')return;
                 let apiKey = '';
                 if (currentTranslationBackend === 'openai_compatible') {
                     const api = getTranslationApiSettingsForStart();
@@ -5580,7 +5982,8 @@
                 await streamStage1Job(`${API_URL}/resume-translation/${id}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ translation_api_key: apiKey }),
+                    body: JSON.stringify({ translation_api_key: apiKey, retryUnknown,
+                        translationContextWindow:tolmachPrefs.getItem('translationContextWindow') || '' }),
                 }, { claimed: true });
             } finally {
                 releaseLiveStream();
@@ -5711,7 +6114,14 @@
                 // in flight — applying would re-disable CONTINUE from a stale
                 // snapshot that still lacked draft_chunks.
                 if (loadToken !== workspaceLoadToken) return;
+                const notice = document.getElementById('characterRevisionNotice');
+                const characterStatus = t.character_status;
+                window.characterTraceView?.bind(characterStatus ? t.id : null);
+                window.characterRecheck?.show(t);
+                notice.hidden = !characterStatus || !(characterStatus.changed || characterStatus.archived);
+                if (!notice.hidden) notice.textContent = i18n.t(characterStatus.archived?'characters.archived_snapshot':'characters.changed_since', {count:characterStatus.changed});
                 currentTranslationBackend = t.translation_backend || 'ollama';
+                uncertainTranslation = t.translation_api_uncertain ? Number(t.id) : null;
                 currentTranslationApiBaseUrl = t.translation_api_base_url || '';
                 updateApiUsageInfo({
                     input_tokens: t.translation_api_input_tokens,
@@ -5804,6 +6214,7 @@
                     setContinueEnabled(false);
                 }
 
+                window.characterHome?.loadedTranslation(t);
                 if (t.running) {
                     // A paused job sends no events, so the button cannot wait
                     // for one: after a reload it would never appear, and the
@@ -6016,7 +6427,8 @@
                     body: JSON.stringify({
                         text: text,
                         title: title,
-                        author: author
+                        author: author,
+                        target_lang: document.getElementById('targetLanguage').value
                     })
                 });
                 

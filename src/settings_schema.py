@@ -12,11 +12,13 @@ DEFAULT_BASE = 'https://api.openai.com/v1'
 FRONTIER_BASE = 'https://gapi.basisweb.ru/v1'
 LOCAL_MODELS = {'generalInstructModel', 'translationModel', 'refinementModel', 'verifierModel', 'judgeModel'}
 CHOICES = {
+    'characterTimeout': {'auto','300','600','900'},
     'translationBackend': {'ollama', 'openai_compatible'},
     'glossaryBackend': {'ollama', 'custom_api'},
     'refinementMode': {'auto', 'manual', 'skip'},
     'frontierProvider': PROVIDERS.keys(),
     'frontierApiFormat': API_FORMATS,
+    'frontierApiReasoningEffort': REASONING_EFFORTS,
     'theme': {'light', 'dark'},
     'interfaceLanguage': INTERFACE_LANGUAGES,
 }
@@ -91,6 +93,8 @@ def validate_changes(changes, preferences):
             return field
         if field in CHOICES:
             valid = value in CHOICES[field]
+        elif field=='translationContextWindow':
+            valid = value=='' or bool(re.fullmatch('[0-9]{4,7}',value) and 1024<=int(value)<=2000000)
         elif field in LOCAL_MODELS:
             valid = bool(re.fullmatch(r'[^\s\x00-\x1f\x7f]{1,512}', value))
         elif field in API_MODELS:

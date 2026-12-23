@@ -1,15 +1,8 @@
-# Adapted from the CI workflow kroryan contributed to the v2 line, which was
-# written for the book_translator/ package layout this version does not have.
-# What is kept: the three-OS matrix, the Python-version matrix, and the Bandit
-# security scan. What is dropped: black and isort (this codebase is not
-# black-formatted, so --check would fail every run and teach the team to ignore
-# CI), the Windows .exe build and the Docker build (no .spec or Dockerfile
-# here yet).
 name: CI
 
 on:
   push:
-    branches: [main, v3]
+    branches: [main, dev, 'feature/**']
   pull_request:
   workflow_dispatch:
 
@@ -54,9 +47,10 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Run tests
-        # No model calls, no Ollama, no network: the suite covers the half of
-        # the pipeline that is decidable without a model.
+        # Providers are simulated. Windows also exercises Edge and native recovery.
         run: python -m pytest tests -q
+        env:
+          PYTHONUTF8: "1"
 
       - name: Check that the app imports and the banner renders
         # The modules live in src/, which the server gets for free (Python puts

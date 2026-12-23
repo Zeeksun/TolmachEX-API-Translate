@@ -22,7 +22,9 @@ Users are responsible for complying with applicable copyright and intellectual p
 
 Processing takes place locally or through external AI providers, depending on the selected configuration.
 
-When external providers are used, relevant source passages, glossary entries, translations, and contextual information may be transmitted to their services.
+When external providers or cloud models are used, relevant source passages, glossary entries, character evidence, grammatical hints, translations and contextual information may be transmitted to their services. Some glossary checks use web search. Review the provider and the selected text before requesting a check.
+
+Backups, character exports and local databases can include excerpts and personal information. Keep them private. Review diagnostic files before sharing. Windows Portable can protect remembered credentials with Windows DPAPI. Exported settings omit API keys.
 
 Users are responsible for complying with the applicable licenses, privacy policies, terms of service, and usage restrictions of third-party models, libraries, and API providers.
 

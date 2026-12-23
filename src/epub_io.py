@@ -9,7 +9,8 @@ import io
 import uuid
 import zipfile
 import html as html_escape
-from datetime import datetime as dt
+import re
+from datetime import datetime as dt, timezone
 from typing import List
 
 import ebooklib
@@ -40,13 +41,7 @@ def extract_epub_book(filepath: str):
         if isinstance(item, epub_lib.EpubNav):
             continue
         soup = BeautifulSoup(item.get_content(), 'html.parser')
-        blocks = [
-            block.get_text(' ', strip=True)
-            for block in soup.find_all(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'li', 'blockquote'])
-        ]
-        blocks = [block for block in blocks if block]
-        text = '\n\n'.join(blocks) if blocks else soup.get_text('\n\n', strip=True)
-        chapters.append(text)
+        chapters.append(document_text(soup))
 
     title = None
     author = None
@@ -60,7 +55,43 @@ def extract_epub_book(filepath: str):
     return chapters, title, author
 
 
-def build_epub_from_chapters(chapters: List[str], title: str, author: str) -> bytes:
+def document_text(soup):
+    """Inline markup has no width. Emit each block once, even in nested lists."""
+    from bs4 import NavigableString, Tag, Comment
+    paragraphs, line = [], []
+
+    def flush():
+        text = ''.join(line).strip()
+        if text:
+            paragraphs.append(text)
+        line.clear()
+
+    def visit(node):
+        if isinstance(node, Comment):
+            return
+        if isinstance(node, NavigableString):
+            line.append(re.sub(r'[ \r\n\t]+', ' ', str(node)))
+            return
+        if not isinstance(node, Tag) or node.name in ('script', 'style', 'head', 'template'):
+            return
+        if node.name == 'br':
+            line.append('\n')
+            return
+        block = node.name in {'p','h1','h2','h3','h4','h5','h6','li','blockquote',
+                              'div','section','article','header','footer','tr','td','pre','figcaption'}
+        if block:
+            flush()
+        for child in node.children:
+            visit(child)
+        if block:
+            flush()
+
+    visit(soup.body or soup)
+    flush()
+    return '\n\n'.join(paragraphs)
+
+
+def build_epub_from_chapters(chapters: List[str], title: str, author: str, target_lang='en') -> bytes:
     """Assemble a minimal, valid EPUB from translated chapter texts.
 
     The single writer behind both export paths: /download for a translated
@@ -70,6 +101,9 @@ def build_epub_from_chapters(chapters: List[str], title: str, author: str) -> by
     """
     safe_title = html_escape.escape(title or 'Translation')
     safe_author = html_escape.escape(author or 'Book Translator')
+    lang = str(target_lang or 'und').replace('_', '-')
+    if not re.fullmatch(r'[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{1,8})*', lang):
+        lang = 'und'
     book_uid = str(uuid.uuid4())
     buffer = io.BytesIO()
 
@@ -91,9 +125,9 @@ def build_epub_from_chapters(chapters: List[str], title: str, author: str) -> by
     <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
         <dc:title>{safe_title}</dc:title>
         <dc:creator>{safe_author}</dc:creator>
-        <dc:language>en</dc:language>
+        <dc:language>{lang}</dc:language>
         <dc:identifier id="BookID">{book_uid}</dc:identifier>
-        <meta property="dcterms:modified">{dt.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')}</meta>
+        <meta property="dcterms:modified">{dt.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}</meta>
     </metadata>
     <manifest>
         {''.join(manifest_items)}
@@ -135,12 +169,12 @@ def build_epub_from_chapters(chapters: List[str], title: str, author: str) -> by
             )
             chapter_xhtml = f'''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="{lang}" xml:lang="{lang}">
 <head>
     <title>{safe_title}</title>
     <style>
         body {{ font-family: serif; line-height: 1.6; margin: 2em; }}
-        p {{ margin-bottom: 1em; text-indent: 1.5em; }}
+        p {{ margin-bottom: 1em; text-indent: 1.5em; white-space: pre-line; }}
         p:first-of-type {{ text-indent: 0; }}
     </style>
 </head>

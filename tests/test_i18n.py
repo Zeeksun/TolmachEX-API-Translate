@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import re
@@ -325,6 +326,9 @@ frame.onload = async () => {
         field('refinementMode', 'skip');
         field('judgeModel', 'second:8b');
         field('frontierModel', 'frontier-fixture');
+        field('frontierApiReasoningEffort', 'high');
+        check(!$('frontierApiReasoningEffort').querySelector('[value=high]').disabled, 'High unavailable');
+        check($('frontierApiReasoningEffort').querySelector('[value=max]').disabled, 'Max unavailable on fixture');
         field('translationApiKey', 'synthetic-in-ui');
         remember.click();
         const pending = w.tolmachCanLeaveSettings();
@@ -375,7 +379,8 @@ frame.src = '/settings.html';
 
     @app.get('/frontier-providers')
     def providers():
-        return jsonify(providers=[{'id': 'openai', 'label': 'OpenAI', 'model': 'sample'}])
+        return jsonify(providers=[{'id': 'openai', 'label': 'OpenAI', 'model': 'sample',
+                                    'effort_rules': [['frontier-', ['high']]]}])
 
     @app.post('/test-result')
     def report():
@@ -411,7 +416,7 @@ frame.src = '/settings.html';
     assert len(saves) == 2 and saves[0] == saves[1]
     assert saves[1]['preferences'] == {'translationBackend': 'openai_compatible', 'glossaryBackend': 'custom_api',
                                       'refinementMode': 'skip', 'judgeModel': 'second:8b',
-                                      'frontierModel:openai': 'frontier-fixture'}
+                                      'frontierModel:openai': 'frontier-fixture', 'frontierApiReasoningEffort': 'high'}
     assert saves[1]['keys']['translation']['remember'] is True
 
 
@@ -438,6 +443,26 @@ def test_catalog_keys_and_parameters(code):
             runtime_args = RUNTIME_UI_ARGS.get(key, set()) if code != 'en' else set()
             assert translated_tokens - source_tokens == runtime_args, key
             assert all(name in text for name in PROTECTED.findall(source)), key
+
+
+def test_review_walkthrough_names_the_actual_controls():
+    # Matching keys and placeholders alone cannot detect shifted button labels.
+    for code in LANGUAGES:
+        strings = catalog(code)
+        walkthrough = strings['guide.in_review_desk_start_with_needs']
+        for key in ('home.needs_review', 'home.review_chunk_automatically', 'home.review_all_automatically'):
+            assert strings[key].removesuffix(' (API)') in walkthrough, (code, key)
+        assert strings['home.save_final'] in strings['guide.apply_changes_one_finding_apply_proposed'], code
+
+
+def test_static_labels_match_the_initial_translation_guard():
+    """i18n.paint leaves changed labels alone to avoid overwriting live data."""
+    english = catalog('en')
+    for page in STATIC.glob('*.html'):
+        source = page.read_text(encoding='utf-8')
+        for key, initial in re.findall(r'data-i18n="([\w.]+)"[^>]*>([^<]+)</', source):
+            if initial.strip() and '{' not in english[key]:
+                assert ' '.join(html.unescape(initial).split()) == english[key], (page.name, key)
 
 
 def test_all_pages_and_native_launchers_use_bundled_catalogs():

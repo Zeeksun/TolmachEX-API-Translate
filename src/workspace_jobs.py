@@ -100,6 +100,7 @@ class WorkspaceJobs:
             ).fetchone())
 
     def start(self, kind, subject, job_id, snapshot):
+        context = subject
         subject = self._subject(subject)
         with closing(self._connect()) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
@@ -111,6 +112,13 @@ class WorkspaceJobs:
             active = self._snapshot(active)
             if active and active['state'] == 'running':
                 return active, False
+            if kind == 'prepare':
+                draft = conn.execute(
+                    '''SELECT glossary,revision FROM workspace_glossaries
+                       WHERE document_fingerprint=? AND source_lang=? AND target_lang=?''', context,
+                ).fetchone()
+                if draft is not None and not draft['glossary'].strip():
+                    snapshot = {**snapshot, 'empty_draft_revision': draft['revision']}
             conn.execute(
                 'INSERT INTO workspace_jobs (job_id,kind,subject,owner,state,snapshot) VALUES (?,?,?,?,?,?)',
                 (job_id, kind, subject, _OWNER, 'running', json.dumps(snapshot, ensure_ascii=False)),
@@ -140,7 +148,7 @@ class WorkspaceJobs:
         if changed != 1:
             raise RuntimeError('Workspace job is no longer active')
 
-    def complete_preparation(self, job_id, context, result, checkpoint_signature=None):
+    def complete_preparation(self, job_id, context, result, checkpoint_signature=None, *, empty_revision=None):
         """Store result, optional editable draft and paid completion atomically."""
         with closing(self._connect()) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
@@ -150,8 +158,12 @@ class WorkspaceJobs:
                     """INSERT INTO workspace_glossaries
                            (document_fingerprint,source_lang,target_lang,glossary,updated_at)
                        VALUES (?,?,?,?,CURRENT_TIMESTAMP)
-                       ON CONFLICT(document_fingerprint,source_lang,target_lang) DO NOTHING""",
-                    (*context, result['glossary']),
+                       ON CONFLICT(document_fingerprint,source_lang,target_lang) DO UPDATE SET
+                         glossary=excluded.glossary, updated_at=CURRENT_TIMESTAMP,
+                         revision=workspace_glossaries.revision+1
+                       WHERE workspace_glossaries.revision=? AND trim(workspace_glossaries.glossary,
+                             char(9,10,11,12,13,32))=''""",
+                    (*context, result['glossary'], empty_revision),
                 ).rowcount)
             if checkpoint_signature:
                 conn.execute(

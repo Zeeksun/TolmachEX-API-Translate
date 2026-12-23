@@ -89,6 +89,7 @@ async function task(work, dialog) {
 }
 
 function canLeave() {
+    if (window.characterEditor && !window.characterEditor.mayLeave()) return false;
     return !dirty || confirm(i18n.t("glossary.discard_all_unsaved_changes_in_this"));
 }
 
@@ -144,6 +145,7 @@ function loadDraft(entry, reset = true) {
         renderTerms();
     }
     renderLibrary();
+    window.characterEditor?.selectionChanged();
 }
 
 function groupBySource(rows) {
@@ -305,6 +307,8 @@ function openNameDialog(action) {
         return;
     }
     nameAction = action;
+    $('char-copy-label').hidden = action !== 'copy';
+    $('char-copy').checked = false;
     i18n.write($('name-title'), i18n.ui({create: 'New glossary', rename: 'Rename glossary', copy: 'Copy glossary'}[action]));
     $('language-fields').hidden = action !== 'create';
     $('name').value = action === 'rename' ? current.name : '';
@@ -474,7 +478,7 @@ $('name-form').onsubmit = event => {
     const name = $('name').value;
     const data = nameAction === 'create'
         ? {name, sourceLanguage: $('source-language').value, targetLanguage: $('target-language').value}
-        : {...scope(current), newName: name, revision: current.revision};
+        : {...scope(current), newName: name, revision: current.revision, copyCharacters: nameAction === 'copy' && $('char-copy').checked};
     task(async () => {
         loadDraft(await api(nameAction, data));
         $('name-dialog').close();
@@ -497,7 +501,7 @@ $('discard').onclick = () => {
 };
 $('delete').onclick = () => {
     const detail = dirty ? i18n.message('glossary.delete_unsaved') : '';
-    if (!confirm(i18n.t("glossary.delete_and_all_its_saved_terms", {name: current.name, detail}))) return;
+    if (!confirm(i18n.t("glossary.delete_and_all_its_saved_terms", {name: current.name, detail}) + '\n' + i18n.t('characters.archive'))) return;
     task(async () => {
         await api('delete', {...scope(current), revision: current.revision});
         loadDraft(null);

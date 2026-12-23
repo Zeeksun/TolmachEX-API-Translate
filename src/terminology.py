@@ -1,13 +1,9 @@
-"""Per-book terminology constraints: the agreed rendering of every recurring
-proper noun, and the checks that say whether the model honoured them.
-
-Language-neutral by design — it knows nothing about which languages a run is
-between, only about the terms it was given.
-"""
+"""Per-book glossary rules, consistency hints and deterministic text formatting."""
 
 import hashlib
 import json
 import re
+from functools import lru_cache
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple, TypedDict
 
@@ -53,6 +49,26 @@ def split_note(line: str) -> Tuple[str, str]:
     if not match:
         return line.strip(), ""
     return line[:match.start()].strip(), match.group(1).strip()
+
+
+@lru_cache(maxsize=4096)
+def _latin_term(source):
+    # Preserve substring matching in scripts with no whitespace word segmentation.
+    if not re.fullmatch(r"[A-Za-z0-9À-ÿ][A-Za-z0-9À-ÿ .’'&/-]*",source):
+        return None
+    suffix = ''
+    stem = re.escape(source)
+    if len(source) >= 3 and source[-1].isalpha():
+        suffix = r'(?:es|s)?' if source.lower().endswith(('s','x','z','ch','sh')) else 's?'
+        if re.search('[^aeiou]y$',source,re.I):
+            stem, suffix = re.escape(source[:-1]), '(?:y|ies)'
+    return re.compile(r'(?<!\w)' + stem + suffix + r'(?!\w)', re.I)
+
+
+def normalize_dialogue(text, target_lang):
+    if target_lang != 'ru':
+        return text
+    return re.sub(r'(?m)^([ \t]*—)(?=[А-Яа-яЁёA-Za-z«„“"…])',r'\1 ',text)
 
 
 class TerminologyManager:
@@ -153,7 +169,31 @@ class TerminologyManager:
 
     def relevant_terms(self, source_text: str) -> List[GlossaryTerm]:
         folded_text = source_text.casefold()
-        return [term for term in self.terms if term.source.casefold() in folded_text]
+        result=[]
+        for term in self.terms:
+            pattern = _latin_term(term.source)
+            if pattern.search(source_text) if pattern else term.source.casefold() in folded_text:
+                result.append(term)
+        return result
+
+    def related_warnings(self):
+        """Flag inconsistent nested proper names. Warn only, never edit a rule."""
+        singles = {t.source.casefold():t for t in self.terms
+                   if re.fullmatch(r'[A-Z][a-z]{2,}',t.source) and ' ' not in t.target}
+        for compound in self.terms:
+            words=compound.source.split()
+            if len(words)<2:
+                continue
+            for word in dict.fromkeys(words):
+                base=singles.get(word.casefold())
+                if not base or base.target.casefold() in compound.target.casefold():
+                    continue
+                # Common adjective and plural inflections are weak evidence of a mismatch.
+                stem=re.sub(r'(?:ый|ий|ой|ая|ые|ие|ы|и)$','',base.target.casefold())
+                if len(stem)>=4 and re.search(r'(?<!\w)'+re.escape(stem)+
+                        r'(?:ов|ев|ам|ами|ах|ей|ая|ое|ые|ых|ого|ую|ой|ый|ым|ыми|и|ы)?(?!\w)',compound.target.casefold()):
+                    continue
+                yield (base,compound)
 
     def prompt_context(self, source_text: str) -> str:
         relevant = self.relevant_terms(source_text)
@@ -205,23 +245,37 @@ class TerminologyManager:
         for fresh generations and cached chunks.  ``inflectable`` and
         ``preferred`` terms are intentionally never rewritten this way.
         """
-        replacements: List[ExactReplacement] = []
-        result = translated_text
-        for term in self.terms:
-            if term.mode != "exact" or term.source.casefold() == term.target.casefold():
+        # Match against the original string once. An existing target is opaque,
+        # even if a different, shorter exact rule occurs inside that target.
+        exact=[t for t in self.terms if t.mode=='exact']
+        occupied=bytearray(len(translated_text))
+        folded=translated_text.casefold()
+        for term in exact:
+            if not term.target or term.target.casefold() not in folded:
                 continue
-            # Do not turn a source substring inside a longer word into a
-            # glossary term. ``\w`` is Unicode-aware, so this works for Latin,
-            # Cyrillic and CJK source terms alike.
-            pattern = re.compile(rf"(?<!\w){re.escape(term.source)}(?!\w)", re.IGNORECASE)
-            result, count = pattern.subn(term.target, result)
-            if count:
-                replacements.append({
-                    "source": term.source,
-                    "target": term.target,
-                    "count": count,
-                })
-        return result, replacements
+            pattern=(r'(?<!\w)' if term.target[0].isalnum() else '')+re.escape(term.target)
+            if term.target[-1].isalnum():
+                pattern+=r'(?!\w)'
+            for m in re.finditer(pattern,translated_text,re.I):
+                occupied[m.start():m.end()]=b'\1'*len(m[0])
+        edits=[]
+        counts={}
+        for term in sorted(exact,key=lambda t:-len(t.source)):
+            if term.source.casefold()==term.target.casefold() or term.source.casefold() not in folded:
+                continue
+            for m in re.finditer(rf'(?<!\w){re.escape(term.source)}(?!\w)',translated_text,re.I):
+                if any(occupied[m.start():m.end()]):
+                    continue
+                occupied[m.start():m.end()]=b'\1'*len(m[0])
+                edits.append((m.start(),m.end(),term.target))
+                counts[term]=counts.get(term,0)+1
+        out=[]
+        pos=0
+        for start,stop,value in sorted(edits):
+            out.extend((translated_text[pos:start],value))
+            pos=stop
+        out.append(translated_text[pos:])
+        return ''.join(out),[dict(source=t.source,target=t.target,count=counts[t]) for t in exact if t in counts]
 
     def fingerprint(self) -> str:
         # The note is part of the tuple on purpose. It changes the prompt the

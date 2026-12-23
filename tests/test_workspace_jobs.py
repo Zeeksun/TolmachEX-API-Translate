@@ -93,6 +93,101 @@ def _await_result(client, kind='prepare'):
     raise AssertionError('The workspace job never finished')
 
 
+def test_stop_is_job_scoped_and_resume_reuses_the_paid_response(workspace, monkeypatch):
+    client, database = workspace
+    provider = ControlledProvider()
+    entered, rendering, finish = threading.Event(), threading.Event(), threading.Event()
+
+    def post(url, **kwargs):
+        if provider.calls:
+            rendering.set()
+            assert finish.wait(5)
+        entered.set()
+        return provider.post(url, **kwargs)
+
+    monkeypatch.setattr(requests, 'post', post)
+    first = client.post('/prepare', data=_form()).get_json()['job']['job_id']
+    stop = '/prepare/cancel/' + first
+    try:
+        assert entered.wait(3)
+        assert client.post('/prepare/cancel/prepare-unknown').status_code == 404
+        assert not client.get(_status_url()).get_json()['prepare']['stopping']
+        for _ in range(2):
+            assert client.post(stop).get_json() == {'stopping': True}
+        assert not translator.pause_run(first)
+        pending = translator.app.test_client().get(_status_url()).get_json()['prepare']
+        assert pending['state'] == 'running' and pending['stopping'] and not pending['paused']
+        provider.released.set()
+        saved = _await_result(client)
+        assert saved['error_code'] == 'cancelled' and saved['checkpoint']['excerpts'] == 1
+        assert len(provider.calls) == 1
+        resume = _form(prepareAction='resume', prepareSignature=saved['checkpoint']['signature'])
+        second = client.post('/prepare', data=resume).get_json()['job']['job_id']
+        assert second != first and rendering.wait(3)
+        assert client.post(stop).status_code == 404
+        assert not client.get(_status_url()).get_json()['prepare']['stopping']
+    finally:
+        provider.released.set()
+        finish.set()
+    assert _await_result(client)['state'] == 'completed'
+    assert len(provider.calls) == 2
+    with sqlite3.connect(database) as db:
+        assert db.execute('SELECT stage FROM glossary_preparation_batch ORDER BY stage').fetchall() == [
+            ('extracting',), ('rendering',),
+        ]
+
+
+@pytest.mark.parametrize('outcome, reason', [
+    (requests.ConnectionError('lost POST'), 'uncertain'),
+    (requests.ReadTimeout('no response'), 'uncertain'),
+    (409, 'provider_conflict'),
+])
+def test_paid_glossary_does_not_repeat_an_ambiguous_request(workspace, monkeypatch, outcome, reason):
+    client, _ = workspace
+    attempts = []
+
+    def post(url, **kwargs):
+        attempts.append(kwargs['timeout'])
+        if isinstance(outcome, Exception):
+            raise outcome
+        response = requests.Response()
+        response.status_code, response._content = outcome, b'{}'
+        return response
+
+    monkeypatch.setattr(requests, 'post', post)
+    assert client.post('/prepare', data=_form()).status_code == 202
+    job = _await_result(client)
+    assert job['state'] == 'interrupted' and job['error_code'] == reason
+    assert job['checkpoint']['compatible'] and job['checkpoint']['excerpts'] == 0
+    assert client.post('/prepare', data=_form()).get_json()['compatible']
+    assert attempts == [(15, 300)]
+
+
+@pytest.mark.parametrize('http', [429, 409])
+def test_stop_wakes_retry_wait_and_takes_priority_over_late_error(workspace, monkeypatch, http):
+    client, _ = workspace
+    entered, release = threading.Event(), threading.Event()
+    attempts = []
+
+    def post(url, **kwargs):
+        attempts.append(url)
+        entered.set()
+        if http == 409:
+            assert release.wait(5)
+        response = requests.Response()
+        response.status_code, response._content = http, b'{}'
+        response.headers['Retry-After'] = '30'
+        return response
+
+    monkeypatch.setattr(requests, 'post', post)
+    job = client.post('/prepare', data=_form()).get_json()['job']
+    assert entered.wait(3)
+    assert client.post('/prepare/cancel/' + job['job_id']).status_code == 200
+    release.set()
+    assert _await_result(client)['error_code'] == 'cancelled'
+    assert len(attempts) == 1
+
+
 def test_detached_preparation_keeps_the_result_and_existing_draft(workspace, monkeypatch):
     client, database = workspace
     provider = ControlledProvider()
@@ -117,6 +212,30 @@ def test_detached_preparation_keeps_the_result_and_existing_draft(workspace, mon
     with sqlite3.connect(database) as conn:
         assert conn.execute('SELECT glossary FROM workspace_glossaries').fetchone() == (saved['glossary'],)
         assert conn.execute('SELECT count(*) FROM workspace_jobs').fetchone() == (1,)
+
+
+@pytest.mark.parametrize(('initial', 'edit', 'applied'), [
+    ('', None, True), ('  \n', None, True), ('', '', False),
+    ('', 'Darcy => Hand edit', False), ('Darcy => Original', None, False),
+])
+def test_preparation_fills_only_an_unchanged_empty_draft(workspace, monkeypatch, initial, edit, applied):
+    client, database = workspace
+    url = '/workspace-glossary/' + FINGERPRINT
+    def save(text):
+        assert client.put(url, json={'sourceLanguage':'en', 'targetLanguage':'ru', 'glossary':text}).status_code == 200
+    save(initial)
+    provider = ControlledProvider()
+    monkeypatch.setattr(requests, 'post', provider.post)
+    assert client.post('/prepare', data=_form()).status_code == 202
+    if edit is not None:
+        save(edit)
+    provider.released.set()
+    result = _await_result(client)
+    assert result['draft_applied'] is applied
+    want = result['glossary'] if applied else (initial if edit is None else edit)
+    assert 'Meryton => Меритон' in result['glossary']
+    assert client.get(url + '?sourceLanguage=en&targetLanguage=ru').json['glossary'] == want
+    assert len(provider.calls) == 2
 
 
 def test_restart_sees_an_abandoned_job_and_a_completed_result_independently(workspace, monkeypatch):
@@ -208,6 +327,10 @@ def test_logs_navigation_shows_running_and_finished_preparation_in_edge(workspac
     if not edge.is_file():
         pytest.skip('Microsoft Edge is unavailable')
 
+    client, _ = workspace
+    assert client.put('/workspace-glossary/' + FINGERPRINT, json={
+        'sourceLanguage': 'en', 'targetLanguage': 'ru', 'glossary': '',
+    }).status_code == 200
     provider = ControlledProvider()
     monkeypatch.setattr(requests, 'post', provider.post)
     done = threading.Event()
@@ -242,6 +365,12 @@ async function main() {
     id('fileInput').files = files.files;
     id('fileInput').dispatchEvent(new Event('change', {bubbles:true}));
     await until(() => !id('prepareBtn').disabled, 'Prepare did not become available');
+    id('glossary').value = 'Darcy => My temporary wording';
+    id('glossary').dispatchEvent(new Event('input',{bubbles:true}));
+    await until(async () => (await (await fetch('__DRAFT__')).json()).glossary.includes('temporary wording'),
+                'Manual glossary did not save');
+    id('glossary').value = '';
+    id('glossary').dispatchEvent(new Event('input',{bubbles:true}));
     id('prepareBtn').click();
     await until(() => id('progressSection').style.display === 'block' && !id('stopPrepare').hidden, 'Job did not start');
     for (const page of ['/logs.html','/settings.html','/logs.html']) {

@@ -9,7 +9,8 @@ body:
       value: >-
         This report will be public. For vulnerabilities, follow the
         [Security Policy](https://github.com/Zeeksun/TolmachEX-API-Translate/blob/main/SECURITY.md).
-        Remove API keys, private text, and personal information before sharing diagnostics.
+        Remove API keys, provider URLs with credentials, private text, and personal information.
+        Never attach an application folder, database, card export or original book.
   - type: textarea
     id: summary
     attributes:
@@ -29,6 +30,7 @@ body:
     attributes:
       label: TolmachEX version
       description: The installed version appears in the application header.
+      placeholder: "2.0.0"
     validations:
       required: true
   - type: dropdown
@@ -54,6 +56,12 @@ body:
     attributes:
       label: Model, provider, and affected workflow stage
       placeholder: translategemma:12b on local Ollama during Start
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Language pair, interface language and workflow
+      description: Include the active stage, card and shared glossary settings, and any retry steps.
+      placeholder: English to Russian, Russian interface, card verification after an interrupted request
   - type: textarea
     id: logs
     attributes:

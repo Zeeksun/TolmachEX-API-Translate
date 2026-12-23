@@ -1,0 +1,103 @@
+#glossaryPanel { display:block; width:100%; }
+#glossaryPanel[hidden], #glossaryPanel [hidden] { display:none; }
+#glossaryPanel .more-panel { display:grid; width:100%; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:stretch; grid-template-rows:max-content minmax(0,1fr); }
+#glossaryPanel .glossary-shared { grid-column:1 / 3; flex-wrap:wrap; }
+#glossaryPanel .glossary-editor, #glossaryPanel .glossary-guide { min-width:0; max-height:72vh; overflow:auto; }
+#glossaryPanel .glossary-guide { grid-column:3; grid-row:1 / 3; }
+#glossaryPanel .glossary-editor-header { flex-wrap:wrap; align-items:center; }
+.cards-switch { display:inline-flex; align-items:center; gap:.5rem; margin:0; cursor:pointer; }
+.cards-switch input { appearance:none; width:2.1rem; height:1.15rem; flex:none; margin:0; border:1px solid currentColor; border-radius:1rem; color:var(--muted); background:transparent; cursor:pointer; }
+.cards-switch input::before { content:""; display:block; width:.75rem; height:.75rem; border-radius:50%; margin:.14rem; background:currentColor; }
+.cards-switch input:checked { background:var(--accent); color:var(--paper); }
+.cards-switch input:checked::before { margin-inline-start:1rem; }
+.cards-switch input:disabled { opacity:.65; cursor:default; }
+.character-workspace { display:flex; flex-direction:column; flex:1; min-height:0; }
+.character-workspace[inert], #openCharacterCards[inert] { opacity:.65; }
+#glossaryPanel .card-column { border-inline-start:1px solid var(--line); }
+#glossaryPanel .character-tools { align-items:flex-start; flex-wrap:wrap; }
+#glossaryPanel .cast-models { display:grid; gap:.4rem; width:100%; min-width:0; }
+#glossaryPanel .cast-models label { display:grid; grid-template-columns:minmax(5rem,32%) minmax(0,1fr); overflow-wrap:anywhere; }
+#glossaryPanel .cast-models select { min-width:0; width:100%; padding:.35rem; font-size:.8rem; }
+#glossaryPanel .card-filters, #glossaryPanel .card-footer, #bookCardActions { display:flex; flex-wrap:wrap; gap:.4rem; padding:.7rem 1rem; }
+#glossaryPanel .card-filters > * { flex:1 1 9rem; min-width:0; max-width:100%; }
+#glossaryPanel .book-card-list { flex:1; min-height:9em; overflow:auto; padding:0 1rem; }
+#glossaryPanel .book-card-list button { display:block; width:100%; text-align:start; border:0; border-bottom:1px solid var(--line); background:transparent; color:var(--ink); padding:.55rem .1rem; }
+.book-card-list small { display:block; color:var(--muted); }
+.card-footer, #glossaryPanel .glossary-status { position:sticky; bottom:0; background:inherit; }
+#glossaryPanel .glossary-status button, #glossaryPanel .card-footer button, #bookCardDialog button, #pauseBookCards { font:inherit; font-size:.8rem; color:var(--ink); background:transparent; border:1px solid var(--line); border-radius:4px; padding:.35rem .55rem; cursor:pointer; }
+#glossaryPanel :is(.glossary-status,.card-footer) button:hover:enabled { color:var(--accent); border-color:currentColor; }
+#glossaryPanel :is(.glossary-status,.card-footer) button:focus-visible, .cards-switch input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+#glossaryPanel .glossary-status { gap:.4rem; padding:.7rem 1rem; }
+#bookCardDialog { width:min(40rem,92vw); max-height:80vh; overflow:auto; color:var(--ink); background:var(--paper,#fff); border:1px solid var(--line); border-radius:8px; padding:1rem; overflow-wrap:anywhere; }
+.theme-dark #bookCardDialog { background:#202126; }
+#bookCardDialog header { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+#bookCardDetail label, #bookCardDetail details { display:block; margin:.6rem 0; }
+#bookCardDetail input:not([type=checkbox]), #bookCardDetail textarea, #bookCardDetail select { width:100%; }
+#bookCardDetail blockquote { margin:.25rem .75rem; white-space:pre-wrap; }
+#bookCardDialog footer { padding-inline:0; }
+#bookOperation progress, #characterRail progress { display:block; width:100%; accent-color:var(--ink); }
+#bookOperation { padding-bottom:.75rem; border-bottom:1px solid var(--line); margin-bottom:.75rem; }
+#glossaryPanel button:disabled { opacity:.55; cursor:default; }
+@media (max-width:1100px) {
+    #glossaryPanel .more-panel { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto; }
+    #glossaryPanel .glossary-guide { grid-column:1 / -1; grid-row:auto; max-height:none; }
+}
+@media (max-width:670px) {
+    #glossaryPanel .more-panel { grid-template-columns:minmax(0,1fr); }
+    #glossaryPanel .glossary-shared, #glossaryPanel .glossary-guide { grid-column:1; }
+    #glossaryPanel .card-column { border-inline-start:0; border-top:1px solid var(--line); }
+    #glossaryPanel .glossary-editor { max-height:none; }
+    #glossaryPanel .book-card-list { max-height:52vh; }
+}
+
+.character-tools .actions button { color:var(--accent); background:none; border:none; font:inherit; padding:0; cursor:pointer; }
+#bookCardDialog { width:min(46rem,92vw); max-height:86vh; }
+#bookCardDialog[open] { display:flex; flex-direction:column; }
+#bookCardDetail { overflow:auto; min-height:0; padding-inline-end:.4rem; }
+#bookCardDialog footer { max-height:25vh; overflow:auto; flex:none; }
+#bookCardDetail .fact-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); }
+#bookCardDetail summary { cursor:pointer; padding:.4rem; border-bottom:1px solid var(--line); }
+#bookCardDetail .card-diff { display:grid; grid-template-columns:1fr 1fr; gap:.3rem; padding:.5rem; border-inline-start:3px solid var(--accent); margin:.4rem 0; }
+#bookCardDetail .card-diff.conflict { border-color:#c5872f; }
+.card-diff b { grid-column:1/-1; }
+#characterTrace { color:var(--ink); background:var(--paper,#fff); border:1px solid var(--line); border-radius:10px; padding:1.2rem; width:min(48rem,94vw); max-height:86vh; overflow:auto; overflow-wrap:anywhere; margin:auto; }
+.theme-dark #characterTrace { background:#202126; }
+#characterTrace::backdrop { background:rgba(0,0,0,.4); }
+#characterTrace header,.trace-controls { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; justify-content:space-between; }
+#characterTrace :is(input,select,button),.trace-open { color:var(--ink); border:1px solid var(--line); border-radius:5px; background:var(--panel,transparent); padding:.4rem; font:inherit; max-width:100%; }
+#characterTrace button,.trace-open { cursor:pointer; }
+#characterTrace select { flex:1; min-width:10rem; }
+#traceIndex { width:5.5rem; }
+#traceDetails pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.84rem; }
+#traceDetails :is(p,details),#traceSummary { margin:.6rem 0; }
+.trace-result { border-inline-start:3px solid var(--accent); margin:.6rem 0; padding:.4rem .8rem; background:rgba(100,145,145,.08); }
+.trace-result p { margin:.25rem 0; }
+
+#glossaryPanel .cast-source {min-width:0; font-size:.8rem; overflow-wrap:anywhere; text-align:end}
+#glossaryPanel .cast-source a {color:var(--accent); text-decoration:underline; text-underline-offset:3px}
+#glossaryPanel .cast-source [hidden] {display:none}
+#bookCardCount:not(:empty) { padding:0 1rem .4rem; font-size:.8rem; color:var(--muted); }
+#glossaryPanel .book-card-list { scrollbar-gutter:stable; overscroll-behavior:contain; }
+#glossaryPanel .book-card-list button { font:inherit; line-height:1.45; overflow-wrap:anywhere; padding:.6rem .35rem; cursor:pointer; }
+#glossaryPanel .book-card-list button:hover { background:var(--line-soft); }
+#glossaryPanel .book-card-list button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+#glossaryPanel .book-card-list small { font-size:.8rem; margin-top:.2rem; }
+#glossaryPanel .book-card-list p { padding:1rem 0; color:var(--muted); }
+#glossaryPanel .card-footer { background:var(--paper); border-top:1px solid var(--line); }
+#bookCardDialog { margin:auto; }
+#bookCardDialog::backdrop { background:#11182780; }
+#bookCardDialog :is(button, input, select), #glossaryPanel .card-footer button { max-width:100%; overflow-wrap:anywhere; }
+#bookCardDetail { line-height:1.5; }
+#bookCardDetail blockquote { padding:.5rem .8rem; border-inline-start:3px solid var(--accent); }
+@media(max-width:500px) {
+    #bookCardDetail .card-diff { grid-template-columns:minmax(0,1fr); }
+    #characterTrace select { min-width:0; flex-basis:100%; }
+}
+
+#glossaryPanel .card-filters :is(input, select) { min-height:2.1rem; padding:.35rem .5rem; color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:5px; font:inherit; font-size:.84rem; }
+#glossaryPanel .cast-models select { color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:5px; }
+#glossaryPanel #bookOperation { line-height:1.45; font-size:.88rem; }
+#glossaryPanel #operationMeter { margin:.35rem 0; }
+#glossaryPanel .glossary-guide > .form-hint { font-size:.84rem; }
+#glossaryPanel .glossary-editor textarea::placeholder { color:var(--muted); opacity:1; }
+#characterTrace { line-height:1.5; font-size:.9rem; }
